@@ -1,0 +1,427 @@
+{
+  "analysis_version": "1.1.0",
+  "generated_at": "2026-12-01T20:06:07.273Z",
+  "prediction_date": "2026-12-01",
+  "actual_trade_date": "2026-12-01",
+  "definition": {
+    "factor_name": "20日成交量比",
+    "formula": "結果日成交量 / 結果日前20個交易日平均成交量",
+    "selected_low_volume_threshold": 0,
+    "low_volume_condition": "volume_ratio_20d <= 0",
+    "use_note": "低量只作覆盤敏感度分析，不會直接改寫原預測或正式覆盤資格。V1/V2 僅使用兩版皆有20日量比且可覆盤的共同股票。",
+    "sample_policy": "V1/V2 使用相同的共同成交量樣本、相同結果日報酬與相同方向判分規則。",
+    "common_sample_count": 1022
+  },
+  "source_files": {
+    "v1_replay": "data_predictions/20261201/replay.json",
+    "v2_replay": "data_predictions_v2/20261201/replay-v2.json"
+  },
+  "sample_universe": {
+    "normalized_v1_count": 1022,
+    "normalized_v2_count": 1022,
+    "common_sample_count": 1022,
+    "v1_only_count": 0,
+    "v2_only_count": 0
+  },
+  "models": {
+    "v1": {
+      "volume_covered_count": 1022,
+      "selected_threshold": 0,
+      "baseline": {
+        "sample_count": 1022,
+        "hit_count": 491,
+        "miss_count": 459,
+        "neutral_count": 72,
+        "all_sample_hit_rate": 48.04,
+        "classified_accuracy": 51.68,
+        "average_actual_return": 1.68
+      },
+      "after_excluding_low_volume": {
+        "sample_count": 1022,
+        "hit_count": 491,
+        "miss_count": 459,
+        "neutral_count": 72,
+        "all_sample_hit_rate": 48.04,
+        "classified_accuracy": 51.68,
+        "average_actual_return": 1.68
+      },
+      "impact": {
+        "removed_count": 0,
+        "retained_count": 1022,
+        "retained_coverage_rate": 100,
+        "removed_hit_count": 0,
+        "removed_miss_count": 0,
+        "removed_neutral_count": 0,
+        "net_removed_errors": 0,
+        "all_sample_hit_rate_delta": 0,
+        "classified_accuracy_delta": 0,
+        "interpretation": "排除低量後命中率沒有改變。"
+      },
+      "low_volume_lists": {
+        "accurate": [],
+        "inaccurate": [],
+        "neutral": []
+      },
+      "sensitivity": [
+        {
+          "threshold": 0,
+          "low_volume_condition": "volume_ratio_20d <= 0",
+          "removed_count": 0,
+          "retained_count": 1022,
+          "retained_coverage_rate": 100,
+          "removed_hit_count": 0,
+          "removed_miss_count": 0,
+          "removed_neutral_count": 0,
+          "net_removed_errors": 0,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 491,
+            "miss_count": 459,
+            "neutral_count": 72,
+            "all_sample_hit_rate": 48.04,
+            "classified_accuracy": 51.68,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 1022,
+            "hit_count": 491,
+            "miss_count": 459,
+            "neutral_count": 72,
+            "all_sample_hit_rate": 48.04,
+            "classified_accuracy": 51.68,
+            "average_actual_return": 1.68
+          },
+          "all_sample_hit_rate_delta": 0,
+          "classified_accuracy_delta": 0
+        },
+        {
+          "threshold": 0.5,
+          "low_volume_condition": "volume_ratio_20d <= 0.5",
+          "removed_count": 298,
+          "retained_count": 724,
+          "retained_coverage_rate": 70.84,
+          "removed_hit_count": 112,
+          "removed_miss_count": 144,
+          "removed_neutral_count": 42,
+          "net_removed_errors": 32,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 491,
+            "miss_count": 459,
+            "neutral_count": 72,
+            "all_sample_hit_rate": 48.04,
+            "classified_accuracy": 51.68,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 724,
+            "hit_count": 379,
+            "miss_count": 315,
+            "neutral_count": 30,
+            "all_sample_hit_rate": 52.35,
+            "classified_accuracy": 54.61,
+            "average_actual_return": 1.95
+          },
+          "all_sample_hit_rate_delta": 4.31,
+          "classified_accuracy_delta": 2.93
+        },
+        {
+          "threshold": 0.75,
+          "low_volume_condition": "volume_ratio_20d <= 0.75",
+          "removed_count": 601,
+          "retained_count": 421,
+          "retained_coverage_rate": 41.19,
+          "removed_hit_count": 260,
+          "removed_miss_count": 282,
+          "removed_neutral_count": 59,
+          "net_removed_errors": 22,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 491,
+            "miss_count": 459,
+            "neutral_count": 72,
+            "all_sample_hit_rate": 48.04,
+            "classified_accuracy": 51.68,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 421,
+            "hit_count": 231,
+            "miss_count": 177,
+            "neutral_count": 13,
+            "all_sample_hit_rate": 54.87,
+            "classified_accuracy": 56.62,
+            "average_actual_return": 2.48
+          },
+          "all_sample_hit_rate_delta": 6.83,
+          "classified_accuracy_delta": 4.94
+        },
+        {
+          "threshold": 1,
+          "low_volume_condition": "volume_ratio_20d <= 1",
+          "removed_count": 781,
+          "retained_count": 241,
+          "retained_coverage_rate": 23.58,
+          "removed_hit_count": 350,
+          "removed_miss_count": 360,
+          "removed_neutral_count": 71,
+          "net_removed_errors": 10,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 491,
+            "miss_count": 459,
+            "neutral_count": 72,
+            "all_sample_hit_rate": 48.04,
+            "classified_accuracy": 51.68,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 241,
+            "hit_count": 141,
+            "miss_count": 99,
+            "neutral_count": 1,
+            "all_sample_hit_rate": 58.51,
+            "classified_accuracy": 58.75,
+            "average_actual_return": 2.78
+          },
+          "all_sample_hit_rate_delta": 10.47,
+          "classified_accuracy_delta": 7.07
+        },
+        {
+          "threshold": 1.2,
+          "low_volume_condition": "volume_ratio_20d <= 1.2",
+          "removed_count": 849,
+          "retained_count": 173,
+          "retained_coverage_rate": 16.93,
+          "removed_hit_count": 394,
+          "removed_miss_count": 383,
+          "removed_neutral_count": 72,
+          "net_removed_errors": -11,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 491,
+            "miss_count": 459,
+            "neutral_count": 72,
+            "all_sample_hit_rate": 48.04,
+            "classified_accuracy": 51.68,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 173,
+            "hit_count": 97,
+            "miss_count": 76,
+            "neutral_count": 0,
+            "all_sample_hit_rate": 56.07,
+            "classified_accuracy": 56.07,
+            "average_actual_return": 2.95
+          },
+          "all_sample_hit_rate_delta": 8.03,
+          "classified_accuracy_delta": 4.39
+        }
+      ],
+      "by_industry": []
+    },
+    "v2": {
+      "volume_covered_count": 1022,
+      "selected_threshold": 0,
+      "baseline": {
+        "sample_count": 1022,
+        "hit_count": 454,
+        "miss_count": 509,
+        "neutral_count": 59,
+        "all_sample_hit_rate": 44.42,
+        "classified_accuracy": 47.14,
+        "average_actual_return": 1.68
+      },
+      "after_excluding_low_volume": {
+        "sample_count": 1022,
+        "hit_count": 454,
+        "miss_count": 509,
+        "neutral_count": 59,
+        "all_sample_hit_rate": 44.42,
+        "classified_accuracy": 47.14,
+        "average_actual_return": 1.68
+      },
+      "impact": {
+        "removed_count": 0,
+        "retained_count": 1022,
+        "retained_coverage_rate": 100,
+        "removed_hit_count": 0,
+        "removed_miss_count": 0,
+        "removed_neutral_count": 0,
+        "net_removed_errors": 0,
+        "all_sample_hit_rate_delta": 0,
+        "classified_accuracy_delta": 0,
+        "interpretation": "排除低量後命中率沒有改變。"
+      },
+      "low_volume_lists": {
+        "accurate": [],
+        "inaccurate": [],
+        "neutral": []
+      },
+      "sensitivity": [
+        {
+          "threshold": 0,
+          "low_volume_condition": "volume_ratio_20d <= 0",
+          "removed_count": 0,
+          "retained_count": 1022,
+          "retained_coverage_rate": 100,
+          "removed_hit_count": 0,
+          "removed_miss_count": 0,
+          "removed_neutral_count": 0,
+          "net_removed_errors": 0,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 454,
+            "miss_count": 509,
+            "neutral_count": 59,
+            "all_sample_hit_rate": 44.42,
+            "classified_accuracy": 47.14,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 1022,
+            "hit_count": 454,
+            "miss_count": 509,
+            "neutral_count": 59,
+            "all_sample_hit_rate": 44.42,
+            "classified_accuracy": 47.14,
+            "average_actual_return": 1.68
+          },
+          "all_sample_hit_rate_delta": 0,
+          "classified_accuracy_delta": 0
+        },
+        {
+          "threshold": 0.5,
+          "low_volume_condition": "volume_ratio_20d <= 0.5",
+          "removed_count": 298,
+          "retained_count": 724,
+          "retained_coverage_rate": 70.84,
+          "removed_hit_count": 105,
+          "removed_miss_count": 160,
+          "removed_neutral_count": 33,
+          "net_removed_errors": 55,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 454,
+            "miss_count": 509,
+            "neutral_count": 59,
+            "all_sample_hit_rate": 44.42,
+            "classified_accuracy": 47.14,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 724,
+            "hit_count": 349,
+            "miss_count": 349,
+            "neutral_count": 26,
+            "all_sample_hit_rate": 48.2,
+            "classified_accuracy": 50,
+            "average_actual_return": 1.95
+          },
+          "all_sample_hit_rate_delta": 3.78,
+          "classified_accuracy_delta": 2.86
+        },
+        {
+          "threshold": 0.75,
+          "low_volume_condition": "volume_ratio_20d <= 0.75",
+          "removed_count": 601,
+          "retained_count": 421,
+          "retained_coverage_rate": 41.19,
+          "removed_hit_count": 244,
+          "removed_miss_count": 309,
+          "removed_neutral_count": 48,
+          "net_removed_errors": 65,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 454,
+            "miss_count": 509,
+            "neutral_count": 59,
+            "all_sample_hit_rate": 44.42,
+            "classified_accuracy": 47.14,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 421,
+            "hit_count": 210,
+            "miss_count": 200,
+            "neutral_count": 11,
+            "all_sample_hit_rate": 49.88,
+            "classified_accuracy": 51.22,
+            "average_actual_return": 2.48
+          },
+          "all_sample_hit_rate_delta": 5.46,
+          "classified_accuracy_delta": 4.08
+        },
+        {
+          "threshold": 1,
+          "low_volume_condition": "volume_ratio_20d <= 1",
+          "removed_count": 781,
+          "retained_count": 241,
+          "retained_coverage_rate": 23.58,
+          "removed_hit_count": 327,
+          "removed_miss_count": 396,
+          "removed_neutral_count": 58,
+          "net_removed_errors": 69,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 454,
+            "miss_count": 509,
+            "neutral_count": 59,
+            "all_sample_hit_rate": 44.42,
+            "classified_accuracy": 47.14,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 241,
+            "hit_count": 127,
+            "miss_count": 113,
+            "neutral_count": 1,
+            "all_sample_hit_rate": 52.7,
+            "classified_accuracy": 52.92,
+            "average_actual_return": 2.78
+          },
+          "all_sample_hit_rate_delta": 8.28,
+          "classified_accuracy_delta": 5.78
+        },
+        {
+          "threshold": 1.2,
+          "low_volume_condition": "volume_ratio_20d <= 1.2",
+          "removed_count": 849,
+          "retained_count": 173,
+          "retained_coverage_rate": 16.93,
+          "removed_hit_count": 368,
+          "removed_miss_count": 422,
+          "removed_neutral_count": 59,
+          "net_removed_errors": 54,
+          "before": {
+            "sample_count": 1022,
+            "hit_count": 454,
+            "miss_count": 509,
+            "neutral_count": 59,
+            "all_sample_hit_rate": 44.42,
+            "classified_accuracy": 47.14,
+            "average_actual_return": 1.68
+          },
+          "after": {
+            "sample_count": 173,
+            "hit_count": 86,
+            "miss_count": 87,
+            "neutral_count": 0,
+            "all_sample_hit_rate": 49.71,
+            "classified_accuracy": 49.71,
+            "average_actual_return": 2.95
+          },
+          "all_sample_hit_rate_delta": 5.29,
+          "classified_accuracy_delta": 2.57
+        }
+      ],
+      "by_industry": []
+    }
+  },
+  "limitations": [
+    "成交量是結果日資料，本分析只用來檢查是否應把預測日前的量能條件加入未來模型；不可倒灌成原預測已知資訊。",
+    "V1/V2 已固定使用共同樣本，但單一交易日的準確率差異仍可能受大盤與產業影響，不能直接視為因果。",
+    "若要正式排除低量股票，應累積多個覆盤日並做樣本外驗證，同時觀察覆蓋率與犧牲的正確預測數。"
+  ]
+}
