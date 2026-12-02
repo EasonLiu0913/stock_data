@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 4,
+  "generated_at": "2026-12-02T17:56:55.841Z",
+  "forecast_date": "2026-12-02",
+  "forecast_date_compact": "20261202",
+  "base_trade_date": "2026-12-01",
+  "base_trade_date_compact": "20261201",
+  "information_cutoff": "2026-12-02T17:56:55.841Z",
+  "historical_reconstruction": true,
+  "mode": "shadow",
+  "data_freshness": {
+    "status": "fresh",
+    "reason": "exact_primary_market_date_match",
+    "expected_us_market_date": "20261201",
+    "actual_us_market_date": "20261201",
+    "business_day_gap": 0,
+    "source_directory_date": "20261201",
+    "source_collection_date": "20261201",
+    "primary_indicator_agreement": "5/5",
+    "primary_market_dates": {
+      "nasdaq": "20261201",
+      "sp500": "20261201",
+      "dow": "20261201",
+      "sox": "20261201",
+      "tsm_adr": "20261201"
+    },
+    "error_count": 0
+  },
+  "source_files": {
+    "external_market": "data_external_market/20261201/external_market_indicators.json",
+    "market_risk": "data_market_risk/20261201/market_risk_snapshot.json",
+    "twse_index": "data_twse_mi_index/20261201_twse_mi_index.json",
+    "foreign_futures": "data_taifex_major_institutional_traders_futures_contracts/20261201_taifex_major_institutional_traders_futures_contracts.json",
+    "previous_actual_environment": "data_market_environment/20261201/actual_market_environment.json"
+  },
+  "metrics": {
+    "sox_change_1d_pct": 4.71,
+    "sox_return_3d_pct": 4.98,
+    "tsm_adr_change_1d_pct": 3.54,
+    "wti_crude_change_1d_pct": 4.87,
+    "wti_crude_return_5d_pct": 5.64,
+    "wti_crude_return_20d_pct": -9.79,
+    "brent_crude_change_1d_pct": -0.91,
+    "brent_crude_return_5d_pct": 1.23,
+    "brent_crude_return_20d_pct": -10.69,
+    "twse_change_1d_pct": 1.02,
+    "twse_return_3d_pct": 6.1,
+    "twse_minus_sox_3d_pct_points": 1.12,
+    "foreign_futures_net_contracts": -110584,
+    "foreign_futures_net_change_contracts": -601,
+    "market_risk_score": 59.5,
+    "adr_sox_nasdaq_market_risk": 0
+  },
+  "oil_market": {
+    "source": "yahoo_finance_futures",
+    "scoring_effect": "none_shadow_context",
+    "instruments": {
+      "wti": {
+        "available": true,
+        "market_date": "20261201",
+        "close": 86.41,
+        "change_1d_pct": 4.87,
+        "return_5d_pct": 5.64,
+        "return_20d_pct": -9.79
+      },
+      "brent": {
+        "available": true,
+        "market_date": "20261201",
+        "close": 94.79,
+        "change_1d_pct": -0.91,
+        "return_5d_pct": 1.23,
+        "return_20d_pct": -10.69
+      }
+    },
+    "oil_trend": {
+      "code": "up",
+      "label": "偏多",
+      "basis": "mean_wti_brent_5d",
+      "mean_5d_pct": 3.43,
+      "mean_20d_pct": -10.24
+    },
+    "oil_shock": {
+      "active": false,
+      "direction": "none",
+      "reason": "within_thresholds",
+      "observed": {
+        "max_1d_pct": 4.87,
+        "min_1d_pct": -0.91,
+        "max_5d_pct": 5.64,
+        "min_5d_pct": 1.23
+      },
+      "thresholds": {
+        "upside_1d_pct": 5,
+        "upside_5d_pct": 10,
+        "downside_1d_pct": -5,
+        "downside_5d_pct": -10
+      }
+    }
+  },
+  "environment": {
+    "code": "normal",
+    "label": "一般環境",
+    "score": 3,
+    "confidence": "low",
+    "decision_gate": {
+      "passed": false,
+      "required_conditions": {
+        "taiwan_not_repriced": true,
+        "external_acceleration": false
+      },
+      "supporting_conditions": {
+        "accumulated_external_drop": false,
+        "foreign_short_acceleration": false,
+        "severe_external_one_day_drop": false
+      },
+      "explanation": "台股尚未補跌，但缺少外部跌勢持續惡化的確認。"
+    },
+    "triggers": [
+      {
+        "id": "twse_not_repriced",
+        "label": "台股前一日跌幅小於 0.5%，可能尚未補跌",
+        "value": 1.02,
+        "points": 1
+      },
+      {
+        "id": "foreign_futures_net_short",
+        "label": "外資臺股期貨淨空低於 -70,000 口",
+        "value": -110584,
+        "points": 2
+      }
+    ]
+  },
+  "strategy_policy": {
+    "enforcement_mode": "shadow",
+    "raw_predictions_preserved": true,
+    "formal_direction_score_adjustment": 0,
+    "bearish_prediction": "normal",
+    "relative_leadership_momentum": "normal",
+    "bullish_upgrade": "normal",
+    "post_shock_survivor": "not_applicable",
+    "explanation": "一般環境，所有策略維持原始輸出。"
+  },
+  "notes": [
+    "Shadow mode：目前只標示策略政策，不修改正式方向分數或刪除原始候選。",
+    "首日衝擊必須同時符合台股尚未補跌，以及外部跌勢／外資空單持續惡化的閘門。",
+    "首日衝擊分數為啟發式，需累積至少 30～60 個覆盤日與多個系統性事件後校準。",
+    "WTI／Brent 使用 Yahoo Finance 期貨作為即時市場風險參考；oil_trend／oil_shock 目前僅為 shadow context，不改正式環境分數。",
+    "美股日期依紐約最近已完成的正常交易時段判定，盤中資料不會被誤認為缺漏。",
+    "美股日期使用交易所共同休市日曆；若來源 requested directory 落在休市日，但 5/5 primary market date 與正確最近交易日一致，視為 fresh。",
+    "此檔為歷史重建，generated_at 不代表當時實際盤前取得時間。"
+  ],
+  "snapshot_hash": "262080c801c9d9002fa6f0070776b98fc7fc5c1a26132131ce31b8fadeac010a"
+}
