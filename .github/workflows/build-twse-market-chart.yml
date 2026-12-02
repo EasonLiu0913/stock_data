@@ -301,7 +301,7 @@ jobs:
   market-chart-gate:
     name: TWSE refresh gate
     needs: [route-and-daily-refresh, physical-month-batches]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
       - name: Validate routed refresh
@@ -316,15 +316,30 @@ jobs:
             echo "TWSE route/daily refresh failed." >&2
             exit 1
           fi
-          if [ "$MODE" = "physical-batch" ] && [ "$BATCH_RESULT" != "success" ]; then
-            echo "At least one TWSE physical month batch failed: $BATCH_RESULT" >&2
-            exit 1
-          fi
+          case "$MODE" in
+            physical-batch)
+              if [ "$BATCH_RESULT" != "success" ]; then
+                echo "Required TWSE physical month batches did not succeed: $BATCH_RESULT" >&2
+                exit 1
+              fi
+              ;;
+            daily-single-month|no-fetch)
+              if [ "$BATCH_RESULT" != "skipped" ]; then
+                echo "Unexpected physical batch result for $MODE: $BATCH_RESULT" >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Unknown TWSE refresh mode: $MODE" >&2
+              exit 1
+              ;;
+          esac
           echo "TWSE refresh gate passed in mode: $MODE"
 
   refresh-tsmc-equipment-dashboard:
     name: Refresh TSMC equipment demand dashboard
     needs: market-chart-gate
+    if: ${{ !cancelled() && needs.market-chart-gate.result == 'success' }}
     uses: ./.github/workflows/build-tsmc-equipment-demand-dashboard.yml
     with:
       deploy_pages: false
@@ -332,9 +347,11 @@ jobs:
   refresh_mops_revenue_events:
     name: Refresh MOPS revenue event study
     needs: refresh-tsmc-equipment-dashboard
+    if: ${{ !cancelled() && needs.refresh-tsmc-equipment-dashboard.result == 'success' }}
     uses: ./.github/workflows/refresh-mops-revenue-event-returns.yml
 
   deploy_pages:
     name: Deploy latest TWSE market chart, TSMC dashboard, and event study to Pages
     needs: refresh_mops_revenue_events
+    if: ${{ !cancelled() && needs.refresh_mops_revenue_events.result == 'success' }}
     uses: ./.github/workflows/deploy-pages.yml
