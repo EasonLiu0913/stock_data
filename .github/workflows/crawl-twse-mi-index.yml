@@ -2,14 +2,13 @@ name: "[01 台股資料] Crawl TWSE MI Index"
 
 on:
   schedule:
-    # 平日 10:27 台北時間 (02:27 UTC)
-    - cron: '27 2 * * 1-5'
-    # 平日 11:13 台北時間 (03:13 UTC)
-    - cron: '13 3 * * 1-5'
-    # 平日 12:19 台北時間 (04:19 UTC)
-    - cron: '19 4 * * 1-5'
-    # 平日 14:21 台北時間 (06:21 UTC)
-    - cron: '21 6 * * 1-5'
+    # 1303-minute compensation; intended Taipei weekdays 14:30, 15:16, 16:22, 18:24.
+    - cron: '47 8 * * 0-4'
+    - cron: '33 9 * * 0-4'
+    - cron: '39 10 * * 0-4'
+    - cron: '41 12 * * 0-4'
+    # Uncompensated recovery if early runs skipped or data was not yet ready.
+    - cron: '24 10 * * 1-5'
   workflow_dispatch:
     inputs:
       date:
@@ -54,13 +53,23 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            advance=1303
+            if [ "$SCHEDULE_EXPR" = "24 10 * * 1-5" ]; then advance=0; fi
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
+              --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
               --schedule "$SCHEDULE_EXPR" \
               --policy same_trade_date \
               --json)
             TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             echo "Delay-safe scheduled date: $resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+              echo "waiting=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or non-trading date: $TARGET_DATE; no crawl or commit."
+              echo "- WAITING_DATA / non-trading date: $TARGET_DATE" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           else
             # Preserve the legacy manual no-date behavior; scheduled runs no longer use runner time.
             TARGET_DATE=$(TZ='Asia/Taipei' date --date='3 hours ago' '+%Y%m%d')
@@ -100,16 +109,16 @@ jobs:
           fi
 
       - name: Setup Node.js
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Install dependencies
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         run: npm ci
 
       - name: Run TWSE MI_INDEX crawler
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         shell: bash
         run: |
           ARGS=(--date "${{ steps.existing.outputs.target_date }}" --max-retries 3)
@@ -121,7 +130,7 @@ jobs:
           node scripts/crawl_twse_mi_index.js "${ARGS[@]}"
 
       - name: Validate crawled TWSE MI_INDEX file
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         shell: bash
         run: |
           OUTPUT_FILE="${{ steps.existing.outputs.output_file }}"
@@ -151,11 +160,11 @@ jobs:
           NODE
 
       - name: Generate TWSE MI_INDEX files.json only
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         run: node scripts/generate_file_lists.js --only data_twse_mi_index
 
       - name: Commit and push changes
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
