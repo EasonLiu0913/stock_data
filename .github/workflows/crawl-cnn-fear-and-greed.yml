@@ -2,16 +2,13 @@ name: "[02 外部市場] Crawl CNN Fear and Greed Index"
 
 on:
   schedule:
-    # 台北時間 03:31（UTC 前一日 19:31）
-    - cron: '31 19 * * *'
-    # 台北時間 07:08（UTC 前一日 23:08）
-    - cron: '8 23 * * *'
-    # 台北時間 09:52（UTC 01:52）
-    - cron: '52 1 * * *'
-    # 台北時間 14:01（UTC 06:01）
-    - cron: '1 6 * * *'
-    # 台北時間 14:57（UTC 06:57）
-    - cron: '57 6 * * *'
+    # Intended Taipei 05:45 / 09:22 / 12:06 / 16:15 / 17:11; advance 1303 minutes.
+    # First probe accommodates winter close; retain original gaps and source timestamps.
+    - cron: '2 0 * * *'
+    - cron: '39 3 * * *'
+    - cron: '23 6 * * *'
+    - cron: '32 10 * * *'
+    - cron: '28 11 * * *'
   workflow_dispatch:
 
 permissions:
@@ -36,14 +33,36 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
+      - name: Resolve CNN probe window
+        id: probe
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            echo "Delay-safe CNN probe: $resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended CNN probe time has not arrived."
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
       - name: Crawl CNN Fear and Greed Index
+        if: steps.probe.outputs.run == 'true'
         id: crawl
         run: node scripts/crawl_cnn_fear_and_greed.js
 
       - name: Generate CNN Fear and Greed files.json
+        if: steps.probe.outputs.run == 'true'
         run: node scripts/generate_file_lists.js --only data_cnn_fear_and_greed
 
       - name: Commit and push changes
+        if: steps.probe.outputs.run == 'true'
         shell: bash
         env:
           DATA_DATE: ${{ steps.crawl.outputs.data_date }}
