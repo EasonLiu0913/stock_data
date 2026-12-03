@@ -2,12 +2,10 @@ name: "[02 外部市場] Crawl Market News"
 
 on:
   schedule:
-    # 台北時間 04:40：收集美股收盤後、台股開盤前的海外與 ADR 相關消息。
-    - cron: '40 20 * * *'
-    # 台北時間 11:40：收集台股收盤後的法人、盤勢與政策消息。
-    - cron: '40 3 * * *'
-    # 台北時間 16:07 再續抓／檢查一次。
-    - cron: '7 8 * * *'
+    # Intended Taipei 05:30 / 12:30 / 16:57; advance 1303 minutes.
+    - cron: '47 23 * * *'
+    - cron: '47 6 * * *'
+    - cron: '14 11 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -46,24 +44,35 @@ jobs:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
-          TARGET_DATE="$(node scripts/resolve_scheduled_collection_date.js \
+          resolved="$(node scripts/resolve_scheduled_collection_date.js \
             --event-name "$EVENT_NAME" \
             --schedule "$EVENT_SCHEDULE" \
             --input-date "${INPUT_DATE:-}" \
-            --policy same_calendar_date)"
+            --policy same_calendar_date --schedule-advance-minutes 1303 --json)"
+          if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due===false?1:0)' "$resolved"; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::WAITING_DATA: intended news collection time has not arrived."
+            exit 0
+          fi
+          TARGET_DATE=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
+          echo "run=true" >> "$GITHUB_OUTPUT"
           echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "Collection date: $TARGET_DATE"
 
       - name: Crawl market news
+        if: steps.date.outputs.run == 'true'
         run: node scripts/crawl_market_news.js --date "${{ steps.date.outputs.target_date }}"
 
       - name: Generate market risk snapshot
+        if: steps.date.outputs.run == 'true'
         run: node scripts/generate_market_risk_snapshot.js --date "${{ steps.date.outputs.target_date }}"
 
       - name: Generate relevant files.json only
+        if: steps.date.outputs.run == 'true'
         run: node scripts/generate_file_lists.js --only data_market_news,data_market_risk
 
       - name: Commit and push changes
+        if: steps.date.outputs.run == 'true'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
