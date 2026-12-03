@@ -147,11 +147,16 @@ function applyCollectionPolicy(logicalDateCompact, policy, holidays = loadHolida
   throw new Error(`Unsupported collection-date policy: ${policy}`);
 }
 
-function resolveScheduledCollectionDate({ schedule, policy, timeZone = 'Asia/Taipei', dayBoundaryHour = 0, now = new Date(), holidays = loadHolidaySet() }) {
+function resolveScheduledCollectionDate({ schedule, policy, timeZone = 'Asia/Taipei', dayBoundaryHour = 0, scheduleAdvanceMinutes = 0, now = new Date(), holidays = loadHolidaySet() }) {
   const occurrence = resolveScheduledOccurrence(schedule, now);
   const scheduledAt = new Date(occurrence.scheduled_at_utc);
   const boundaryHour = normalizeDayBoundaryHour(dayBoundaryHour);
-  const logical = logicalDateForOccurrence(scheduledAt, timeZone, boundaryHour);
+  const advance = Number(scheduleAdvanceMinutes);
+  if (!Number.isInteger(advance) || advance < 0 || advance >= 1440) {
+    throw new Error(`Invalid schedule advance minutes: ${scheduleAdvanceMinutes}`);
+  }
+  const intendedAt = new Date(scheduledAt.getTime() + advance * MINUTE_MS);
+  const logical = logicalDateForOccurrence(intendedAt, timeZone, boundaryHour);
   return {
     ...applyCollectionPolicy(logical.compact, policy, holidays),
     policy,
@@ -159,10 +164,13 @@ function resolveScheduledCollectionDate({ schedule, policy, timeZone = 'Asia/Tai
     day_boundary_hour: boundaryHour,
     scheduled_at_utc: occurrence.scheduled_at_utc,
     delay_minutes: occurrence.delay_minutes,
+    schedule_advance_minutes: advance,
+    intended_collection_at_utc: intendedAt.toISOString(),
+    collection_due: now.getTime() >= intendedAt.getTime(),
   };
 }
 
-function resolveForEvent({ eventName, schedule, inputDate, policy, timeZone = 'Asia/Taipei', dayBoundaryHour = 0, now = new Date(), holidays = loadHolidaySet() }) {
+function resolveForEvent({ eventName, schedule, inputDate, policy, timeZone = 'Asia/Taipei', dayBoundaryHour = 0, scheduleAdvanceMinutes = 0, now = new Date(), holidays = loadHolidaySet() }) {
   if (String(inputDate || '').trim()) {
     const target = normalizeCompactDate(inputDate);
     return {
@@ -179,7 +187,7 @@ function resolveForEvent({ eventName, schedule, inputDate, policy, timeZone = 'A
   }
   if (eventName === 'schedule') {
     return {
-      ...resolveScheduledCollectionDate({ schedule, policy, timeZone, dayBoundaryHour, now, holidays }),
+      ...resolveScheduledCollectionDate({ schedule, policy, timeZone, dayBoundaryHour, scheduleAdvanceMinutes, now, holidays }),
       source: 'scheduled_occurrence',
     };
   }
@@ -203,10 +211,14 @@ function main() {
   const policy = args.get('policy') || 'same_calendar_date';
   const timeZone = args.get('time-zone') || 'Asia/Taipei';
   const dayBoundaryHour = args.get('day-boundary-hour') || 0;
+  const scheduleAdvanceMinutes = args.get('schedule-advance-minutes') ?? process.env.SCHEDULE_ADVANCE_MINUTES ?? 0;
   const nowArg = args.get('now');
   const now = nowArg ? new Date(nowArg) : new Date();
   if (Number.isNaN(now.getTime())) throw new Error(`Invalid --now value: ${nowArg}`);
-  const result = resolveForEvent({ eventName, schedule, inputDate, policy, timeZone, dayBoundaryHour, now });
+  const result = resolveForEvent({ eventName, schedule, inputDate, policy, timeZone, dayBoundaryHour, scheduleAdvanceMinutes, now });
+  if (result.collection_due === false && !args.has('json')) {
+    throw new Error(`WAITING_DATA: intended collection time ${result.intended_collection_at_utc} has not arrived`);
+  }
   if (args.has('json')) process.stdout.write(`${JSON.stringify(result)}\n`);
   else process.stdout.write(`${result.target_date}\n`);
 }
