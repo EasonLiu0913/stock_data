@@ -8,12 +8,12 @@ on:
       - 'scripts/build_institutional_distribution_score.js'
       - 'tests/tdcc_shareholding_snapshot.test.js'
   schedule:
-    # 台北時間週五 16:00 / 17:00 / 18:00 多次探測；週六 04:00、週一 08:10 補抓
-    - cron: '0 8 * * 5'
-    - cron: '0 9 * * 5'
-    - cron: '0 10 * * 5'
-    - cron: '0 20 * * 5'
-    - cron: '10 0 * * 1'
+    # Intended Taipei Fri 16:00 / 17:00 / 18:00, Sat 04:00, Mon 08:10; advance 1303 minutes.
+    - cron: '17 10 * * 4'
+    - cron: '17 11 * * 4'
+    - cron: '17 12 * * 4'
+    - cron: '17 22 * * 4'
+    - cron: '27 2 * * 0'
 
 permissions:
   contents: write
@@ -32,7 +32,29 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Resolve scheduled TDCC probe window
+        id: probe
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --time-zone Asia/Taipei --schedule-advance-minutes 1303 --json)
+          echo "Delay-safe TDCC probe: $resolved"
+          if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due ? 0 : 1)' "$resolved"; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::WAITING_DATA: intended TDCC probe time has not arrived."
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
       - name: Validate scripts
+        if: steps.probe.outputs.run == 'true'
         run: |
           set -euo pipefail
           node --check scripts/crawl_tdcc_shareholding_snapshot.js
@@ -40,11 +62,13 @@ jobs:
           node --test tests/tdcc_shareholding_snapshot.test.js
 
       - name: Fetch official TDCC snapshot
+        if: steps.probe.outputs.run == 'true'
         run: |
           set -euo pipefail
           node scripts/crawl_tdcc_shareholding_snapshot.js
 
       - name: Validate snapshot
+        if: steps.probe.outputs.run == 'true'
         run: |
           set -euo pipefail
           node - <<'NODE'
@@ -67,6 +91,7 @@ jobs:
           NODE
 
       - name: Commit new snapshot only
+        if: steps.probe.outputs.run == 'true'
         run: |
           set -euo pipefail
           git add data_tdcc_shareholding/latest.json data_tdcc_shareholding/manifest-*.json data_tdcc_shareholding/raw data_tdcc_shareholding/weekly
@@ -88,7 +113,7 @@ jobs:
           exit 1
 
       - name: Summary
-        if: always()
+        if: always() && steps.probe.outputs.run == 'true'
         run: |
           if [[ -f data_tdcc_shareholding/latest.json ]]; then
             node - <<'NODE' >> "$GITHUB_STEP_SUMMARY"
