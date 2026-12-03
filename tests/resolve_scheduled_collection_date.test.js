@@ -240,3 +240,35 @@ test('second-wave manual explicit collection date remains authoritative', () => 
   assert.equal(result.source, 'manual_explicit_date');
   assert.equal(result.target_date, '20260827');
 });
+
+test('compensated Sunday cron resolves Monday trade date and blocks early collection', () => {
+  const options = { schedule: '47 8 * * 0-4', policy: 'same_trade_date',
+    scheduleAdvanceMinutes: 1303, holidays: new Set() };
+  const early = resolveScheduledCollectionDate({ ...options, now: new Date('2026-12-06T08:48:00Z') });
+  const due = resolveScheduledCollectionDate({ ...options, now: new Date('2026-12-07T06:30:00Z') });
+  assert.equal(early.target_date, '20261207');
+  assert.equal(early.collection_due, false);
+  assert.equal(due.target_date, '20261207');
+  assert.equal(due.collection_due, true);
+  assert.equal(due.delay_minutes, 1303);
+  assert.equal(due.intended_collection_at_utc, '2026-12-07T06:30:00.000Z');
+});
+
+test('compensated cron crosses month and year without changing manual dates', () => {
+  const options = { schedule: '47 8 * * 0-4', policy: 'same_trade_date',
+    scheduleAdvanceMinutes: 1303, holidays: new Set() };
+  const due = resolveScheduledCollectionDate({ ...options, now: new Date('2027-01-01T06:30:00Z') });
+  assert.equal(due.target_date, '20270101');
+  const manual = resolveForEvent({ ...options, eventName: 'workflow_dispatch',
+    inputDate: '20261230', now: new Date('2027-01-01T06:30:00Z') });
+  assert.equal(manual.target_date, '20261230');
+});
+
+test('invalid compensation is rejected and default behavior is unchanged', () => {
+  const options = { schedule: '47 8 * * 0-4', policy: 'same_trade_date',
+    now: new Date('2026-12-06T08:48:00Z'), holidays: new Set() };
+  assert.throws(() => resolveScheduledCollectionDate({ ...options, scheduleAdvanceMinutes: 1440 }), /Invalid schedule advance/);
+  const legacy = resolveScheduledCollectionDate(options);
+  assert.equal(legacy.target_date, '20261206');
+  assert.equal(legacy.collection_due, true);
+});
