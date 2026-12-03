@@ -2,8 +2,8 @@ name: "[06 回填修復] Retry SMA Failed"
 
 on:
   schedule:
-    # 每天 13:19 台北時間 (05:19 UTC)
-    - cron: '19 5 * * *'
+    # Intended Taipei 21:00; advance 1303 minutes; after upstream crawl windows.
+    - cron: '17 15 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -66,7 +66,9 @@ jobs:
               --event-name "$EVENT_NAME" \
               --schedule "$SCHEDULE_EXPR" \
               --policy same_trade_date \
+              --schedule-advance-minutes 1303 \
               --json)
+            node -e 'const p=JSON.parse(process.argv[1]); if(!p.collection_due) throw new Error("WAITING_DATA: intended retry time has not arrived");' "$resolved"
             TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             echo "Delay-safe retry date: $resolved"
           else
