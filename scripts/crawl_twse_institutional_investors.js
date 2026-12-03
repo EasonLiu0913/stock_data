@@ -3,7 +3,8 @@ const path = require('path');
 
 const API_URL = 'https://www.twse.com.tw/rwd/zh/fund/T86';
 const OUTPUT_DIR = path.join(__dirname, '../data_twse_institutional_investors');
-const RATE_LIMIT_STATUS_CODES = new Set([307, 429, 503]);
+const RATE_LIMIT_STATUS_CODES = new Set([307, 429]);
+const TRANSIENT_HTTP_STATUS_CODES = new Set([502, 503, 504]);
 const DEFAULT_MIN_DELAY_MS = 3000;
 const DEFAULT_MAX_DELAY_MS = 5000;
 const DEFAULT_MISMATCH_COOLDOWN_MS = 90000;
@@ -67,11 +68,16 @@ function refreshFilesJson() {
 }
 
 function validatePayload(payload) {
+    if (!payload || payload.stat !== 'OK') throw new Error('TWSE response status is not OK');
     const requiredArrays = ['fields', 'data'];
     for (const key of requiredArrays) {
         if (!Array.isArray(payload[key])) {
             throw new Error(`TWSE response missing array field: ${key}`);
         }
+    }
+
+    if (payload.fields.length !== 19 || payload.data.length === 0 || payload.data.some(row => !Array.isArray(row) || row.length !== payload.fields.length)) {
+        throw new Error('TWSE T86 response has invalid field or row count');
     }
 
     if (!payload.date || !/^\d{8}$/.test(payload.date)) {
@@ -106,11 +112,14 @@ function buildTwseError(response, url) {
     return error;
 }
 
-async function fetchTwseForeignInvestorsOnce(dateStr = '') {
-    const params = new URLSearchParams({ selectType: 'ALL', response: 'json', _: String(Date.now()) });
+async function fetchTwseForeignInvestorsOnce(dateStr = '', { cacheBust = false, fetchImpl = fetch } = {}) {
+    const params = new URLSearchParams({ selectType: 'ALL', response: 'json' });
     if (dateStr) params.set('date', dateStr);
+    if (cacheBust) params.set('_', String(Date.now()));
     const url = `${API_URL}?${params.toString()}`;
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(90000),
         headers: {
             accept: 'application/json, text/plain, */*',
             'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
@@ -118,7 +127,9 @@ async function fetchTwseForeignInvestorsOnce(dateStr = '') {
     });
 
     if (!response.ok) {
-        throw buildTwseError(response, url);
+        const error = buildTwseError(response, url);
+        if (response.body) await response.body.cancel().catch(() => {});
+        throw error;
     }
 
     const payload = await response.json();
@@ -135,31 +146,43 @@ function randomDelay(minMs, maxMs) {
     return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
 }
 
-async function fetchTwseForeignInvestors(dateStr = '') {
-    const maxRetries = getNumberArg('--max-retries', 3);
-    const rateLimitCooldownMs = getNumberArg('--rate-limit-cooldown', 90000);
-    let attempt = 0;
-
+async function fetchTwseForeignInvestors(dateStr = '', {
+    maxRetries = getNumberArg('--max-retries', 3),
+    httpRetries = getNumberArg('--http-retries', 2),
+    rateLimitCooldownMs = getNumberArg('--rate-limit-cooldown', 90000),
+    cacheBust = false,
+    fetchImpl = fetch,
+    sleepImpl = sleep,
+} = {}) {
+    let transientAttempts = 0;
+    let rateAttempts = 0;
     while (true) {
         try {
-            return await fetchTwseForeignInvestorsOnce(dateStr);
+            return await fetchTwseForeignInvestorsOnce(dateStr, { cacheBust, fetchImpl });
         } catch (error) {
-            attempt++;
-            const shouldRetry = RATE_LIMIT_STATUS_CODES.has(error.status) && attempt <= maxRetries;
-            if (!shouldRetry) throw error;
-
-            const cooldown = rateLimitCooldownMs * attempt;
-            console.log(`🕒 Got ${error.status}; cooling down ${Math.round(cooldown / 1000)}s before retry ${attempt}/${maxRetries}`);
-            console.log(`   URL: ${error.url || '(unknown)'}`);
-            if (error.headers) {
-                console.log(`   Headers: ${formatDebugHeaders(error.headers) || '(none)'}`);
+            const networkFailure = error.name === 'TimeoutError' || error.name === 'AbortError'
+                || (error instanceof TypeError && ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_HEADERS_TIMEOUT'].includes(error.cause?.code));
+            let cooldown;
+            if (RATE_LIMIT_STATUS_CODES.has(error.status)) {
+                if (rateAttempts >= maxRetries) throw error;
+                cooldown = rateLimitCooldownMs * ++rateAttempts;
+            } else if (TRANSIENT_HTTP_STATUS_CODES.has(error.status) || networkFailure) {
+                if (transientAttempts >= httpRetries) throw error;
+                ++transientAttempts;
+                // Keep 503 on the conservative rate-limit cooldown, not a rapid retry.
+                cooldown = error.status === 503 ? rateLimitCooldownMs * transientAttempts : 15000 * 2 ** (transientAttempts - 1);
+            } else {
+                throw error;
             }
-            await sleep(cooldown);
+            console.log(`TWSE ${error.status || error.name}; cooling down ${Math.round(cooldown / 1000)}s before retry (HTTP ${transientAttempts}/${httpRetries}, rate-limit ${rateAttempts}/${maxRetries})`);
+            if (error.url) console.log(`   URL: ${error.url}`);
+            if (error.headers) console.log(`   Headers: ${formatDebugHeaders(error.headers) || '(none)'}`);
+            await sleepImpl(cooldown);
         }
     }
 }
 
-(async () => {
+async function main() {
     try {
         const targetDate = normalizeDateInput(getArg('--date') || getPositionalDate()) || getTaipeiTodayCompact();
         const maxRetries = getNumberArg('--max-retries', 3);
@@ -169,7 +192,7 @@ async function fetchTwseForeignInvestors(dateStr = '') {
         let payload = null;
 
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            payload = await fetchTwseForeignInvestors(targetDate);
+            payload = await fetchTwseForeignInvestors(targetDate, { cacheBust: attempt > 0 });
             if (!targetDate || payload.date === targetDate) break;
 
             if (attempt >= maxRetries) {
@@ -197,4 +220,7 @@ async function fetchTwseForeignInvestors(dateStr = '') {
         console.error(`❌ Failed to crawl TWSE institutional investors data: ${error.message}`);
         process.exit(1);
     }
-})();
+}
+
+if (require.main === module) main();
+module.exports = { fetchTwseForeignInvestorsOnce, fetchTwseForeignInvestors, validatePayload };
