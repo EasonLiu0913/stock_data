@@ -2,12 +2,12 @@ name: "[01 台股資料] Crawl TWSE Margin Balance"
 
 on:
   schedule:
-    # 平日 14:27 台北時間 (06:27 UTC)
-    - cron: '27 6 * * 1-5'
-    # 平日 14:47 台北時間 (06:47 UTC)
-    - cron: '47 6 * * 1-5'
-    # 平日 15:07 台北時間 (07:07 UTC)
-    - cron: '7 7 * * 1-5'
+    # TWSE margin production approximately 21:00; intended 21:30/21:50/22:10 Taipei.
+    - cron: '47 15 * * 0-4'
+    - cron: '7 16 * * 0-4'
+    - cron: '27 16 * * 0-4'
+    # Uncompensated recovery at 22:10 Taipei.
+    - cron: '10 14 * * 1-5'
   workflow_dispatch:
     inputs:
       date:
@@ -30,6 +30,7 @@ jobs:
     outputs:
       target_date: ${{ steps.existing.outputs.target_date }}
       pages_changed: ${{ steps.commit.outputs.pages_changed }}
+      waiting: ${{ steps.existing.outputs.waiting }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -54,13 +55,23 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            advance=1303
+            if [ "$SCHEDULE_EXPR" = "10 14 * * 1-5" ]; then advance=0; fi
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
+              --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
               --schedule "$SCHEDULE_EXPR" \
               --policy same_trade_date \
               --json)
             TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             echo "Delay-safe scheduled date: $resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+              echo "waiting=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or non-trading date: $TARGET_DATE; no crawl or commit."
+              echo "- WAITING_DATA / non-trading date: $TARGET_DATE" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           else
             # Preserve the legacy manual no-date behavior; scheduled runs no longer use runner time.
             TARGET_DATE=$(TZ='Asia/Taipei' date --date='3 hours ago' '+%Y%m%d')
@@ -88,7 +99,7 @@ jobs:
 
       - name: Probe whether TWSE has published the target date
         id: availability
-        if: steps.existing.outputs.exists != 'true'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         shell: bash
         env:
           TARGET_DATE: ${{ steps.existing.outputs.target_date }}
@@ -128,18 +139,18 @@ jobs:
           fi
 
       - name: Setup Node.js
-        if: steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
         uses: actions/setup-node@v7
         with:
           node-version: '24'
 
       - name: Install dependencies
-        if: steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
         run: npm ci
 
       - name: Crawl TWSE margin balance data
         id: crawl
-        if: steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
         continue-on-error: true
         shell: bash
         run: |
@@ -148,7 +159,7 @@ jobs:
 
       - name: Collect TWSE margin data status
         id: collect_status
-        if: always() && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -165,16 +176,16 @@ jobs:
             --output "$RUNNER_TEMP/workflow-data-status/evaluated.json"
 
       - name: Write TWSE margin data summary
-        if: always() && steps.existing.outputs.exists != 'true' && steps.collect_status.outcome == 'success'
+        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.collect_status.outcome == 'success'
         run: node scripts/write_workflow_data_summary.js --input "$RUNNER_TEMP/workflow-data-status/evaluated.json"
 
       - name: Enforce TWSE margin completeness gate
         id: completeness_gate
-        if: always() && steps.existing.outputs.exists != 'true' && steps.collect_status.outcome == 'success'
+        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.collect_status.outcome == 'success'
         run: node scripts/gate_workflow_data_completeness.js --input "$RUNNER_TEMP/workflow-data-status/evaluated.json"
 
       - name: Fail safely if completeness status could not be built
-        if: always() && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.collect_status.outcome != 'success'
+        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.collect_status.outcome != 'success'
         shell: bash
         run: |
           {
@@ -289,7 +300,7 @@ jobs:
   prepare-daily-gainers-facts:
     name: 觸發當日 5% 漲幅 Facts
     needs: crawl-twse-margin-balance
-    if: needs.crawl-twse-margin-balance.result == 'success'
+    if: needs.crawl-twse-margin-balance.result == 'success' && needs.crawl-twse-margin-balance.outputs.waiting != 'true'
     uses: ./.github/workflows/analyze-daily-gainers-margin-flow-2200.yml
     with:
       date: ${{ needs.crawl-twse-margin-balance.outputs.target_date }}
@@ -297,5 +308,5 @@ jobs:
   deploy-pages:
     name: 發布更新後分析到 GitHub Pages
     needs: crawl-twse-margin-balance
-    if: needs.crawl-twse-margin-balance.result == 'success' && needs.crawl-twse-margin-balance.outputs.pages_changed == 'true'
+    if: needs.crawl-twse-margin-balance.result == 'success' && needs.crawl-twse-margin-balance.outputs.waiting != 'true' && needs.crawl-twse-margin-balance.outputs.pages_changed == 'true'
     uses: ./.github/workflows/deploy-pages.yml
