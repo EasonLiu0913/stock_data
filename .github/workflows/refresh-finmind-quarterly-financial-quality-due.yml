@@ -2,8 +2,8 @@ name: '[07 研究] FinMind－季財報品質到期刷新'
 
 on:
   schedule:
-    # Daily 09:35 Asia/Taipei. The planner is local-only and exits cheaply when nothing is due.
-    - cron: '35 1 * * *'
+    # Intended daily 09:35 Taipei; advance 1303 minutes; bounded due-only planner.
+    - cron: '52 3 * * *'
   workflow_dispatch:
     inputs:
       as_of_date:
@@ -27,6 +27,7 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
+      ready: ${{ steps.date.outputs.ready }}
       as_of_date: ${{ steps.date.outputs.as_of_date }}
       due_count: ${{ steps.plan.outputs.due_count }}
       selected_count: ${{ steps.plan.outputs.selected_count }}
@@ -47,16 +48,28 @@ jobs:
         id: date
         env:
           INPUT_AS_OF_DATE: ${{ inputs.as_of_date }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
           set -euo pipefail
           if [ -n "${INPUT_AS_OF_DATE:-}" ]; then
             as_of_date="$INPUT_AS_OF_DATE"
+          elif [ "$EVENT_NAME" = schedule ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended FinMind planning window has not arrived."
+              exit 0
+            fi
+            as_of_date=$(node -e 'const d=JSON.parse(process.argv[1]).target_date;process.stdout.write(`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`)' "$resolved")
           else
             as_of_date="$(TZ=Asia/Taipei date +%F)"
           fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "as_of_date=$as_of_date" >> "$GITHUB_OUTPUT"
 
       - name: Validate deterministic freshness logic
+        if: steps.date.outputs.ready == 'true'
         run: |
           node --check scripts/backfill_finmind_quarterly_financial_quality_batch.js
           node --check scripts/verify_financial_quality_master_propagation.js
@@ -64,6 +77,7 @@ jobs:
           node --test tests/fundamental_quality_8021_regression.test.js
 
       - name: Build bounded due-only queue
+        if: steps.date.outputs.ready == 'true'
         id: plan
         env:
           AS_OF_DATE: ${{ steps.date.outputs.as_of_date }}
@@ -73,6 +87,7 @@ jobs:
           node scripts/backfill_finmind_quarterly_financial_quality_batch.js             --plan-due true             --due-only true             --start-quarter 2023Q1             --end-quarter 2026Q2             --as-of-date "$AS_OF_DATE"             --batch-size 1             --max-due-stocks "$MAX_DUE_STOCKS"
 
       - name: Summarize plan
+        if: steps.date.outputs.ready == 'true'
         env:
           AS_OF_DATE: ${{ steps.date.outputs.as_of_date }}
           DUE_COUNT: ${{ steps.plan.outputs.due_count }}
@@ -95,7 +110,7 @@ jobs:
         run: node scripts/write_workflow_schedule_summary.js
   refresh:
     needs: plan
-    if: needs.plan.outputs.selected_count != '0'
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.selected_count != '0'
     strategy:
       max-parallel: 1
       fail-fast: false
@@ -182,7 +197,7 @@ jobs:
 
   rebuild-master:
     needs: [plan, refresh]
-    if: needs.plan.outputs.selected_count != '0' && needs.refresh.result == 'success'
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.selected_count != '0' && needs.refresh.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -249,7 +264,7 @@ jobs:
 
   no-op:
     needs: plan
-    if: needs.plan.outputs.selected_count == '0'
+    if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.selected_count == '0'
     runs-on: ubuntu-24.04
     steps:
       - run: echo "No due FinMind quarterly financial-quality coverage; no API quota consumed."
