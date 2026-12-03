@@ -2,12 +2,11 @@ name: "[03 市場環境] Prepare Market Environment"
 
 on:
   schedule:
-    # 台北時間週二至週六 06:55、07:25、07:55。
-    # 上游 [02 外部市場] 於 06:40、07:10、07:40 抓取，這裡固定延後 15 分鐘，
-    # 避免 Prepare 在 final external-market snapshot 尚未 push 到 main 前先啟動。
-    - cron: '55 22 * * 1-5'
-    - cron: '25 23 * * 1-5'
-    - cron: '55 23 * * 1-5'
+    # Intended Taipei Tue-Sat 06:55 / 07:25 / 07:55; 15 minutes after upstream probes.
+    # Advance 1303 minutes; retain first-occurrence-only repair dispatch.
+    - cron: '12 1 * * 1-5'
+    - cron: '42 1 * * 1-5'
+    - cron: '12 2 * * 1-5'
   workflow_dispatch:
     inputs:
       forecast_date:
@@ -63,8 +62,14 @@ jobs:
               --event-name "$EVENT_NAME" \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
+              --schedule-advance-minutes 1303 \
               --json)"
-            scheduled_at="$(printf '%s' "$occurrence_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).scheduled_at_utc))')"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$occurrence_json"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended environment preparation time has not arrived."
+              exit 0
+            fi
+            scheduled_at="$(printf '%s' "$occurrence_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).intended_collection_at_utc))')"
             args+=(--now "$scheduled_at")
             echo "Scheduled forecast resolver anchor: $scheduled_at"
           fi
@@ -74,10 +79,12 @@ jobs:
           set -a
           source /tmp/environment-dates.env
           set +a
+          echo "run=true" >> "$GITHUB_OUTPUT"
           echo "forecast_date=$FORECAST_TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "base_date=$FORECAST_BASE_DATE" >> "$GITHUB_OUTPUT"
 
       - name: Refresh base-date upstream data and dispatch independent recoveries
+        if: steps.dates.outputs.run == 'true'
         id: upstream
         shell: bash
         env:
@@ -144,7 +151,7 @@ jobs:
           echo "- This [03] run: FAIL (new scheduled runs will recheck; no automatic [03] dispatch)" >> "$GITHUB_STEP_SUMMARY"
           # Only the first scheduled occurrence dispatches repairs. Other scheduled
           # attempts independently recheck main and fail if still missing.
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" != "55 22 * * 1-5" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" != "12 1 * * 1-5" ]; then
             echo "- Recovery: deferred to first scheduled dispatch; no duplicate triggered" >> "$GITHUB_STEP_SUMMARY"
             echo "::error::Upstream incomplete: ${missing[*]}; waiting for the next scheduled [03] check."
             exit 1
@@ -183,6 +190,7 @@ jobs:
           exit 1
 
       - name: Validate existing snapshot before retry
+        if: steps.dates.outputs.run == 'true'
         id: existing
         shell: bash
         env:
@@ -210,7 +218,7 @@ jobs:
           fi
 
       - name: Refresh external market inputs from current main
-        if: steps.existing.outputs.skip != 'true'
+        if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -219,7 +227,7 @@ jobs:
           echo "Refreshed external-market, market-risk and TAIFEX futures inputs from current origin/main."
 
       - name: Generate immutable shadow environment snapshot
-        if: steps.existing.outputs.skip != 'true'
+        if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
         shell: bash
         env:
           STRICT: ${{ toJSON(inputs.strict) }}
@@ -232,7 +240,7 @@ jobs:
           node scripts/generate_market_environment.js "${args[@]}"
 
       - name: Verify regenerated environment integrity
-        if: steps.existing.outputs.skip != 'true'
+        if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
         run: |
           set -euo pipefail
           args=(--forecast-date "$FORECAST_TARGET_DATE" --base-date "$FORECAST_BASE_DATE")
@@ -245,15 +253,15 @@ jobs:
           node scripts/verify_market_environment.js "${args[@]}"
 
       - name: Install market environment banner
-        if: steps.existing.outputs.skip != 'true'
+        if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
         run: node scripts/install_market_environment_ui.js
 
       - name: Run market environment tests
-        if: steps.existing.outputs.skip != 'true'
+        if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
         run: node --test tests/market_environment.test.js
 
       - name: Commit and push snapshot and UI
-        if: steps.existing.outputs.skip != 'true'
+        if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -282,7 +290,9 @@ jobs:
             echo ""
             echo "- Forecast date: \`$FORECAST_TARGET_DATE\`"
             echo "- Base trade date: \`$FORECAST_BASE_DATE\`"
-            if [ "${{ steps.upstream.conclusion }}" = "failure" ]; then
+            if [ "${{ steps.dates.outputs.run }}" = "false" ]; then
+              echo "- Result: WAITING_DATA — no collection or repair dispatch."
+            elif [ "${{ steps.upstream.conclusion }}" = "failure" ]; then
               echo "- Result: FAIL — required upstream data missing or invalid; independent repair workflows requested where permitted."
               echo "- Continuation: only the existing scheduled [03] runs recheck; this run will not be resumed."
             elif [ "${{ steps.existing.outputs.skip }}" = "true" ]; then
