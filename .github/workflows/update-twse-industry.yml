@@ -2,8 +2,8 @@ name: "[07 維護更新] Update TWSE Industry Lists"
 
 on:
   schedule:
-    # 06:42 Taipei Time (22:42 UTC)
-    - cron: '42 22 * * *'
+    # Intended Taipei daily 06:42; advance 1303 minutes.
+    - cron: '59 0 * * *'
   workflow_dispatch:
 
 permissions:
@@ -31,7 +31,27 @@ jobs:
           cache: 'npm'
           cache-dependency-path: package-lock.json
 
+      - name: Resolve compensated maintenance window
+        id: schedule_gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = schedule ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended maintenance window has not arrived."
+              exit 0
+            fi
+            echo "date=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
+        if: steps.schedule_gate.outputs.ready == 'true'
         uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
@@ -40,14 +60,17 @@ jobs:
             ${{ runner.os }}-playwright-
 
       - name: Install dependencies
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: |
           npm ci
           npx playwright install --with-deps chromium
 
       - name: Update TWSE industry lists
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: node scripts/extract_twse_industry.js
 
       - name: Validate repaired consolidated list
+        if: steps.schedule_gate.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -62,6 +85,7 @@ jobs:
           done
 
       - name: Audit workflows that consumed the truncated list
+        if: steps.schedule_gate.outputs.ready == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -145,9 +169,11 @@ jobs:
           jq -r '.consumers[] | "- \(.workflow) — run \(.run_id) — count=\(.observed_stock_count // "unknown") — confirmed137=\(.confirmed_137)"' "$report" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate TWSE files.json only
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: node scripts/generate_file_lists.js --only data_twse
 
       - name: Commit and push changes
+        if: steps.schedule_gate.outputs.ready == 'true'
         shell: bash
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
