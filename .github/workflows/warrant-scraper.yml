@@ -2,10 +2,9 @@ name: "[01 台股資料] Warrant Data Scraper"
 
 on:
   schedule:
-    # 05:11 TPE (21:11 UTC)
-    - cron: '11 21 * * *'
-    # 07:23 TPE (23:23 UTC)
-    - cron: '23 23 * * *'
+    # Intended Taipei 05:11 / 07:23; advance 1303 minutes; source title determines date.
+    - cron: '28 23 * * *'
+    - cron: '40 1 * * *'
   workflow_dispatch:
 
 permissions:
@@ -34,7 +33,26 @@ jobs:
           cache: 'npm'
           cache-dependency-path: package-lock.json
 
+      - name: Resolve compensated collection window
+        id: schedule_gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = schedule ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended collection window has not arrived."
+              exit 0
+            fi
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Cache Playwright browsers
+        if: steps.schedule_gate.outputs.ready == 'true'
         id: playwright-cache
         uses: actions/cache@v5
         with:
@@ -44,18 +62,21 @@ jobs:
             ${{ runner.os }}-playwright-
 
       - name: Install Node dependencies
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: npm ci
         timeout-minutes: 5
 
       - name: Validate warrant source-date contract
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: node --test tests/extract_warrant_data.test.js
 
       - name: Install Playwright Chromium on cache miss
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        if: steps.schedule_gate.outputs.ready == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium
         timeout-minutes: 5
 
       - name: Verify Chromium runtime
+        if: steps.schedule_gate.outputs.ready == 'true'
         id: chromium-smoke-test
         continue-on-error: true
         timeout-minutes: 2
@@ -73,12 +94,12 @@ jobs:
           NODE
 
       - name: Install Playwright system dependencies only when needed
-        if: steps.chromium-smoke-test.outcome == 'failure'
+        if: steps.schedule_gate.outputs.ready == 'true' && steps.chromium-smoke-test.outcome == 'failure'
         run: npx playwright install-deps chromium
         timeout-minutes: 5
 
       - name: Verify Chromium runtime after dependency install
-        if: steps.chromium-smoke-test.outcome == 'failure'
+        if: steps.schedule_gate.outputs.ready == 'true' && steps.chromium-smoke-test.outcome == 'failure'
         timeout-minutes: 2
         run: |
           node - <<'NODE'
@@ -94,16 +115,19 @@ jobs:
           NODE
 
       - name: Run TWSE warrant extractor
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: |
           echo "🚀 開始執行 extract_warrant_data.js..."
           node scripts/extract_warrant_data.js
 
       - name: Generate TWSE files.json only
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: |
           echo "📑 正在產生檔案列表..."
           node scripts/generate_file_lists.js --only data_twse
 
       - name: Commit and push data
+        if: steps.schedule_gate.outputs.ready == 'true'
         shell: bash
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
