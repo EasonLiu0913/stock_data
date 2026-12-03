@@ -2,10 +2,11 @@ name: "[03 市場環境] Build TWSE Market Chart"
 
 on:
   schedule:
-    # 平日 18:57 台北時間 (10:57 UTC)
-    - cron: '57 10 * * 1-5'
-    # 隔日 02:33 台北時間再次補抓；scheduled occurrence 仍屬前一個台北交易日
-    - cron: '33 18 * * 1-5'
+    # Intended Taipei trade-date 20:10 and next day 03:46 (456-minute original gap).
+    - cron: '27 14 * * 0-4'
+    - cron: '3 22 * * 0-4'
+    # Uncompensated recovery at next day 03:46 Taipei.
+    - cron: '46 19 * * 1-5'
   workflow_dispatch:
     inputs:
       date:
@@ -75,11 +76,24 @@ jobs:
             TARGET_DATE="$DATE_INPUT"
             DATE_SOURCE="manual input"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            TARGET_DATE="$(node scripts/resolve_scheduled_collection_date.js \
+            advance=1303
+            if [ "$EVENT_SCHEDULE" = "46 19 * * 1-5" ]; then advance=0; fi
+            resolved=$(node scripts/resolve_scheduled_collection_date.js \
+              --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_trade_date \
-              --day-boundary-hour 8)"
+              --day-boundary-hour 8 --json)
+            TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
+            echo "Delay-safe scheduled date: $resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+              echo "matrix=[]" >> "$GITHUB_OUTPUT"
+              echo "mode=waiting-data" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or non-trading date: $TARGET_DATE; no crawl or publication."
+              echo "- WAITING_DATA / non-trading date: $TARGET_DATE" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             DATE_SOURCE="logical scheduled trade date with 08:00 boundary"
           else
             TARGET_DATE=$(TZ='Asia/Taipei' date --date='8 hours ago' '+%Y%m%d')
@@ -303,6 +317,8 @@ jobs:
     needs: [route-and-daily-refresh, physical-month-batches]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.prices.outputs.ready }}
     steps:
       - name: Validate routed refresh
         shell: bash
@@ -323,7 +339,7 @@ jobs:
                 exit 1
               fi
               ;;
-            daily-single-month|no-fetch)
+            daily-single-month|no-fetch|waiting-data)
               if [ "$BATCH_RESULT" != "skipped" ]; then
                 echo "Unexpected physical batch result for $MODE: $BATCH_RESULT" >&2
                 exit 1
@@ -336,10 +352,58 @@ jobs:
           esac
           echo "TWSE refresh gate passed in mode: $MODE"
 
+      - name: Checkout latest committed price sources
+        if: needs.route-and-daily-refresh.outputs.mode != 'waiting-data'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build_tsmc_equipment_demand_dashboard_data.js
+            /scripts/lib/stock_price_provider.js
+            /data_twse_market_chart/market_chart.json
+
+      - name: Check dashboard price readiness on the same committed snapshot
+        id: prices
+        shell: bash
+        env:
+          MODE: ${{ needs.route-and-daily-refresh.outputs.mode }}
+          TARGET_DATE: ${{ needs.route-and-daily-refresh.outputs.target_date }}
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = "waiting-data" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          latest=$(node -e 'const p=require("./data_twse_market_chart/market_chart.json");const d=p.data.map(r=>String(r.date)).filter(d=>/^20\d{6}$/.test(d)).sort().at(-1);if(!d)throw Error("No market date");process.stdout.write(d)')
+          if [[ "$latest" < "$TARGET_DATE" ]]; then
+            echo "Market chart behind requested date: $latest < $TARGET_DATE" >&2
+            exit 1
+          fi
+          git sparse-checkout add --no-cone "/data_twse_mi_index/${latest}_twse_mi_index.json" "/data_fubon/fubon_${latest}_sma.json"
+          while IFS= read -r code; do
+            git sparse-checkout add --no-cone "/data_history_sma/${code}.json"
+          done < <(node -e 'for(const s of require("./scripts/build_tsmc_equipment_demand_dashboard_data").STOCKS)console.log(s.code)')
+          LATEST="$latest" node - <<'NODE'
+          const fs = require('node:fs');
+          const { STOCKS } = require('./scripts/build_tsmc_equipment_demand_dashboard_data');
+          const { getDailyPrice } = require('./scripts/lib/stock_price_provider');
+          const date = process.env.LATEST;
+          const missing = STOCKS.filter(s => !getDailyPrice(s.code, date)).map(s => s.code);
+          const ready = missing.length === 0;
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${ready}\n`);
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, ready
+            ? `- Dashboard prices READY: ${date}\n`
+            : `- WAITING_DATA: ${date}; missing prices: ${missing.join(', ')}\n`);
+          console.log({ date, ready, missing });
+          NODE
+
   refresh-tsmc-equipment-dashboard:
     name: Refresh TSMC equipment demand dashboard
     needs: market-chart-gate
-    if: ${{ !cancelled() && needs.market-chart-gate.result == 'success' }}
+    if: ${{ !cancelled() && needs.market-chart-gate.result == 'success' && needs.market-chart-gate.outputs.ready == 'true' }}
     uses: ./.github/workflows/build-tsmc-equipment-demand-dashboard.yml
     with:
       deploy_pages: false
