@@ -14,8 +14,8 @@ on:
         default: false
         type: boolean
   schedule:
-    # 12:20 Asia/Taipei every day; non-trading days are skipped below.
-    - cron: '20 4 * * *'
+    # Intended Taipei 14:20 daily (13:50 production + 30 minutes); advance 1303 minutes.
+    - cron: '37 8 * * *'
 
 permissions:
   contents: write
@@ -74,10 +74,17 @@ jobs:
               --event-name "$EVENT_NAME" \
               --schedule "$SCHEDULE_EXPR" \
               --policy next_trade_date \
+              --schedule-advance-minutes 1303 \
               --json)
             logical_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.logical_date);' "$resolved")
             target_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             is_trading_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(String(p.is_trading_date));' "$resolved")
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due ? 0 : 1)' "$resolved"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "date=" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended TWT49U collection time has not arrived."
+              exit 0
+            fi
             if [ "$is_trading_date" != "true" ]; then
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "date=" >> "$GITHUB_OUTPUT"
