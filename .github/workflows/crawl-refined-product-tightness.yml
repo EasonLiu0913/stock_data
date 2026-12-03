@@ -5,7 +5,8 @@ on:
     # 台灣時間週二至週六 07:20；對應美國週一至週五晚間。
     # EIA APIv2 並非所有資料都有固定更新時間，因此每日檢查一次，
     # 同 observation_date 預設不覆寫，避免沒有新資料時產生垃圾 commit。
-    - cron: '20 23 * * 1-5'
+    # Advance 1303 minutes; intended Taipei Tue-Sat 07:20 unchanged.
+    - cron: '37 1 * * 1-5'
   workflow_dispatch:
     inputs:
       date:
@@ -70,18 +71,27 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             echo "date=$INPUT_DATE" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            date=$(node scripts/resolve_scheduled_collection_date.js \
+            resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name "$EVENT_NAME" \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
-              --time-zone UTC)
+              --time-zone UTC --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended EIA window has not arrived."
+              exit 0
+            fi
+            date=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
             echo "Scheduled EIA query upper bound: $date"
             echo "date=$date" >> "$GITHUB_OUTPUT"
           else
             echo "date=" >> "$GITHUB_OUTPUT"
           fi
 
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
       - name: Generate refined-product tightness factor
+        if: steps.query-date.outputs.run == 'true'
         id: generate
         shell: bash
         env:
@@ -139,7 +149,7 @@ jobs:
           ' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report unchanged observation
-        if: steps.generate.outputs.changed != 'true'
+        if: steps.query-date.outputs.run == 'true' && steps.generate.outputs.changed != 'true'
         run: |
           echo "No new EIA aligned observation."
           echo "Latest observation: ${{ steps.generate.outputs.observation_date }}"
