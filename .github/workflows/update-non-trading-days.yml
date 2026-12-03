@@ -2,8 +2,8 @@ name: "[07 維護更新] Update Non-Trading Days"
 
 on:
   schedule:
-    # 每年 12/27、12/30、12/31 的 06:11 台北時間 (22:11 UTC)
-    - cron: '11 22 26,29-30 12 *'
+    # Intended Taipei Dec 27/30/31 06:11; advance 1303 minutes.
+    - cron: '28 0 26,29-30 12 *'
   workflow_dispatch:
 
 permissions:
@@ -22,13 +22,35 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
+      - name: Resolve compensated maintenance window
+        id: schedule_gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = schedule ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended maintenance window has not arrived."
+              exit 0
+            fi
+            echo "date=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")" >> "$GITHUB_OUTPUT"
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: npm ci
 
       - name: Update TWSE non-trading days
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: node scripts/update_non_trading_days_from_twse_holidays.js
 
       - name: Commit and push changes
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
