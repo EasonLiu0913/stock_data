@@ -14,8 +14,8 @@ on:
         default: false
         type: boolean
   schedule:
-    # 台北週二至週六 06:35；約紐約收盤後 1.5～2.5 小時。
-    - cron: '35 22 * * 1-5'
+    # Intended Taipei Tue-Sat 06:35; after 17:00 New York in both seasons. Advance 1303 minutes.
+    - cron: '52 0 * * 1-5'
 
 permissions:
   contents: write
@@ -49,9 +49,15 @@ jobs:
               --event-name schedule \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
+              --schedule-advance-minutes 1303 \
               --time-zone UTC \
               --json)
-            scheduled_at=$(node -e "const fs=require('node:fs'); const payload=JSON.parse(fs.readFileSync(0,'utf8')); process.stdout.write(payload.scheduled_at_utc)" <<< "$occurrence_json")
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$occurrence_json"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended VIX collection time has not arrived."
+              exit 0
+            fi
+            scheduled_at=$(node -e "const fs=require('node:fs'); const payload=JSON.parse(fs.readFileSync(0,'utf8')); process.stdout.write(payload.intended_collection_at_utc)" <<< "$occurrence_json")
             target=$(node -e "process.stdout.write(require('./scripts/crawl_vix_index').resolveAutomaticTargetDate(new Date(process.argv[1])))" "$scheduled_at")
             echo "Scheduled occurrence: $scheduled_at"
           else
