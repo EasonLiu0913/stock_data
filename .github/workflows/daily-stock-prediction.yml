@@ -2,8 +2,11 @@ name: '[04 預測覆盤] 每日產生股票預測'
 
 on:
   schedule:
-    - cron: '52 23 * * 0-4'
-    - cron: '12 20 * * 0-4'
+    # Intended Taipei weekdays 04:50 / 08:30; original 220-minute gap.
+    # Early probe may fail readiness; second follows Market Environment 07:55.
+    # Advance 1303 minutes; never start a scheduled live capture after market open.
+    - cron: '7 23 * * 6,0-3'
+    - cron: '47 2 * * 0-4'
   workflow_dispatch:
     inputs:
       forecast_date:
@@ -71,15 +74,34 @@ jobs:
           INPUT_FORECAST_DATE: ${{ inputs.forecast_date }}
           FORCE_RUN: ${{ inputs.force_v1 }}
           FORCE_ENVIRONMENT: ${{ inputs.force_environment }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
           set -euo pipefail
+
+          if [ "$EVENT_NAME" = schedule ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
+            anchor=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).intended_collection_at_utc)' "$resolved")
+            if ! node -e 'const p=JSON.parse(process.argv[1]); const date=p.target_date; const cutoff=Date.parse(`${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)}T09:00:00+08:00`); process.exit(p.collection_due && p.is_trading_date && Date.now()<cutoff ? 0 : 1)' "$resolved"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or outside intended pre-open session: $resolved"
+              exit 0
+            fi
+            echo "PREDICTION_SCHEDULE_ANCHOR=$anchor" >> "$GITHUB_ENV"
+            cutoff=$(node -e 'const d=JSON.parse(process.argv[1]).target_date;process.stdout.write(`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}T09:00:00+08:00`)' "$resolved")
+            echo "PREDICTION_LIVE_CUTOFF=$cutoff" >> "$GITHUB_ENV"
+          fi
 
           if [ -n "${INPUT_FORECAST_DATE:-}" ]; then
             target_date="$INPUT_FORECAST_DATE"
             date_mode="manual"
           else
             node --check scripts/resolve_latest_complete_prediction_base.js
-            auto_json=$(node scripts/resolve_latest_complete_prediction_base.js --json)
+            if [ "$EVENT_NAME" = schedule ]; then
+              auto_json=$(node -e 'const r=require("./scripts/resolve_latest_complete_prediction_base");process.stdout.write(JSON.stringify(r.resolveLatestCompletePredictionBase(new Date(process.argv[1]),undefined,{scheduledBeforeOpen:true})))' "$anchor")
+            else
+              auto_json=$(node scripts/resolve_latest_complete_prediction_base.js --json)
+            fi
             target_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.forecast_target_date);' "$auto_json")
             auto_base=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.base_trade_date);' "$auto_json")
             auto_eligible=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.latest_eligible_base_date);' "$auto_json")
@@ -147,7 +169,7 @@ jobs:
           }
           const baseDate=String(process.env.FORECAST_BASE_DATE||'');
           if(!/^20\d{6}$/.test(baseDate)) throw new Error(`Invalid FORECAST_BASE_DATE: ${baseDate}`);
-          const now=new Date(); const ny=zonedParts(now,'America/New_York'); const nyDate=`${ny.year}${ny.month}${ny.day}`;
+          const now=new Date(process.env.PREDICTION_SCHEDULE_ANCHOR || Date.now()); const ny=zonedParts(now,'America/New_York'); const nyDate=`${ny.year}${ny.month}${ny.day}`;
           const hour=Number(ny.hour), minute=Number(ny.minute); const closed=hour>16||(hour===16&&minute>=30);
           const latestCompleted=usMarketTradingDayAtOrBefore(closed?nyDate:previousCalendarDate(nyDate));
           const expectedFromBase=usMarketTradingDayAtOrBefore(baseDate);
@@ -174,7 +196,13 @@ jobs:
         if: steps.dates.outputs.run == 'true'
         run: |
           set -euo pipefail
+          if [ -n "${PREDICTION_LIVE_CUTOFF:-}" ]; then
+            node -e 'if(Date.now()>=Date.parse(process.env.PREDICTION_LIVE_CUTOFF))throw Error("Pre-open live capture cutoff exceeded")'
+          fi
           node scripts/resolve_forecast_dates.js --target-date "$FORECAST_TARGET_DATE" --github-env --capture-market-context > /tmp/prediction-context.env
+          if [ -n "${PREDICTION_LIVE_CUTOFF:-}" ]; then
+            node -e 'if(Date.now()>=Date.parse(process.env.PREDICTION_LIVE_CUTOFF))throw Error("Live capture crossed pre-open cutoff; refusing publication")'
+          fi
           cat /tmp/prediction-context.env >> "$GITHUB_ENV"
 
       - name: Generate or reuse market environment snapshot
@@ -279,6 +307,7 @@ jobs:
           exit 1
 
       - name: Verify final V1 completion state
+        if: steps.dates.outputs.target_date != ''
         id: final_state
         shell: bash
         env:
@@ -308,6 +337,7 @@ jobs:
   generate_v2:
     name: 2. 產生或沿用 V2 預測
     needs: generate_v1
+    if: needs.generate_v1.outputs.target_date != ''
     runs-on: ubuntu-24.04
     outputs:
       v2_generated: ${{ steps.source.outputs.run }}
@@ -430,6 +460,7 @@ jobs:
   apply_strategy_registry:
     name: 3. 套用標籤策略並發布 GitHub Pages
     needs: [generate_v1, generate_v2]
+    if: needs.generate_v1.outputs.target_date != ''
     uses: ./.github/workflows/apply-strategy-tag-registry.yml
     with:
       date: ${{ needs.generate_v1.outputs.target_date }}
