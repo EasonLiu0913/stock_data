@@ -9,12 +9,12 @@ on:
         default: ''
         type: string
   schedule:
-    # Weekdays 13:02 Asia/Taipei (05:02 UTC)
-    - cron: '2 5 * * 1-5'
-    # Weekdays 13:56 Asia/Taipei (05:56 UTC)
-    - cron: '56 5 * * 1-5'
-    # Weekdays 15:11 Asia/Taipei (07:11 UTC)
-    - cron: '11 7 * * 1-5'
+    # Intended Taipei weekdays 17:30, 18:24, 19:39; preserve 54/75 minute gaps.
+    - cron: '47 11 * * 0-4'
+    - cron: '41 12 * * 0-4'
+    - cron: '56 13 * * 0-4'
+    # Uncompensated recovery at 19:39 Taipei.
+    - cron: '39 11 * * 1-5'
 
 permissions:
   contents: write
@@ -61,13 +61,23 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            advance=1303
+            if [ "$SCHEDULE_EXPR" = "39 11 * * 1-5" ]; then advance=0; fi
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
+              --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
               --schedule "$SCHEDULE_EXPR" \
               --policy same_trade_date \
               --json)
             TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             echo "Delay-safe scheduled date: $resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "waiting=true" >> "$GITHUB_OUTPUT"
+              echo "date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or non-trading date: $TARGET_DATE; no crawl or commit."
+              echo "- WAITING_DATA / non-trading date: $TARGET_DATE" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           else
             TARGET_DATE=$(TZ=Asia/Taipei date '+%Y%m%d')
           fi
@@ -81,21 +91,25 @@ jobs:
           echo "Institutional-summary target date: $TARGET_DATE"
 
       - name: Crawl TWSE TWT38U
+        if: steps.date.outputs.waiting != 'true'
         env:
           TARGET_DATE: ${{ steps.date.outputs.date }}
         run: npm run crawl:twse-foreign-investors -- --date "$TARGET_DATE"
 
       - name: Crawl TWSE TWT44U
+        if: steps.date.outputs.waiting != 'true'
         env:
           TARGET_DATE: ${{ steps.date.outputs.date }}
         run: npm run crawl:twse-investment-trust -- --date "$TARGET_DATE"
 
       - name: Crawl TWSE TWT43U
+        if: steps.date.outputs.waiting != 'true'
         env:
           TARGET_DATE: ${{ steps.date.outputs.date }}
         run: npm run crawl:twse-dealers -- --date "$TARGET_DATE"
 
       - name: Commit institutional-summary data
+        if: steps.date.outputs.waiting != 'true'
         shell: bash
         env:
           TARGET_DATE: ${{ steps.date.outputs.date }}
