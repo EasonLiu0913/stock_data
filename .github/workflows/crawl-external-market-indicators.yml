@@ -2,14 +2,14 @@ name: "[02 外部市場] Crawl External Market Indicators"
 
 on:
   schedule:
-    # 台灣時間週二至週六 05:10、05:40、06:10、06:40、07:10、07:40。
-    # 每一輪都實際抓取；盤中／尚未完整的 provisional snapshot 會保留，後續輪次持續覆蓋直到 final。
-    - cron: '10 21 * * 1-5'
-    - cron: '40 21 * * 1-5'
-    - cron: '10 22 * * 1-5'
-    - cron: '40 22 * * 1-5'
-    - cron: '10 23 * * 1-5'
-    - cron: '40 23 * * 1-5'
+    # Intended Taipei 05:10 / 05:40 / 06:10 / 06:40 / 07:10 / 07:40; advance 1303 minutes.
+    # Preserve six provisional/final probes; later windows cover winter close.
+    - cron: '27 23 * * 0-4'
+    - cron: '57 23 * * 0-4'
+    - cron: '27 0 * * 1-5'
+    - cron: '57 0 * * 1-5'
+    - cron: '27 1 * * 1-5'
+    - cron: '57 1 * * 1-5'
   workflow_dispatch:
     inputs:
       date:
@@ -63,9 +63,15 @@ jobs:
               --event-name "$EVENT_NAME" \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
+              --schedule-advance-minutes 1303 \
               --time-zone UTC \
               --json)
-            scheduled_at=$(printf '%s' "$resolved" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).scheduled_at_utc));")
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: intended external-market collection time has not arrived."
+              exit 0
+            fi
+            scheduled_at=$(printf '%s' "$resolved" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).intended_collection_at_utc));")
             target=$(node scripts/resolve_external_market_session_date.js --now "$scheduled_at")
             resolution_source=scheduled_occurrence
           else
@@ -73,6 +79,7 @@ jobs:
             resolution_source=manual_current_time
             scheduled_at=
           fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
           echo "target_date=$target" >> "$GITHUB_OUTPUT"
           echo "force=$FORCE_OVERWRITE" >> "$GITHUB_OUTPUT"
           echo "resolution_source=$resolution_source" >> "$GITHUB_OUTPUT"
@@ -83,6 +90,7 @@ jobs:
           echo "The crawler will run regardless of market phase; provisional/intraday data is persisted and refreshed later."
 
       - name: Crawl external market indicators
+        if: steps.target.outputs.run == 'true'
         id: crawl
         shell: bash
         env:
@@ -97,6 +105,7 @@ jobs:
           node scripts/crawl_external_market_indicators.js "${args[@]}"
 
       - name: Validate five primary indicators, market date and finality
+        if: steps.target.outputs.run == 'true'
         id: validate
         shell: bash
         env:
@@ -109,7 +118,7 @@ jobs:
             --file "$OUTPUT_FILE"
 
       - name: Report provisional snapshot
-        if: steps.validate.outputs.ready != 'true'
+        if: steps.target.outputs.run == 'true' && steps.validate.outputs.ready != 'true'
         shell: bash
         run: |
           echo "External-market snapshot saved but is not final yet."
@@ -123,7 +132,7 @@ jobs:
 
       - name: Generate market risk snapshot if needed
         id: risk
-        if: steps.validate.outputs.ready == 'true'
+        if: steps.target.outputs.run == 'true' && steps.validate.outputs.ready == 'true'
         shell: bash
         env:
           MARKET_DATE: ${{ steps.validate.outputs.actual_date }}
@@ -140,10 +149,11 @@ jobs:
           echo "skipped=false" >> "$GITHUB_OUTPUT"
 
       - name: Generate relevant files.json if needed
-        if: steps.crawl.outputs.skipped != 'true' || steps.risk.outputs.skipped != 'true'
+        if: steps.target.outputs.run == 'true' && (steps.crawl.outputs.skipped != 'true' || steps.risk.outputs.skipped != 'true')
         run: node scripts/generate_file_lists.js --only data_external_market,data_market_risk
 
       - name: Run external market and market environment tests
+        if: steps.target.outputs.run == 'true'
         run: node --test tests/external_market_snapshot_status.test.js tests/market_environment.test.js
 
       - name: Write crawl summary
@@ -168,7 +178,7 @@ jobs:
 
       - name: Snapshot validated external market artifact outside worktree
         id: snapshot
-        if: success()
+        if: success() && steps.target.outputs.run == 'true'
         shell: bash
         env:
           OUTPUT_FILE: ${{ steps.crawl.outputs.output_file }}
@@ -185,7 +195,7 @@ jobs:
           echo "Preserved validated external-market artifact outside the repository worktree: $SNAPSHOT_FILE"
 
       - name: Commit and race-safe push changes
-        if: success()
+        if: success() && steps.target.outputs.run == 'true'
         shell: bash
         env:
           TARGET_DATE: ${{ steps.target.outputs.target_date }}
