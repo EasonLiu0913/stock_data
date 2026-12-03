@@ -95,12 +95,17 @@ jobs:
         if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         run: npm ci
 
+      - name: Validate T86 HTTP retry and payload contracts
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
+        run: node --test tests/crawl_twse_institutional_investors.test.js
+
       - name: Run TWSE institutional investors crawler
         if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true'
         run: |
           node scripts/crawl_twse_institutional_investors.js \
             --date "${{ steps.existing.outputs.target_date }}" \
             --max-retries 0 \
+            --http-retries 2 \
             --rate-limit-cooldown 180000
 
       - name: Generate TWSE institutional files.json only
