@@ -2,12 +2,11 @@ name: "[01 台股資料] Crawl Pocket 00981A Data"
 
 on:
   schedule:
-    # Weekdays 10:52 Taipei Time (02:52 UTC)
-    - cron: '52 2 * * 1-5'
-    # Weekdays 12:11 Taipei Time (04:11 UTC)
-    - cron: '11 4 * * 1-5'
-    # Weekdays 13:22 Taipei Time (05:22 UTC)
-    - cron: '22 5 * * 1-5'
+    # Intended Taipei weekdays 16:30 / 17:49 / 19:00; original gaps 79 / 71 minutes.
+    # Publication time provisional; exact holdings-date gate remains authoritative.
+    - cron: '47 10 * * 0-4'
+    - cron: '6 12 * * 0-4'
+    - cron: '17 13 * * 0-4'
   workflow_dispatch:
     inputs:
       expected_holdings_date:
@@ -45,7 +44,12 @@ jobs:
         run: |
           set -euo pipefail
           TODAY=$(TZ='Asia/Taipei' date '+%Y%m%d')
-          EXPECTED=$(node -e 'const {resolveTarget}=require("./scripts/pocket_00981a_freshness"); (async()=>{const r=await fetch(process.env.GITHUB_API_URL+"/repos/"+process.env.GITHUB_REPOSITORY+"/actions/runs/"+process.env.GITHUB_RUN_ID,{headers:{Authorization:"Bearer "+process.env.GITHUB_TOKEN,Accept:"application/vnd.github+json"},signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error("Run metadata HTTP "+r.status);const p=await r.json();if(!p.created_at)throw Error("Missing run created_at");if(process.env.GITHUB_EVENT_NAME==="schedule"&&!process.env.POCKET_SCHEDULE)throw Error("Missing schedule");console.log(resolveTarget({createdAt:p.created_at,schedule:process.env.POCKET_SCHEDULE,override:process.env.POCKET_EXPECTED_HOLDINGS_DATE}));})().catch(e=>{console.error(e.message);process.exitCode=1})')
+          EXPECTED=$(node -e 'const {resolveTarget}=require("./scripts/pocket_00981a_freshness"); (async()=>{const r=await fetch(process.env.GITHUB_API_URL+"/repos/"+process.env.GITHUB_REPOSITORY+"/actions/runs/"+process.env.GITHUB_RUN_ID,{headers:{Authorization:"Bearer "+process.env.GITHUB_TOKEN,Accept:"application/vnd.github+json"},signal:AbortSignal.timeout(30000)});if(!r.ok)throw Error("Run metadata HTTP "+r.status);const p=await r.json();if(!p.created_at)throw Error("Missing run created_at");if(process.env.GITHUB_EVENT_NAME==="schedule"&&!process.env.POCKET_SCHEDULE)throw Error("Missing schedule");if(process.env.GITHUB_EVENT_NAME==="schedule"){const {resolveScheduledCollectionDate}=require("./scripts/resolve_scheduled_collection_date");const a=resolveScheduledCollectionDate({schedule:process.env.POCKET_SCHEDULE,policy:"same_trade_date",scheduleAdvanceMinutes:1303,now:new Date(p.created_at)});if(Date.now()<Date.parse(a.intended_collection_at_utc)||!a.is_trading_date){console.log("WAITING_DATA");return;}console.log(resolveTarget({createdAt:a.intended_collection_at_utc,override:a.target_date}));}else{console.log(resolveTarget({createdAt:p.created_at,override:process.env.POCKET_EXPECTED_HOLDINGS_DATE}));}})().catch(e=>{console.error(e.message);process.exitCode=1})')
+          if [ "$EXPECTED" = WAITING_DATA ]; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::WAITING_DATA or non-trading date; no holdings fetch."
+            exit 0
+          fi
           echo "Expected holdings date: $EXPECTED"
           LATEST_FILE="data_pocket/00981A_holdings_latest.json"
 
