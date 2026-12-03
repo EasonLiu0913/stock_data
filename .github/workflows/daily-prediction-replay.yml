@@ -2,11 +2,10 @@ name: "[04 預測覆盤] 每日預測覆盤"
 
 on:
   schedule:
-    # GitHub cron uses UTC; Taiwan time is UTC+8.
-    # Daily 10:53 Asia/Taipei = 02:53 UTC.
-    - cron: '53 2 * * *'
-    # Daily 11:32 Asia/Taipei = 03:32 UTC.
-    - cron: '32 3 * * *'
+    # Intended Taipei daily 22:30 / 23:09; after SMA and margin collection windows.
+    # Advance 1303 minutes; preserve original 39-minute retry interval.
+    - cron: '47 16 * * *'
+    - cron: '26 17 * * *'
   workflow_dispatch:
     inputs:
       replay_date:
@@ -68,15 +67,26 @@ jobs:
         env:
           DATE: ${{ inputs.replay_date }}
           FORCE_RUN: ${{ inputs.force_comparison }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
           set -euo pipefail
           node --check scripts/resolve_prediction_replay_date.js
 
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or non-trading date: $resolved"
+              exit 0
+            fi
+            DATE=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
+          fi
           args=()
           date_source="最新 SMA 結果日"
           if [ -n "${DATE:-}" ]; then
             args+=(--date "$DATE")
-            date_source="手動指定"
+            if [ "$EVENT_NAME" = "schedule" ]; then date_source="補償後預期交易日"; else date_source="手動指定"; fi
           fi
 
           date=$(node scripts/resolve_prediction_replay_date.js "${args[@]}")
