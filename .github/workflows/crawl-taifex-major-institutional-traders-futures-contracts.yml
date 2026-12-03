@@ -2,12 +2,10 @@ name: "[01 台股資料] Crawl 外資期貨未平倉 TAIFEX Futures Contracts In
 
 on:
   schedule:
-    # 週一至週五 13:03 台北時間（05:03 UTC）
-    - cron: '3 5 * * 1-5'
-    # 週一至週五 13:53 台北時間（05:53 UTC）
-    - cron: '53 5 * * 1-5'
-    # 週一至週五 14:52 台北時間（06:52 UTC）
-    - cron: '52 6 * * 1-5'
+    # 目標台北時間 18:30 / 19:20 / 20:19；提前 1303 分鐘，UTC 為前一日
+    - cron: '47 12 * * 0-4'
+    - cron: '37 13 * * 0-4'
+    - cron: '36 14 * * 0-4'
   workflow_dispatch:
     inputs:
       date:
@@ -82,6 +80,7 @@ jobs:
             --event-name "$EVENT_NAME" \
             --schedule "$EVENT_SCHEDULE" \
             --policy same_calendar_date \
+            --schedule-advance-minutes 1303 \
             --time-zone Asia/Taipei)
           TARGET_DATE=$(node scripts/resolve_taifex_scheduled_date.js \
             --base-date "$BASE_DATE" \
