@@ -34,6 +34,9 @@ jobs:
           sparse-checkout: |
             data_daily_gain_over_5
             data_twse_mi_index
+            data_twse_institutional_investors
+            data_tpex_daily_quotes
+            data_tpex_margin_balance
             data_twse_foreign_investors
             data_twse_investment_trust
             data_twse_dealers
@@ -109,7 +112,28 @@ jobs:
               echo "DEFERRED $file (bounded dispatch budget)" >> "$GITHUB_STEP_SUMMARY"
               return 0
             fi
-            local active
+            local active runs
+            # Conservative source readiness for the current trade date only.
+            local hhmm cutoff=0
+            hhmm="$(TZ=Asia/Taipei date +%H%M)"
+            case "$workflow" in
+              crawl-sma.yml) cutoff=1600 ;;
+              crawl-twse-mi-index.yml) cutoff=1430 ;;
+              crawl-twse-institutional-summaries.yml) cutoff=1730 ;;
+              crawl-twse-institutional-investors.yml) cutoff=1830 ;;
+              crawl-twse-margin-balance.yml|crawl-tpex-daily-market-data.yml) cutoff=2130 ;;
+              crawl-fubon-broker-details.yml) cutoff=1700 ;;
+            esac
+            if [[ "$TARGET" == "$today" ]] && (( 10#$hhmm < cutoff )); then
+              echo "WAITING_PUBLICATION $workflow date=$TARGET" >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            local global_active
+            global_active="$(gh api "repos/$repo/actions/workflows/$workflow/runs?per_page=30" | jq '[.workflow_runs[] | select(.status=="queued" or .status=="in_progress" or .status=="waiting" or .status=="requested")] | length')"
+            if (( global_active > 0 )); then
+              echo "RUNNING $workflow; no duplicate source job" >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
             runs="$(date_runs "$workflow")"
             active="$(jq '[.[] | select(.status=="queued" or .status=="in_progress" or .status=="waiting" or .status=="requested")] | length' <<< "$runs")"
             if (( active > 0 )); then
@@ -137,17 +161,20 @@ jobs:
           # The target date is valid only if there is a date-scoped market file
           # or the agent explicitly chose it as a known historical trading date.
           # Never invent raw stocks for nonexistent market dates.
-          dispatch_missing "data_daily_gain_over_5/$TARGET.json" "daily-gainers-over-5.yml"
-          if [[ ! -s "data_daily_gain_over_5/$TARGET.json" ]]; then
-            echo "RAW_LIST_MISSING: dependent steps deferred until next hourly check" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          # Repair raw upstream inputs before attempting dependent lists.
+          dispatch_missing "data_fubon/fubon_${TARGET}_sma.json" "crawl-sma.yml"
+          if [[ -s "data_fubon/fubon_${TARGET}_sma.json" ]]; then
+            dispatch_missing "data_daily_gain_over_5/$TARGET.json" "daily-gainers-over-5.yml"
           fi
           dispatch_missing "data_twse_mi_index/${TARGET}_twse_mi_index.json" "crawl-twse-mi-index.yml"
+          dispatch_missing "data_twse_institutional_investors/${TARGET}_twse_institutional_investors.json" "crawl-twse-institutional-investors.yml"
           if [[ ! -s "data_twse_foreign_investors/${TARGET}_twse_foreign_investors.json" || ! -s "data_twse_investment_trust/${TARGET}_twse_investment_trust.json" || ! -s "data_twse_dealers/${TARGET}_twse_dealers.json" ]]; then
             dispatch_missing "data_twse_foreign_investors/${TARGET}_twse_foreign_investors.json" "crawl-twse-institutional-summaries.yml"
           fi
           dispatch_missing "data_twse_margin_balance/${TARGET}_twse_margin_balance.csv" "crawl-twse-margin-balance.yml"
           dispatch_missing "data_fubon_broker_details/fubon_${TARGET}_券商分點進出明細.json" "crawl-fubon-broker-details.yml"
+          dispatch_missing "data_tpex_daily_quotes/${TARGET}_tpex_daily_quotes.json" "crawl-tpex-daily-market-data.yml"
+          dispatch_missing "data_tpex_margin_balance/${TARGET}_tpex_margin_balance.json" "crawl-tpex-daily-market-data.yml"
           # Official numeric evidence is a date-level audit, not a missing source crawl.
           # Only dispatch after required stored inputs exist; never treat file existence as PASS.
           receipt="data_daily_gain_over_5/verification/official-numeric/$TARGET.json"
