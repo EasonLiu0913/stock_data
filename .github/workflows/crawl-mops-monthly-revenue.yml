@@ -2,8 +2,10 @@ name: '[02 外部市場] MOPS－上市公司月營收'
 
 on:
   schedule:
-    - cron: '20 6 1-15 * *'
-    - cron: '20 11 1-15 * *'
+    # Intended Taipei days 1-15 at 14:20 / 19:20; advance 1303 minutes.
+    # Include possible previous-month final days; the intended-date gate filters extras.
+    - cron: '37 8 1-14,28-31 * *'
+    - cron: '37 13 1-14,28-31 * *'
   workflow_dispatch:
     inputs:
       revenue_month:
@@ -70,9 +72,15 @@ jobs:
               --event-name schedule \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
+              --schedule-advance-minutes 1303 \
               --time-zone Asia/Taipei \
               --json)
-            scheduled_at=$(node -e "const fs=require('node:fs'); const payload=JSON.parse(fs.readFileSync(0,'utf8')); process.stdout.write(payload.scheduled_at_utc)" <<< "$occurrence_json")
+            if ! node -e 'const p=JSON.parse(process.argv[1]); const day=Number(p.logical_date.slice(-2)); process.exit(p.collection_due && day>=1 && day<=15 ? 0 : 1)' "$occurrence_json"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or outside intended monthly days 1-15: $occurrence_json"
+              exit 0
+            fi
+            scheduled_at=$(node -e "const fs=require('node:fs'); const payload=JSON.parse(fs.readFileSync(0,'utf8')); process.stdout.write(payload.intended_collection_at_utc)" <<< "$occurrence_json")
             month=$(node -e "process.stdout.write(require('./scripts/crawl_mops_monthly_revenue').autoRevenueMonth(new Date(process.argv[1])))" "$scheduled_at")
             echo "Scheduled occurrence: $scheduled_at"
           else
@@ -87,12 +95,14 @@ jobs:
             months="$month"
             rebuild_from="$month"
           fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
           echo "month=$month" >> "$GITHUB_OUTPUT"
           echo "months=$months" >> "$GITHUB_OUTPUT"
           echo "rebuild_from=$rebuild_from" >> "$GITHUB_OUTPUT"
           echo "Target revenue months: $months"
 
       - name: Run parser and metadata regression tests
+        if: steps.months.outputs.run == 'true'
         run: |
           node --check scripts/crawl_mops_monthly_revenue.js
           node --check scripts/apply_mops_snapshot_policy.js
@@ -100,6 +110,7 @@ jobs:
           node --test tests/mops_monthly_revenue.test.js
 
       - name: Crawl MOPS monthly revenue
+        if: steps.months.outputs.run == 'true'
         shell: bash
         env:
           MONTHS: ${{ steps.months.outputs.months }}
@@ -117,9 +128,11 @@ jobs:
           done
 
       - name: Rebuild baseline chain metadata
+        if: steps.months.outputs.run == 'true'
         run: node scripts/rebuild_mops_monthly_revenue_metadata.js --from "${{ steps.months.outputs.rebuild_from }}"
 
       - name: Validate generated payload
+        if: steps.months.outputs.run == 'true'
         shell: bash
         env:
           TARGET_MONTH: ${{ steps.months.outputs.month }}
@@ -147,6 +160,7 @@ jobs:
           NODE
 
       - name: Commit verified MOPS revenue data
+        if: steps.months.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
