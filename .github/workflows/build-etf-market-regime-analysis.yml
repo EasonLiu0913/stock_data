@@ -33,7 +33,8 @@ on:
       - 'tests/update_public_index_etf_market_regime_analysis.test.js'
   workflow_dispatch:
   schedule:
-    - cron: '35 6 * * 1-5'
+    # Intended Taipei weekdays 22:00, after 20:10 market chart refresh; advance 1303 minutes.
+    - cron: '17 16 * * 0-4'
 
 permissions:
   contents: write
@@ -48,6 +49,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      ready: ${{ steps.schedule_gate.outputs.ready }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v7
@@ -60,7 +63,26 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Check compensated schedule window
+        id: schedule_gate
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = schedule ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or non-trading date: $resolved"
+              exit 0
+            fi
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Validate analysis code
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: |
           node --check public/assets/etf-market-regime-analysis.js
           node --check scripts/generate_etf_market_regime_data.js
@@ -73,12 +95,14 @@ jobs:
             tests/update_public_index_etf_market_regime_analysis.test.js
 
       - name: Build ETF market regime data
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: |
           node scripts/generate_etf_market_regime_data.js
           node scripts/apply_etf_corporate_actions.js
           node scripts/update_public_index_etf_market_regime_analysis.js
 
       - name: Verify generated data
+        if: steps.schedule_gate.outputs.ready == 'true'
         run: |
           node - <<'NODE'
           const fs = require('node:fs');
@@ -105,7 +129,7 @@ jobs:
           NODE
 
       - name: Verify changed-file scope
-        if: github.event_name != 'pull_request'
+        if: steps.schedule_gate.outputs.ready == 'true' && github.event_name != 'pull_request'
         shell: bash
         run: |
           unexpected=$(git status --short --untracked-files=all | awk '
@@ -119,7 +143,7 @@ jobs:
           fi
 
       - name: Commit refreshed research data
-        if: github.event_name != 'pull_request'
+        if: steps.schedule_gate.outputs.ready == 'true' && github.event_name != 'pull_request'
         shell: bash
         run: |
           git config user.name 'github-actions[bot]'
@@ -148,5 +172,5 @@ jobs:
   deploy_pages:
     name: Deploy refreshed repository-root compatible site
     needs: build
-    if: github.event_name != 'pull_request'
+    if: needs.build.outputs.ready == 'true' && github.event_name != 'pull_request'
     uses: ./.github/workflows/deploy-pages.yml
