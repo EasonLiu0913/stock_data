@@ -2,10 +2,10 @@ name: "[05 清單] 每日漲幅 5% 以上股票"
 
 on:
   schedule:
-    # 平日 10:52、11:52、12:31 台北時間，分三次確認當日清單是否已完成
-    - cron: '52 2 * * 1-5'
-    - cron: '52 3 * * 1-5'
-    - cron: '31 4 * * 1-5'
+    # Intended Taipei 21:30 / 22:30 / 23:09, after SMA retry; advance 1303 minutes.
+    - cron: '47 15 * * 0-4'
+    - cron: '47 16 * * 0-4'
+    - cron: '26 17 * * 0-4'
   workflow_dispatch:
     inputs:
       date:
@@ -67,6 +67,11 @@ jobs:
             /scripts/write_workflow_schedule_summary.js
             /.github/workflows/
 
+      - name: Setup Node.js for date resolution
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
       - name: Resolve dates and materialize required SMA files
         id: resolve
         shell: bash
@@ -74,6 +79,8 @@ jobs:
           INPUT_DATE: ${{ inputs.date }}
           INPUT_DATES: ${{ inputs.dates }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
           set -euo pipefail
 
@@ -88,6 +95,21 @@ jobs:
           fi
 
           dates_raw="${INPUT_DATES:-}"
+          if [ "$EVENT_NAME" = schedule ]; then
+            git sparse-checkout add --no-cone /scripts/resolve_scheduled_collection_date.js /scripts/resolve_forecast_dates.js /data_history_sma/non_trading_days.json
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA or non-trading date: $resolved"
+              exit 0
+            fi
+            dates_raw=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
+            if ! printf "%s\n" "${all_dates[@]}" | grep -Fxq "$dates_raw"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::WAITING_DATA: SMA for $dates_raw not present."
+              exit 0
+            fi
+          fi
           automatic_mode=false
           if [ -z "$dates_raw" ] && [[ "${COMMIT_MESSAGE:-}" == *"[backfill-daily-gainers-20260810-20260814]"* ]]; then
             dates_raw="20260810,20260811,20260812,20260813,20260814"
