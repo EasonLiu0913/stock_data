@@ -14,6 +14,7 @@ on:
       - '.github/workflows/crawl-finra-monthly-indices.yml'
       - 'scripts/crawl_finra_monthly_indices.py'
       - 'scripts/research_finra_leverage_risk.js'
+      - 'scripts/research_finra_leverage_robustness.js'
 permissions:
   contents: write
 concurrency:
@@ -67,14 +68,16 @@ jobs:
           python scripts/crawl_finra_monthly_indices.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build descriptive leverage risk study
         if: steps.gate.outputs.run == 'true'
-        run: node scripts/research_finra_leverage_risk.js
+        run: |
+          node scripts/research_finra_leverage_risk.js
+          node scripts/research_finra_leverage_robustness.js
       - name: Commit verified index history
         if: steps.gate.outputs.run == 'true'
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add public/data/finra-margin/monthly-indices.json public/data/finra-margin/leverage-risk-study.json
+          git add public/data/finra-margin/monthly-indices.json public/data/finra-margin/leverage-risk-study.json public/data/finra-margin/leverage-robustness-study.json
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "data: update FINRA comparison monthly index history"
           for attempt in 1 2 3; do
