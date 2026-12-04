@@ -7,6 +7,12 @@ on:
     - cron: '11 13 * * *'
     - cron: '21 14 * * *'
   workflow_dispatch:
+    inputs:
+      date:
+        description: 'Exact source date YYYYMMDD (only if Fubon still exposes that date)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -17,6 +23,8 @@ concurrency:
 
 jobs:
   crawl-rankings:
+    env:
+      FUBON_EXPECTED_SOURCE_DATE: ${{ inputs.date || '' }}
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.57.0-noble
@@ -59,6 +67,13 @@ jobs:
             node -e 'const p=JSON.parse(process.argv[1]); if(!p.collection_due) throw new Error("WAITING_DATA: intended collection time has not arrived");' "$resolved"
             anchor=$(printf '%s' "$resolved" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).intended_collection_at_utc));")
             echo "Scheduled Fubon anchor: $anchor"
+          elif [ -n "$FUBON_EXPECTED_SOURCE_DATE" ]; then
+            target="$FUBON_EXPECTED_SOURCE_DATE"
+            [[ "$target" =~ ^20[0-9]{6}$ ]]
+            iso="${target:0:4}-${target:4:2}-${target:6:2}"
+            [[ "$(date -u -d "$iso" +%Y%m%d)" == "$target" ]]
+            [[ "$target" < "$(TZ=Asia/Taipei date +%Y%m%d)" ]]
+            anchor="${iso}T12:00:00Z"
           else
             anchor=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
             echo "Manual Fubon anchor: $anchor"
@@ -123,7 +138,11 @@ jobs:
         if: github.event_name != 'schedule' || steps.completion.outputs.complete != 'true'
         env:
           FUBON_DATE_ANCHOR: ${{ steps.date-anchor.outputs.anchor }}
-        run: node scripts/check_fubon_ranking_completion.js finalize
+        run: |
+          if [ -n "$FUBON_EXPECTED_SOURCE_DATE" ]; then
+            node -e 'const p=require("./scripts/check_fubon_ranking_completion");const path=require("node:path");const d=process.env.FUBON_EXPECTED_SOURCE_DATE;const missing=p.expectedFileNames(d).filter(f=>!p.csvLooksComplete(path.join("data_fubon",f)));if(missing.length)throw Error("Exact-date rankings missing: "+missing.join(","));console.log("Exact-date rankings verified: "+d+" 36/36");'
+          fi
+          node scripts/check_fubon_ranking_completion.js finalize
 
       - name: Generate Fubon files.json only
         if: github.event_name != 'schedule' || steps.completion.outputs.complete != 'true'
