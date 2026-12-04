@@ -15,6 +15,7 @@ on:
     paths:
       - '.github/workflows/crawl-finra-margin-debt.yml'
       - 'scripts/crawl_finra_margin_statistics.py'
+      - 'scripts/build_finra_margin_public.py'
 permissions:
   contents: write
 concurrency:
@@ -45,13 +46,15 @@ jobs:
           if [ "$FORCE" = true ]; then args+=(--force); fi
           python -m py_compile scripts/crawl_finra_margin_statistics.py
           python scripts/crawl_finra_margin_statistics.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build public FINRA history
+        run: python scripts/build_finra_margin_public.py
       - name: Commit verified data
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           if [ ! -d data_finra/margin_statistics ]; then exit 0; fi
-          git add data_finra/margin_statistics
+          git add data_finra/margin_statistics public/data/finra-margin/history.json
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "data: update FINRA monthly margin statistics"
           for attempt in 1 2 3; do
