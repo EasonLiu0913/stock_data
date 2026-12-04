@@ -2,10 +2,25 @@ name: "[01 台股資料] Crawl 外資期貨未平倉 TAIFEX Futures Contracts In
 
 on:
   schedule:
-    # 目標台北時間 18:30 / 19:20 / 20:19；提前 1303 分鐘，UTC 為前一日
-    - cron: '47 12 * * 0-4'
-    - cron: '37 13 * * 0-4'
-    - cron: '36 14 * * 0-4'
+    # Taipei 18:30 target, independent compensation and normal-time recovery slots.
+    - cron: '47 12 * * 0-4' # advance 1303 min
+    - cron: '47 13 * * 0-4' # advance 1243 min
+    - cron: '47 14 * * 0-4' # advance 1183 min
+    - cron: '47 15 * * 0-4' # advance 1123 min
+    - cron: '47 16 * * 0-4' # advance 1063 min
+    - cron: '47 17 * * 0-4' # advance 1003 min
+    - cron: '47 18 * * 0-4' # advance 943 min
+    - cron: '47 19 * * 0-4' # advance 883 min
+    - cron: '47 20 * * 0-4' # advance 823 min
+    - cron: '47 21 * * 0-4' # advance 763 min
+    - cron: '47 22 * * 0-4' # advance 703 min
+    - cron: '47 23 * * 0-4' # advance 643 min
+    - cron: '47 0 * * 1-5' # advance 583 min
+    - cron: '47 1 * * 1-5' # advance 523 min
+    - cron: '47 2 * * 1-5' # advance 463 min
+    - cron: '30 10 * * 1-5' # advance 0 min
+    - cron: '20 11 * * 1-5' # advance 0 min
+    - cron: '19 12 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -45,6 +60,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -52,12 +68,6 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify bundled Chromium
-        run: node -e 'const {chromium}=require("playwright"); const fs=require("fs"); if (!fs.existsSync(chromium.executablePath())) process.exit(1); console.log(chromium.executablePath())'
 
       - name: Resolve crawl inputs
         id: crawl-inputs
@@ -69,6 +79,7 @@ jobs:
           set -euo pipefail
 
           if [ "$EVENT_NAME" != "schedule" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
             echo "date=${{ github.event.inputs.date }}" >> "$GITHUB_OUTPUT"
             echo "start_date=${{ github.event.inputs.start_date }}" >> "$GITHUB_OUTPUT"
             echo "end_date=${{ github.event.inputs.end_date }}" >> "$GITHUB_OUTPUT"
@@ -76,24 +87,68 @@ jobs:
             exit 0
           fi
 
-          BASE_DATE=$(node scripts/resolve_scheduled_collection_date.js \
+          case "$EVENT_SCHEDULE" in
+            '47 12 * * 0-4') advance=1303 ;;
+            '47 13 * * 0-4') advance=1243 ;;
+            '47 14 * * 0-4') advance=1183 ;;
+            '47 15 * * 0-4') advance=1123 ;;
+            '47 16 * * 0-4') advance=1063 ;;
+            '47 17 * * 0-4') advance=1003 ;;
+            '47 18 * * 0-4') advance=943 ;;
+            '47 19 * * 0-4') advance=883 ;;
+            '47 20 * * 0-4') advance=823 ;;
+            '47 21 * * 0-4') advance=763 ;;
+            '47 22 * * 0-4') advance=703 ;;
+            '47 23 * * 0-4') advance=643 ;;
+            '47 0 * * 1-5') advance=583 ;;
+            '47 1 * * 1-5') advance=523 ;;
+            '47 2 * * 1-5') advance=463 ;;
+            '30 10 * * 1-5') advance=0 ;;
+            '20 11 * * 1-5') advance=0 ;;
+            '19 12 * * 1-5') advance=0 ;;
+            *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+          esac
+          occurrence_json=$(node scripts/resolve_scheduled_collection_date.js \
             --event-name "$EVENT_NAME" \
             --schedule "$EVENT_SCHEDULE" \
             --policy same_calendar_date \
-            --schedule-advance-minutes 1303 \
-            --time-zone Asia/Taipei)
+            --schedule-advance-minutes "$advance" \
+            --time-zone Asia/Taipei --json)
+          echo "Delay-safe scheduled date: $occurrence_json"
+          if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$occurrence_json"; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SKIPPED_NOT_DUE_OR_NON_TRADING_DATE"
+            exit 0
+          fi
+          BASE_DATE=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$occurrence_json")
           TARGET_DATE=$(node scripts/resolve_taifex_scheduled_date.js \
             --base-date "$BASE_DATE" \
             --holidays-file data_history_sma/non_trading_days.json)
 
           echo "Scheduled logical Taipei date: $BASE_DATE"
           echo "Scheduled TAIFEX target date after preserved rollback: $TARGET_DATE"
+          file="data_taifex_major_institutional_traders_futures_contracts/${TARGET_DATE}_taifex_major_institutional_traders_futures_contracts.json"
+          if [ -s "$file" ] && node -e 'const p=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8")); const rows=p.rows; if(p.dateCompact!==process.argv[2]||!Array.isArray(rows)||rows.length<9||p.summary?.rowCount!==rows.length||!rows.some(r=>r.productName==="臺股期貨"&&/^外資/.test(r.investorType))||rows.some(r=>[r.trading,r.openInterest].some(v=>!v||![v.long?.contracts,v.short?.contracts,v.net?.contracts].every(Number.isFinite)||v.long.contracts-v.short.contracts!==v.net.contracts)))process.exit(1)' "$file" "$TARGET_DATE"; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SKIPPED_ALREADY_COMPLETE: $TARGET_DATE"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "start_date=" >> "$GITHUB_OUTPUT"
           echo "end_date=" >> "$GITHUB_OUTPUT"
           echo "delay_ms=3000" >> "$GITHUB_OUTPUT"
 
+      - name: Install dependencies
+        if: steps.crawl-inputs.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Verify bundled Chromium
+        if: steps.crawl-inputs.outputs.ready == 'true'
+        run: node -e 'const {chromium}=require("playwright"); const fs=require("fs"); if (!fs.existsSync(chromium.executablePath())) process.exit(1); console.log(chromium.executablePath())'
+
       - name: Crawl TAIFEX futures contracts institutional trader data
+        if: steps.crawl-inputs.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -125,6 +180,7 @@ jobs:
           fi
 
       - name: Commit and push changes
+        if: steps.crawl-inputs.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail

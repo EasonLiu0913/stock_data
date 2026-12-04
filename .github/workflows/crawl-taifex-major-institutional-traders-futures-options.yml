@@ -2,9 +2,24 @@ name: "[01 台股資料] Crawl TAIFEX Futures and Options Institutional Traders"
 
 on:
   schedule:
-    # Intended Taipei 18:30 / 20:15; advance 1303 minutes, preserve daily cadence.
-    - cron: '47 12 * * *'
-    - cron: '32 14 * * *'
+    # Taipei 18:30 target, independent compensation and normal-time recovery slots.
+    - cron: '47 12 * * 0-4' # advance 1303 min
+    - cron: '47 13 * * 0-4' # advance 1243 min
+    - cron: '47 14 * * 0-4' # advance 1183 min
+    - cron: '47 15 * * 0-4' # advance 1123 min
+    - cron: '47 16 * * 0-4' # advance 1063 min
+    - cron: '47 17 * * 0-4' # advance 1003 min
+    - cron: '47 18 * * 0-4' # advance 943 min
+    - cron: '47 19 * * 0-4' # advance 883 min
+    - cron: '47 20 * * 0-4' # advance 823 min
+    - cron: '47 21 * * 0-4' # advance 763 min
+    - cron: '47 22 * * 0-4' # advance 703 min
+    - cron: '47 23 * * 0-4' # advance 643 min
+    - cron: '47 0 * * 1-5' # advance 583 min
+    - cron: '47 1 * * 1-5' # advance 523 min
+    - cron: '47 2 * * 1-5' # advance 463 min
+    - cron: '30 10 * * 1-5' # advance 0 min
+    - cron: '15 12 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -15,6 +30,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: crawl-taifex-futures-options
+  cancel-in-progress: false
+
 jobs:
   crawl-taifex-futures-options:
     runs-on: ubuntu-24.04
@@ -23,41 +42,75 @@ jobs:
         uses: actions/checkout@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          ref: main
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - name: Install dependencies
-        run: npm ci
-
       - name: Resolve scheduled TAIFEX expected date
+        id: schedule_gate
         if: github.event_name == 'schedule'
         shell: bash
         env:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
+          case "$EVENT_SCHEDULE" in
+            '47 12 * * 0-4') advance=1303 ;;
+            '47 13 * * 0-4') advance=1243 ;;
+            '47 14 * * 0-4') advance=1183 ;;
+            '47 15 * * 0-4') advance=1123 ;;
+            '47 16 * * 0-4') advance=1063 ;;
+            '47 17 * * 0-4') advance=1003 ;;
+            '47 18 * * 0-4') advance=943 ;;
+            '47 19 * * 0-4') advance=883 ;;
+            '47 20 * * 0-4') advance=823 ;;
+            '47 21 * * 0-4') advance=763 ;;
+            '47 22 * * 0-4') advance=703 ;;
+            '47 23 * * 0-4') advance=643 ;;
+            '47 0 * * 1-5') advance=583 ;;
+            '47 1 * * 1-5') advance=523 ;;
+            '47 2 * * 1-5') advance=463 ;;
+            '30 10 * * 1-5') advance=0 ;;
+            '15 12 * * 1-5') advance=0 ;;
+            *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+          esac
           occurrence_json=$(node scripts/resolve_scheduled_collection_date.js \
             --event-name schedule \
             --schedule "$EVENT_SCHEDULE" \
             --policy same_calendar_date \
-            --schedule-advance-minutes 1303 \
+            --schedule-advance-minutes "$advance" \
             --time-zone Asia/Taipei \
             --json)
-          node -e 'const p=JSON.parse(process.argv[1]); if(!p.collection_due) throw new Error("WAITING_DATA: intended collection time has not arrived");' "$occurrence_json"
+          echo "Delay-safe scheduled date: $occurrence_json"
+          if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$occurrence_json"; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SKIPPED_NOT_DUE_OR_NON_TRADING_DATE"
+            exit 0
+          fi
           base_date=$(node -e 'const value=JSON.parse(process.argv[1]); process.stdout.write(value.target_date);' "$occurrence_json")
           expected_date=$(node scripts/resolve_taifex_scheduled_date.js --base-date "$base_date")
           echo "TAIFEX scheduled occurrence base date: $base_date"
           echo "TAIFEX expected trading date: $expected_date"
+          file="data_taifex_major_institutional_traders_futures_options/${expected_date}_taifex_major_institutional_traders_futures_options.csv"
+          if [ -s "$file" ] && node -e 'require("./scripts/crawl_taifex_major_institutional_traders_futures_options").validateCsv(require("node:fs").readFileSync(process.argv[1],"utf8"),process.argv[2])' "$file" "$expected_date"; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SKIPPED_ALREADY_COMPLETE: $expected_date"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "TAIFEX_EXPECTED_DATE=$expected_date" >> "$GITHUB_ENV"
 
       - name: Crawl TAIFEX futures/options institutional trader data
+        id: crawl
+        if: github.event_name != 'schedule' || steps.schedule_gate.outputs.ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            node scripts/crawl_taifex_major_institutional_traders_futures_options.js --date "$TAIFEX_EXPECTED_DATE"
+            node scripts/crawl_taifex_major_institutional_traders_futures_options.js --date "$TAIFEX_EXPECTED_DATE" --skip-not-ready
           elif [ -n "${{ github.event.inputs.date }}" ]; then
             node scripts/crawl_taifex_major_institutional_traders_futures_options.js --date "${{ github.event.inputs.date }}"
           else
@@ -65,6 +118,7 @@ jobs:
           fi
 
       - name: Commit and push changes
+        if: steps.crawl.outcome == 'success'
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"

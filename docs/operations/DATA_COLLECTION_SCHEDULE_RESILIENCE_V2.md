@@ -10,3 +10,6 @@ Rollout: (1) pilot schedule and date binding; (2) remaining P0 core/important so
 
 ## Wave 2 — TWSE core
 T86 18:30, margin 21:30, maintenance 22:00: fifteen independently mapped compensation slots plus normal-time recovery (T86 18:30/next-day 00:50; margin 21:30/22:10; maintenance 22:00/23:00/next-day 00:00). Existing date boundaries are preserved. Latest-main checkout, existing-file structural gates, and margin source-not-ready successful skip prevent redundant work; later latest source dates permit exact historical fetch. No relaxation of crawler errors or downstream cutoff. Runtime CI pending.
+
+## Wave 3 — TAIFEX
+Futures contracts and futures/options daily institutional data: target Taipei 18:30, 15 compensation slots at 60-minute spacing and original later zero-advance recovery windows. Trading-day gates precede browser/dependency installation; scheduled valid existing data skips, manual single/range behavior remains. Futures contracts retains exact POST query date and table validation; latest-only options CSV additionally checks 26 columns, three identities, numeric values and all dates. Older valid source is a normal scheduled skip; newer source mismatch remains a failure because the latest-only API cannot reconstruct historical data. No night-session date inference from runner time. CI pending.

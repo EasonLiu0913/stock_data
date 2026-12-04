@@ -61,6 +61,20 @@ function getPayloadDate(csvText) {
     return normalizeDate(firstDataRow[0]);
 }
 
+function validateCsv(csvText, expectedDate) {
+    const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const header = parseCsvLine(lines[0] || '');
+    const rows = lines.slice(1).map(parseCsvLine);
+    const identities = new Set(rows.map(row => row[1]));
+    if (header.length !== 26 || header[0] !== '日期' || header[1] !== '身份別' || rows.length !== 3 ||
+        !['自營商', '投信', '外資及陸資'].every(id => identities.has(id)) ||
+        rows.some(row => row.length !== header.length || normalizeDate(row[0]) !== expectedDate ||
+            row.slice(2).some(value => !/^-?\d+$/.test(value.trim())))) {
+        throw new Error('Invalid TAIFEX futures/options CSV structure or dates');
+    }
+    return rows.length;
+}
+
 function resolvePayloadArtifact(csvText, expectedDateValue = '') {
     const expectedDate = normalizeDate(expectedDateValue);
     const payloadDate = getPayloadDate(csvText);
@@ -101,6 +115,12 @@ async function fetchCsv() {
 async function main() {
     const expectedDate = normalizeDate(getArg('--date'));
     const csvText = await fetchCsv();
+    const latestDate = getPayloadDate(csvText);
+    validateCsv(csvText, latestDate);
+    if (args.includes('--skip-not-ready') && expectedDate && latestDate < expectedDate) {
+        console.log(`SKIPPED_SOURCE_NOT_READY: expected=${expectedDate} latest=${latestDate}`);
+        return;
+    }
     const { outputFile } = resolvePayloadArtifact(csvText, expectedDate);
 
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
@@ -124,6 +144,7 @@ if (require.main === module) {
 
 module.exports = {
     getPayloadDate,
+    validateCsv,
     normalizeDate,
     parseCsvLine,
     resolvePayloadArtifact,
