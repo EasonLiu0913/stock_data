@@ -1,0 +1,88 @@
+name: "[02 外部市場] Refresh FINRA Comparison Index History"
+on:
+  schedule:
+    # Summer Taipei 04:30/05:30/06:30; winter 05:30/06:30/07:30.
+    # UTC triggers advanced 1303 minutes; New York time gate selects three slots.
+    - cron: '47 22 * * 0-4'
+    - cron: '47 23 * * 0-4'
+    - cron: '47 0 * * 1-5'
+    - cron: '47 1 * * 1-5'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/crawl-finra-monthly-indices.yml'
+      - 'scripts/crawl_finra_monthly_indices.py'
+permissions:
+  contents: write
+concurrency:
+  group: finra-monthly-indices
+  cancel-in-progress: false
+jobs:
+  crawl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Resolve compensated New York collection time
+        id: gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != schedule ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --time-zone America/New_York --schedule-advance-minutes 1303 --json)
+          echo "$resolved"
+          if node -e 'const r=JSON.parse(process.argv[1]);const f=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hourCycle:"h23",hour:"2-digit",minute:"2-digit",weekday:"short"});const p=Object.fromEntries(f.formatToParts(new Date(r.intended_collection_at_utc)).map(x=>[x.type,x.value]));process.exit(r.collection_due && ["Mon","Tue","Wed","Thu","Fri"].includes(p.weekday) && ["16","17","18"].includes(p.hour) && p.minute==="30" ? 0:1)' "$resolved"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "SKIP: not due or inactive seasonal slot"
+          fi
+      - uses: actions/setup-python@v6
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: '3.12'
+      - name: Collect verified completed months
+        if: steps.gate.outputs.run == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          python -m pip install requests==2.32.5
+          python -m py_compile scripts/crawl_finra_monthly_indices.py
+          args=()
+          if [ "$EVENT_NAME" = schedule ]; then args+=(--skip-existing); fi
+          python scripts/crawl_finra_monthly_indices.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Commit verified index history
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/data/finra-margin/monthly-indices.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: update FINRA comparison monthly index history"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      # schedule-timing-summary:v2
+      - name: Write schedule timing summary
+        if: always() && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
