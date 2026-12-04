@@ -23,9 +23,13 @@ const { classifyPredictedEnvironment } = require('./classify_market_environment'
 
 const EXTERNAL_ROOT = path.join(ROOT, 'data_external_market');
 
+function numeric(value) {
+  return value !== null && value !== undefined && value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value));
+}
+
 function normalizedRows(indicator) {
   return (Array.isArray(indicator?.rows) ? indicator.rows : [])
-    .filter((row) => /^20\d{6}$/.test(String(row?.date || '')) && Number.isFinite(Number(row?.close)))
+    .filter((row) => /^20\d{6}$/.test(String(row?.date || '')) && numeric(row?.close) && Number(row.close) > 0)
     .sort((left, right) => String(left.date).localeCompare(String(right.date)));
 }
 
@@ -37,7 +41,7 @@ function reconstructIndicatorAtDate(indicator, targetDate) {
   const current = rows[index];
   const previous = index > 0 ? rows[index - 1] : null;
   const close = Number(current.close);
-  const previousClose = Number(previous?.close);
+  const previousClose = numeric(previous?.close) && Number(previous.close) > 0 ? Number(previous.close) : null;
   const change = Number.isFinite(previousClose) ? close - previousClose : null;
   const changePercent = Number.isFinite(previousClose) && previousClose !== 0
     ? (close / previousClose - 1) * 100
@@ -48,14 +52,14 @@ function reconstructIndicatorAtDate(indicator, targetDate) {
     requested_date: targetDate,
     market_date: targetDate,
     previous_market_date: previous?.date || null,
-    open: Number.isFinite(Number(current.open)) ? Number(current.open) : null,
-    high: Number.isFinite(Number(current.high)) ? Number(current.high) : null,
-    low: Number.isFinite(Number(current.low)) ? Number(current.low) : null,
+    open: numeric(current.open) ? Number(current.open) : null,
+    high: numeric(current.high) ? Number(current.high) : null,
+    low: numeric(current.low) ? Number(current.low) : null,
     close,
     previous_close: Number.isFinite(previousClose) ? previousClose : null,
     change: round(change, 4),
     change_percent: round(changePercent, 4),
-    volume: Number.isFinite(Number(current.volume)) ? Number(current.volume) : null,
+    volume: numeric(current.volume) ? Number(current.volume) : null,
     rows: rows.slice(0, index + 1),
   };
 }
@@ -142,7 +146,7 @@ function recomputeMarketRisk(marketRiskPayload, exactExternalRisk) {
 }
 
 function finite(value) {
-  return Number.isFinite(Number(value));
+  return numeric(value);
 }
 
 function buildTriggers(metrics) {
