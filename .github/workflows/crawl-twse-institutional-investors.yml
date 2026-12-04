@@ -2,16 +2,24 @@ name: "[01 台股資料] TWSE－單日三大法人合併明細"
 
 on:
   schedule:
-    # 1303-minute compensation; intended Taipei trade-date 18:30 + original intervals.
-    - cron: '47 12 * * 0,1,2,3,4'
-    - cron: '9 14 * * 0,1,2,3,4'
-    - cron: '53 14 * * 0,1,2,3,4'
-    - cron: '55 15 * * 0,1,2,3,4'
-    - cron: '59 16 * * 0,1,2,3,4'
-    - cron: '5 18 * * 0,1,2,3,4'
-    - cron: '7 19 * * 0,1,2,3,4'
-    # Uncompensated recovery at the last intended time.
-    - cron: '50 16 * * 1,2,3,4,5'
+    # Resilience v2: fixed target anchor, per-occurrence advance, normal-time recovery.
+    - cron: '47 12 * * 0-4' # advance 1303 min
+    - cron: '47 13 * * 0-4' # advance 1243 min
+    - cron: '47 14 * * 0-4' # advance 1183 min
+    - cron: '47 15 * * 0-4' # advance 1123 min
+    - cron: '47 16 * * 0-4' # advance 1063 min
+    - cron: '47 17 * * 0-4' # advance 1003 min
+    - cron: '47 18 * * 0-4' # advance 943 min
+    - cron: '47 19 * * 0-4' # advance 883 min
+    - cron: '47 20 * * 0-4' # advance 823 min
+    - cron: '47 21 * * 0-4' # advance 763 min
+    - cron: '47 22 * * 0-4' # advance 703 min
+    - cron: '47 23 * * 0-4' # advance 643 min
+    - cron: '47 0 * * 1-5' # advance 583 min
+    - cron: '47 1 * * 1-5' # advance 523 min
+    - cron: '47 2 * * 1-5' # advance 463 min
+    - cron: '30 10 * * 1-5' # advance 0 min
+    - cron: '50 16 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -33,6 +41,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js for date resolution
@@ -52,8 +61,26 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            advance=1303
-            if [ "$SCHEDULE_EXPR" = "50 16 * * 1,2,3,4,5" ]; then advance=0; fi
+            case "$SCHEDULE_EXPR" in
+              '47 12 * * 0-4') advance=1303 ;;
+              '47 13 * * 0-4') advance=1243 ;;
+              '47 14 * * 0-4') advance=1183 ;;
+              '47 15 * * 0-4') advance=1123 ;;
+              '47 16 * * 0-4') advance=1063 ;;
+              '47 17 * * 0-4') advance=1003 ;;
+              '47 18 * * 0-4') advance=943 ;;
+              '47 19 * * 0-4') advance=883 ;;
+              '47 20 * * 0-4') advance=823 ;;
+              '47 21 * * 0-4') advance=763 ;;
+              '47 22 * * 0-4') advance=703 ;;
+              '47 23 * * 0-4') advance=643 ;;
+              '47 0 * * 1-5') advance=583 ;;
+              '47 1 * * 1-5') advance=523 ;;
+              '47 2 * * 1-5') advance=463 ;;
+              '30 10 * * 1-5') advance=0 ;;
+              '50 16 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
@@ -79,7 +106,7 @@ jobs:
           echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "output_file=$OUTPUT_FILE" >> "$GITHUB_OUTPUT"
 
-          if [ -f "$OUTPUT_FILE" ]; then
+          if [ -f "$OUTPUT_FILE" ] && node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(p.stat!=="OK"||p.date!==process.argv[2]||!Array.isArray(p.fields)||p.fields.length!==19||!Array.isArray(p.data)||!p.data.length||p.data.some(r=>!Array.isArray(r)||r.length!==19)) process.exit(1);' "$OUTPUT_FILE" "$TARGET_DATE"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "TWSE institutional investors file already exists: $OUTPUT_FILE"
           else

@@ -2,12 +2,24 @@ name: "[01 台股資料] Crawl TWSE Margin Balance"
 
 on:
   schedule:
-    # TWSE margin production approximately 21:00; intended 21:30/21:50/22:10 Taipei.
-    - cron: '47 15 * * 0-4'
-    - cron: '7 16 * * 0-4'
-    - cron: '27 16 * * 0-4'
-    # Uncompensated recovery at 22:10 Taipei.
-    - cron: '10 14 * * 1-5'
+    # Resilience v2: fixed target anchor, per-occurrence advance, normal-time recovery.
+    - cron: '47 15 * * 0-4' # advance 1303 min
+    - cron: '47 16 * * 0-4' # advance 1243 min
+    - cron: '47 17 * * 0-4' # advance 1183 min
+    - cron: '47 18 * * 0-4' # advance 1123 min
+    - cron: '47 19 * * 0-4' # advance 1063 min
+    - cron: '47 20 * * 0-4' # advance 1003 min
+    - cron: '47 21 * * 0-4' # advance 943 min
+    - cron: '47 22 * * 0-4' # advance 883 min
+    - cron: '47 23 * * 0-4' # advance 823 min
+    - cron: '47 0 * * 1-5' # advance 763 min
+    - cron: '47 1 * * 1-5' # advance 703 min
+    - cron: '47 2 * * 1-5' # advance 643 min
+    - cron: '47 3 * * 1-5' # advance 583 min
+    - cron: '47 4 * * 1-5' # advance 523 min
+    - cron: '47 5 * * 1-5' # advance 463 min
+    - cron: '30 13 * * 1-5' # advance 0 min
+    - cron: '10 14 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -30,11 +42,12 @@ jobs:
     outputs:
       target_date: ${{ steps.existing.outputs.target_date }}
       pages_changed: ${{ steps.commit.outputs.pages_changed }}
-      waiting: ${{ steps.existing.outputs.waiting }}
+      waiting: ${{ steps.existing.outputs.waiting == 'true' || steps.availability.outputs.waiting == 'true' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 0
 
@@ -55,8 +68,26 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            advance=1303
-            if [ "$SCHEDULE_EXPR" = "10 14 * * 1-5" ]; then advance=0; fi
+            case "$SCHEDULE_EXPR" in
+              '47 15 * * 0-4') advance=1303 ;;
+              '47 16 * * 0-4') advance=1243 ;;
+              '47 17 * * 0-4') advance=1183 ;;
+              '47 18 * * 0-4') advance=1123 ;;
+              '47 19 * * 0-4') advance=1063 ;;
+              '47 20 * * 0-4') advance=1003 ;;
+              '47 21 * * 0-4') advance=943 ;;
+              '47 22 * * 0-4') advance=883 ;;
+              '47 23 * * 0-4') advance=823 ;;
+              '47 0 * * 1-5') advance=763 ;;
+              '47 1 * * 1-5') advance=703 ;;
+              '47 2 * * 1-5') advance=643 ;;
+              '47 3 * * 1-5') advance=583 ;;
+              '47 4 * * 1-5') advance=523 ;;
+              '47 5 * * 1-5') advance=463 ;;
+              '30 13 * * 1-5') advance=0 ;;
+              '10 14 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
@@ -111,7 +142,7 @@ jobs:
           (async () => {
             try {
               const latest = await fetchLatestCsv();
-              if (latest.date !== target) {
+              if (latest.date < target) {
                 console.error(`TWSE target data not available yet: expected=${target}, latest=${latest.date}`);
                 process.exitCode = 2;
                 return;
@@ -135,22 +166,27 @@ jobs:
                 echo '- 本次無法確認／取得今天資料；維持紅燈，等待下一次排程。'
               fi
             } >> "$GITHUB_STEP_SUMMARY"
+            if [ "$status" -eq 2 ]; then
+              echo "waiting=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::SKIPPED_SOURCE_NOT_READY: $TARGET_DATE"
+              exit 0
+            fi
             exit "$status"
           fi
 
       - name: Setup Node.js
-        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.availability.outputs.waiting != 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '24'
 
       - name: Install dependencies
-        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.availability.outputs.waiting != 'true'
         run: npm ci
 
       - name: Crawl TWSE margin balance data
         id: crawl
-        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.availability.outputs.waiting != 'true'
         continue-on-error: true
         shell: bash
         run: |
@@ -159,7 +195,7 @@ jobs:
 
       - name: Collect TWSE margin data status
         id: collect_status
-        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success'
+        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.availability.outputs.waiting != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -185,7 +221,7 @@ jobs:
         run: node scripts/gate_workflow_data_completeness.js --input "$RUNNER_TEMP/workflow-data-status/evaluated.json"
 
       - name: Fail safely if completeness status could not be built
-        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.collect_status.outcome != 'success'
+        if: always() && steps.existing.outputs.waiting != 'true' && steps.existing.outputs.exists != 'true' && steps.availability.outcome == 'success' && steps.availability.outputs.waiting != 'true' && steps.collect_status.outcome != 'success'
         shell: bash
         run: |
           {

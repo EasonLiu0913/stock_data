@@ -2,12 +2,25 @@ name: "[01 台股資料] Calculate TWSE Margin Maintenance"
 
 on:
   schedule:
-    # Intended Taipei 22:00 / 23:00 / next day 00:00; advance 1303 minutes.
-    - cron: '17 16 * * 0-4'
-    - cron: '17 17 * * 0-4'
-    - cron: '17 18 * * 0-4'
-    # Uncompensated recovery at Taipei 23:00.
-    - cron: '0 15 * * 1-5'
+    # Resilience v2: fixed target anchor, per-occurrence advance, normal-time recovery.
+    - cron: '17 16 * * 0-4' # advance 1303 min
+    - cron: '17 17 * * 0-4' # advance 1243 min
+    - cron: '17 18 * * 0-4' # advance 1183 min
+    - cron: '17 19 * * 0-4' # advance 1123 min
+    - cron: '17 20 * * 0-4' # advance 1063 min
+    - cron: '17 21 * * 0-4' # advance 1003 min
+    - cron: '17 22 * * 0-4' # advance 943 min
+    - cron: '17 23 * * 0-4' # advance 883 min
+    - cron: '17 0 * * 1-5' # advance 823 min
+    - cron: '17 1 * * 1-5' # advance 763 min
+    - cron: '17 2 * * 1-5' # advance 703 min
+    - cron: '17 3 * * 1-5' # advance 643 min
+    - cron: '17 4 * * 1-5' # advance 583 min
+    - cron: '17 5 * * 1-5' # advance 523 min
+    - cron: '17 6 * * 1-5' # advance 463 min
+    - cron: '0 14 * * 1-5' # advance 0 min
+    - cron: '0 15 * * 1-5' # advance 0 min
+    - cron: '0 16 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -29,6 +42,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check required files and existing result
@@ -44,8 +58,27 @@ jobs:
             TARGET_DATE="$DATE_INPUT"
             DATE_SOURCE="manual input"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            advance=1303
-            if [ "$EVENT_SCHEDULE" = "0 15 * * 1-5" ]; then advance=0; fi
+            case "$EVENT_SCHEDULE" in
+              '17 16 * * 0-4') advance=1303 ;;
+              '17 17 * * 0-4') advance=1243 ;;
+              '17 18 * * 0-4') advance=1183 ;;
+              '17 19 * * 0-4') advance=1123 ;;
+              '17 20 * * 0-4') advance=1063 ;;
+              '17 21 * * 0-4') advance=1003 ;;
+              '17 22 * * 0-4') advance=943 ;;
+              '17 23 * * 0-4') advance=883 ;;
+              '17 0 * * 1-5') advance=823 ;;
+              '17 1 * * 1-5') advance=763 ;;
+              '17 2 * * 1-5') advance=703 ;;
+              '17 3 * * 1-5') advance=643 ;;
+              '17 4 * * 1-5') advance=583 ;;
+              '17 5 * * 1-5') advance=523 ;;
+              '17 6 * * 1-5') advance=463 ;;
+              '0 14 * * 1-5') advance=0 ;;
+              '0 15 * * 1-5') advance=0 ;;
+              '0 16 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name "$EVENT_NAME" \
               --schedule "$EVENT_SCHEDULE" \
@@ -80,7 +113,7 @@ jobs:
           echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "output_file=$OUTPUT_FILE" >> "$GITHUB_OUTPUT"
 
-          if [ -f "$OUTPUT_FILE" ]; then
+          if [ -f "$OUTPUT_FILE" ] && node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(p.date!==process.argv[2]||!Number.isFinite(p.maintenanceRatio)||!Number.isFinite(p.denominator)||p.denominator<=0||!Array.isArray(p.dataQuality?.missingPrices)||p.dataQuality.missingPrices.length) process.exit(1);' "$OUTPUT_FILE" "$TARGET_DATE"; then
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             echo "Result already exists: $OUTPUT_FILE"
             exit 0
