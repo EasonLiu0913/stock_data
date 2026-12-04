@@ -34,7 +34,7 @@ jobs:
           if [[ "$active" != 0 ]]; then echo "DEFERRED: $WF already active" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
           before="$(gh api "$api?event=workflow_dispatch&per_page=50" --jq '[.workflow_runs[].id]')"
           started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run "$WF" --ref main -f date=20261203
+          gh workflow run "$WF" --repo "$GITHUB_REPOSITORY" --ref main -f date=20261203
           for attempt in $(seq 1 30); do
             child="$(gh api "$api?event=workflow_dispatch&per_page=50" | jq -r --argjson before "$before" --arg t "$started" '[.workflow_runs[] | select(.head_branch=="main" and .created_at >= $t) | select(.id as $id | ($before|index($id)|not))] | if length==1 then .[0].id else empty end')"
             if [[ "$child" =~ ^[0-9]+$ ]]; then echo "DISPATCHED $WF 20261203 run_id=$child" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
