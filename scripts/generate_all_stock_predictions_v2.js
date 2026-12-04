@@ -244,9 +244,12 @@ function main() {
   const date = args.date || compactDate(rootManifest?.latest_date || rootManifest?.forecast_date_compact);
   if (!/^20\d{6}$/.test(date)) throw new Error('Unable to resolve V1 forecast date');
   const sourceDir = path.join(V1_DIR, date);
-  const sourceManifest = readJson(path.join(sourceDir, 'manifest.json'), rootManifest);
+  const sourceManifest = readJson(path.join(sourceDir, 'manifest.json'), null);
   if (!sourceManifest) throw new Error(`Missing V1 manifest for ${date}`);
 
+  if (compactDate(sourceManifest.forecast_date_compact || sourceManifest.forecast_date) !== date) {
+    throw new Error('V1 manifest forecast date mismatch');
+  }
   const outputDir = path.join(V2_DIR, date);
   fs.rmSync(outputDir, { recursive: true, force: true });
   fs.mkdirSync(outputDir, { recursive: true });
@@ -272,6 +275,8 @@ function main() {
   const summary = {
     methodology_version: METHOD_VERSION,
     generated_at: new Date().toISOString(),
+    prediction_mode: sourceManifest.prediction_mode || 'unverified_legacy',
+    decision_cutoff: sourceManifest.decision_cutoff || null,
     forecast_date: sourceManifest.forecast_date,
     base_trade_date: sourceManifest.base_trade_date,
     source_methodology_version: sourceManifest.methodology_version,
@@ -303,6 +308,8 @@ function main() {
   const manifest = {
     methodology_version: METHOD_VERSION,
     generated_at: summary.generated_at,
+    prediction_mode: summary.prediction_mode,
+    decision_cutoff: summary.decision_cutoff,
     base_trade_date: sourceManifest.base_trade_date,
     forecast_date: sourceManifest.forecast_date,
     forecast_date_compact: date,
@@ -315,7 +322,9 @@ function main() {
     latest_summary: `data_predictions_v2/${date}/summary-v2.json`,
   };
   writeJson(path.join(outputDir, 'manifest.json'), manifest);
-  writeJson(path.join(V2_DIR, 'manifest.json'), manifest);
+  const previousLatest = compactDate(previous.latest_date || previous.forecast_date_compact);
+  const updateLatest = !/^20\d{6}$/.test(previousLatest) || date >= previousLatest;
+  writeJson(path.join(V2_DIR, 'manifest.json'), updateLatest ? manifest : { ...previous, available_dates: availableDates });
   console.log(JSON.stringify({ date, generated: transformed.length, changed: changed.length }, null, 2));
 }
 
