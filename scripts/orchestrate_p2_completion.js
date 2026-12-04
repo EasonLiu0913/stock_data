@@ -22,7 +22,7 @@ function environmentReady(d,b){
     const ext=lib.latestDatedFileInDirectories('data_external_market',b,'external_market_indicators.json');
     const risk=lib.latestDatedFileInDirectories('data_market_risk',b,'market_risk_snapshot.json');
     const check=lib.primaryExternalValidation(ext.payload,expected);
-    return check.complete&&check.actual_date===expected&&check.collection_date===expected&&ext.payload.snapshot_status?.is_final===true&&Number.isFinite(risk.payload.market_risk_score);
+    return check.final_exact && ext.payload.snapshot_status?.is_final===true && Number.isFinite(risk.payload.market_risk_score) && lib.loadTwseHistory(b).some(row=>row.date===b&&Number.isFinite(row.close)) && lib.loadFuturesHistory(b).some(row=>row.date===b&&Number.isFinite(row.net_contracts));
   }catch{return false}
 }
 function liveWindow(now,d){const cutoff=Date.parse(iso(d)+'T09:00:00+08:00');return now.getTime()<cutoff&&now.getTime()>=Date.parse(iso(d)+'T00:00:00+08:00')}
@@ -83,24 +83,27 @@ function plan(now=new Date()){
   }
   return result;
 }
-const allowed=new Set(['prepare-market-environment.yml','daily-stock-prediction.yml','analyze-daily-gainers-margin-flow-2200.yml','daily-prediction-replay.yml']);
-function dispatch(items,dry){
+const allowed=new Map([['prepare-market-environment.yml','forecast_date'],['daily-stock-prediction.yml','forecast_date'],['analyze-daily-gainers-margin-flow-2200.yml','date'],['daily-prediction-replay.yml','replay_date']]);
+function validateItem(item){if(!item||allowed.get(item.workflow)!==item.field||!allowed.has(item.workflow)||!/^20\d{6}$/.test(item.date))throw Error('Invalid dispatch plan');}
+function blockedByRuns(runs,now=Date.now()){if(!Array.isArray(runs))throw Error('Missing run inventory');return runs.some(x=>x.status!=='completed'||!Number.isFinite(Date.parse(x.created_at))||now-Date.parse(x.created_at)<30*60000);}
+function canDispatchAt(item,now){return !['prepare-market-environment.yml','daily-stock-prediction.yml'].includes(item.workflow)||liveWindow(now,item.date);}
+function dispatch(items,dry,{execute=run,now=()=>new Date(),log=console.log}={}){
+  items.forEach(validateItem);
   const done=new Set();
   for(const item of items){
-    if(!allowed.has(item.workflow)||!/^20\d{6}$/.test(item.date))throw Error('Invalid dispatch plan');
-    console.log(JSON.stringify({decision:dry?'PLAN':'CANDIDATE',...item}));
+    log(JSON.stringify({decision:dry?'PLAN':'CANDIDATE',...item}));
     if(dry||done.has(item.workflow))continue;
     // Conservative workflow-wide active/cooldown check, fail closed on API errors.
-    const data=JSON.parse(run('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/actions/workflows/'+item.workflow+'/runs?branch=main&per_page=30']));
-    if(!Array.isArray(data.workflow_runs))throw Error('Missing run inventory');
-    if(data.workflow_runs.some(x=>x.status!=='completed'||Date.now()-Date.parse(x.created_at)<30*60000)){
-      console.log('SKIP_ACTIVE_OR_COOLDOWN '+item.workflow);continue;
+    if(!canDispatchAt(item,now()))continue;
+    const data=JSON.parse(execute('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/actions/workflows/'+item.workflow+'/runs?branch=main&per_page=100']));
+    if(blockedByRuns(data.workflow_runs,now().getTime())){
+      log('SKIP_ACTIVE_OR_COOLDOWN '+item.workflow);continue;
     }
-    if(item.workflow==='daily-stock-prediction.yml'&&!liveWindow(new Date(),item.date))continue;
-    run('gh',['workflow','run',item.workflow,'--ref','main','-f',item.field+'='+item.date]);
+    if(!canDispatchAt(item,now()))continue;
+    execute('gh',['workflow','run',item.workflow,'--ref','main','-f',item.field+'='+item.date]);
     done.add(item.workflow);
-    console.log('DISPATCH_REQUESTED '+item.workflow+' '+item.date);
+    log('DISPATCH_REQUESTED '+item.workflow+' '+item.date);
   }
 }
 if(require.main===module)dispatch(plan(),!process.argv.includes('--dispatch'));
-module.exports={liveWindow,plan,dispatch};
+module.exports={liveWindow,plan,dispatch,validateItem,blockedByRuns,canDispatchAt};

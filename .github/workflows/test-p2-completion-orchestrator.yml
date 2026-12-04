@@ -1,0 +1,29 @@
+name: "[CI] P2 Completion Orchestrator"
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/orchestrate_p2_completion.js'
+      - 'tests/orchestrate_p2_completion.test.js'
+      - '.github/workflows/orchestrate-p2-completion.yml'
+      - '.github/workflows/test-p2-completion-orchestrator.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            scripts
+            config
+            tests
+          sparse-checkout-cone-mode: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node --check scripts/orchestrate_p2_completion.js
+      - run: node --test tests/orchestrate_p2_completion.test.js

@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   reconcile:
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main')
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -46,27 +46,12 @@ jobs:
       - name: Validate and reconcile independent P2 lanes
         env:
           GH_TOKEN: ${{ github.token }}
-          ENABLE_DISPATCH: ${{ github.event_name == 'workflow_run' || inputs.dispatch }}
+          ENABLE_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dispatch == 'true' }}
         run: |
           set -euo pipefail
           node --check scripts/orchestrate_p2_completion.js
+          node --test tests/orchestrate_p2_completion.test.js
           args=()
           if [ "$ENABLE_DISPATCH" = true ]; then args+=(--dispatch); fi
           node scripts/orchestrate_p2_completion.js "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  schedule-timing-summary:
-    # schedule-timing-summary:v1
-    name: 排程時間摘要
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout repository for schedule summary
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-      - name: Write schedule timing summary
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/write_workflow_schedule_summary.js
