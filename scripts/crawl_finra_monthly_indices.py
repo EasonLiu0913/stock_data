@@ -1,4 +1,5 @@
 """Collect completed US index months using Yahoo daily chart data; no synthetic fills."""
+import argparse
 import datetime as dt
 import json
 import math
@@ -18,6 +19,15 @@ session=requests.Session()
 session.headers.update({"User-Agent":"Mozilla/5.0"})
 session.mount("https://",HTTPAdapter(max_retries=Retry(total=3,backoff_factor=2,status_forcelist=[429,500,502,503,504])))
 out=Path("public/data/finra-margin/monthly-indices.json")
+parser=argparse.ArgumentParser()
+parser.add_argument("--skip-existing",action="store_true")
+args=parser.parse_args()
+expected=(end.date()-dt.timedelta(days=1)).strftime("%Y-%m")
+if args.skip_existing and out.exists():
+    old=json.loads(out.read_text())
+    if old.get("aligned_months") and old["aligned_months"][-1]==expected and all(old.get("series",{}).get(k,{}).get("symbol")==v for k,v in SYMBOLS.items()):
+        print(f"SKIP: verified completed month {expected} already exists")
+        raise SystemExit(0)
 series={}
 for key,symbol in SYMBOLS.items():
     errors=[]
