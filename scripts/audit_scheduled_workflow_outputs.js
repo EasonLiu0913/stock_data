@@ -248,6 +248,23 @@ function buildRules() {
           observed_month: valid[0] || null };
       },
     },
+    {
+      workflow: 'crawl-finra-monthly-indices.yml',
+      semantic: 'source_observation_month',
+      note: 'Monthly comparison history is separate from daily external market risk snapshots; allow the preceding completed month during refresh.',
+      check(c) {
+        const file = 'public/data/finra-margin/monthly-indices.json';
+        const data = readJson(file);
+        const target = previousMonth(c.audit_date);
+        const prior = previousMonth(target + '01');
+        const months = [target, prior].map(m => m.slice(0,4) + '-' + m.slice(4));
+        const observed = Array.isArray(data?.aligned_months) ? data.aligned_months.filter(m => months.includes(m)).sort().at(-1) : null;
+        const symbols = {sp500:'^GSPC',nasdaq100:'^NDX',dow:'^DJI',sox:'^SOX',russell2000:'^RUT'};
+        const rows = Object.entries(symbols).map(([key,symbol]) => data?.series?.[key]?.symbol === symbol ? data.series[key].months?.[observed] : null);
+        const ok = Boolean(observed) && rows.every(r => Number.isFinite(r?.close) && r.close > 0 && typeof r.market_date === 'string' && r.market_date.startsWith(observed)) && new Set(rows.map(r=>r.market_date)).size===1;
+        return {expected:[file],actual:exists(file)?[file]:[],ok,missing:ok?[]:['valid aligned monthly index history'],observed_month:observed||null};
+      },
+    },
     exactRule('crawl-fubon-broker-details.yml', 'market_date',
       (c) => [`data_fubon_broker_details/fubon_${c.target_trade_date}_券商分點進出明細.json`]),
     {
