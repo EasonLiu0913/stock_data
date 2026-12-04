@@ -25,10 +25,11 @@ function readRecords(){
 }
 function build({forecast,base,cutoff,records,now}){
  const iso=forecast.slice(0,4)+'-'+forecast.slice(4,6)+'-'+forecast.slice(6,8);
- const boundary=Math.min(Date.parse(cutoff),Date.parse(iso+'T09:00:00+08:00'),Date.parse(now));
+ const open=Date.parse(iso+'T09:00:00+08:00');
+ const boundary=Math.min(Date.parse(cutoff),open,Date.parse(now));
  if(!Number.isFinite(boundary))throw Error('Invalid information cutoff');
  const selected=choose(records,boundary);
- const result={schema_version:1,mode:'SHADOW_ONLY',production_score_effect:false,forecast_date:forecast,base_trade_date:base,information_cutoff:new Date(boundary).toISOString(),generated_at:now,status:selected?'AVAILABLE':'UNAVAILABLE',reason:selected?null:'NO_IMMUTABLE_FINRA_VERSION_AVAILABLE_AT_CUTOFF',risk_band:'unknown',source:null,metrics:null};
+ const result={schema_version:1,mode:'SHADOW_ONLY',production_score_effect:false,capture_kind:Date.parse(now)<=open&&Date.parse(cutoff)<=open?'PREOPEN_OBSERVATION':'HISTORICAL_RECONSTRUCTION',forecast_date:forecast,base_trade_date:base,information_cutoff:new Date(boundary).toISOString(),generated_at:now,status:selected?'AVAILABLE':'UNAVAILABLE',reason:selected?null:'NO_IMMUTABLE_FINRA_VERSION_AVAILABLE_AT_CUTOFF',risk_band:'unknown',source:null,metrics:null};
  if(selected){const r=selected.row;const date=new Date(boundary+8*3600000),[y,m]=r.reference_month.split('-').map(Number);const age=(date.getUTCFullYear()-y)*12+date.getUTCMonth()+1-m;result.status=age>2?'STALE':'AVAILABLE';result.risk_band=classify(r.yoy_pct);result.source={reference_month:r.reference_month,first_seen_at:r.first_seen_at,observed_at:r.observed_at,published_at:r.published_at??null,path:path.relative(root,selected.file),sha256:selected.sha256,age_months:age};result.metrics=Object.fromEntries(['debit_usd_million','mom_pct','yoy_pct','three_month_pct','credit_to_debt_pct'].map(k=>[k,Number.isFinite(r[k])?r[k]:null]))}
  return result;
 }
