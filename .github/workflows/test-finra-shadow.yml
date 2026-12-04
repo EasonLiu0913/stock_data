@@ -1,0 +1,33 @@
+name: "[99 測試] FINRA Shadow Integration"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-finra-shadow.yml'
+      - 'scripts/build_finra_market_shadow.js'
+      - 'tests/finra_market_shadow*.test.js'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/build_finra_market_shadow.js
+            tests/finra_market_shadow.test.js
+            tests/finra_market_shadow_integration.test.js
+            data_finra/margin_statistics
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Run shadow unit and real receipt integration tests
+        run: |
+          set -euo pipefail
+          node --test tests/finra_market_shadow.test.js tests/finra_market_shadow_integration.test.js | tee -a "$GITHUB_STEP_SUMMARY"
+          test -z "$(git status --porcelain)"
