@@ -2,12 +2,14 @@ name: "[01 台股資料] Crawl SMA Data"
 
 on:
   schedule:
-    # Intended Taipei daily 16:00 and 16:19 (19-minute original gap).
-    # Fubon has no verified fixed publication SLA; retain source date detection.
+    # Intended Taipei daily 16:00, 17:00, 18:00, 19:00, 20:00.
+    # Five independent hourly attempts, each advanced by 1303 minutes.
+    # Source date readiness, not the intended clock time, controls crawling.
     - cron: '17 10 * * *'
-    - cron: '36 10 * * *'
-    # Uncompensated recovery at 16:19 Taipei.
-    - cron: '19 8 * * *'
+    - cron: '17 11 * * *'
+    - cron: '17 12 * * *'
+    - cron: '17 13 * * *'
+    - cron: '17 14 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -33,6 +35,7 @@ jobs:
     outputs:
       target_date: ${{ steps.crawl.outputs.target_date }}
       ready: ${{ steps.crawl.outputs.ready }}
+      skip_reason: ${{ steps.crawl.outputs.skip_reason }}
       available_sma_date: ${{ steps.crawl.outputs.available_sma_date }}
     steps:
       - name: Checkout latest main
@@ -83,22 +86,22 @@ jobs:
             echo "📅 手動目標交易日：$target_date"
           elif [ "$EVENT_NAME" = "schedule" ]; then
             advance=1303
-            if [ "$SCHEDULE_EXPR" = "19 8 * * *" ]; then advance=0; fi
             schedule_json=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$SCHEDULE_EXPR" --schedule-advance-minutes "$advance" --policy same_trade_date --json)
             target_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$schedule_json")
-            scheduled_at_utc=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.scheduled_at_utc);' "$schedule_json")
+            scheduled_at_utc=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.intended_collection_at_utc);' "$schedule_json")
             scheduled_at_taipei=$(node -e 'const d=new Date(process.argv[1]);const p=new Intl.DateTimeFormat("zh-TW",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(d);const v=Object.fromEntries(p.map(x=>[x.type,x.value]));process.stdout.write(`${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute}`);' "$scheduled_at_utc")
             schedule_delay_minutes=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(String(p.delay_minutes));' "$schedule_json")
             target_source="scheduled_intended_date"
             echo "📅 排程原定目標交易日：$target_date"
             echo "🕒 原定排程時間（台北時間）：$scheduled_at_taipei"
             echo "⏱️ GitHub 排程延遲：約 ${schedule_delay_minutes} 分鐘"
-            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$schedule_json"; then
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.is_trading_date ? 0 : 1)' "$schedule_json"; then
               echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
               echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "available_sma_date=" >> "$GITHUB_OUTPUT"
-              echo "::notice::WAITING_DATA or non-trading date: $target_date; no crawl or commit."
-              echo "- WAITING_DATA / non-trading date: $target_date" >> "$GITHUB_STEP_SUMMARY"
+              echo "skip_reason=non_trading_date" >> "$GITHUB_OUTPUT"
+              echo "::notice::SKIPPED_NON_TRADING_DATE: $target_date; no crawl or commit."
+              echo "- SKIPPED_NON_TRADING_DATE: $target_date" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           else
@@ -124,7 +127,8 @@ jobs:
           if [ "$persisted_sma_valid" = "true" ]; then
             available_sma_date="$target_date"
             echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=already_exists" >> "$GITHUB_OUTPUT"
             echo "available_sma_date=$available_sma_date" >> "$GITHUB_OUTPUT"
             echo "## SMA Crawl" >> "$GITHUB_STEP_SUMMARY"
             echo "- 日期來源：$target_source" >> "$GITHUB_STEP_SUMMARY"
@@ -169,6 +173,8 @@ jobs:
           fi
 
           if [ "$ready" != "true" ]; then
+            echo "skip_reason=source_not_ready" >> "$GITHUB_OUTPUT"
+            echo "::notice::SKIPPED_SOURCE_NOT_READY: target=$target_date available=$available_sma_date"
             echo "- SMA 狀態：來源尚未更新到目標交易日，本輪不爬取、不產生 5% 清單，等待下一個排程重試。" >> "$GITHUB_STEP_SUMMARY"
             echo "⏭️ SMA 尚未更新到 $target_date；目前最新為 $available_sma_date。本輪安全結束。"
             exit 0
@@ -263,6 +269,7 @@ jobs:
           DAILY_GAINERS_RESULT: ${{ needs.daily-gainers.result }}
           TARGET_DATE: ${{ needs.crawl-sma.outputs.target_date }}
           READY: ${{ needs.crawl-sma.outputs.ready }}
+          SKIP_REASON: ${{ needs.crawl-sma.outputs.skip_reason }}
           AVAILABLE_SMA_DATE: ${{ needs.crawl-sma.outputs.available_sma_date }}
         run: |
           set -euo pipefail
@@ -295,6 +302,10 @@ jobs:
               echo "- 因主流程未成功完成，後續 5% 漲幅清單可能被 skipped。"
               echo "- 請直接查看 \`crawl-sma\` job 的失敗 step；本 Summary 不會把失敗誤判成資料未 ready。"
             } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SKIP_REASON" = "already_exists" ]; then
+            echo "### ⏭️ SKIPPED_ALREADY_EXISTS: $target_date — 已驗證 SMA，跳過重複爬取及下游執行。" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SKIP_REASON" = "non_trading_date" ]; then
+            echo "### ⏭️ SKIPPED_NON_TRADING_DATE: $target_date" >> "$GITHUB_STEP_SUMMARY"
           elif [ "$ready" != "true" ]; then
             {
               echo "### ⚠️ 安全結束：來源資料尚未 Ready"
