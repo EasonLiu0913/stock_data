@@ -192,7 +192,10 @@ function main() {
   const dataDir = path.resolve(process.env.FUBON_DATA_DIR || path.join(__dirname, '../data_fubon'));
 
   if (mode === 'check') {
-    const result = inspectMarker(dataDir, occurrenceDate);
+    const exactDate = String(process.env.FUBON_EXPECTED_SOURCE_DATE || '').trim();
+    if (exactDate && exactDate !== occurrenceDate) throw new Error('Exact ranking date differs from occurrence anchor');
+    const missing = exactDate ? expectedFileNames(exactDate).filter(name => !csvLooksComplete(path.join(dataDir, name))) : null;
+    const result = exactDate ? {complete: missing.length === 0, reason: 'exact_date_files', sourceDate: exactDate, missingOrInvalid: missing, missingTargetNames: missing.map(targetNameFromFileName)} : inspectMarker(dataDir, occurrenceDate);
     const targetsJson = JSON.stringify(result.missingTargetNames || []);
     console.log(`Fubon ranking precheck: occurrence=${occurrenceDate}, complete=${result.complete}, reason=${result.reason}${result.sourceDate ? `, source_date=${result.sourceDate}` : ''}`);
     if (result.missingOrInvalid?.length) console.log(`Missing/invalid outputs: ${result.missingOrInvalid.join(', ')}`);

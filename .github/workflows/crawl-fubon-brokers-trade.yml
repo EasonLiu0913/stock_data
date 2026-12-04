@@ -2,9 +2,17 @@ name: "[01 台股資料] 富邦－券商視角：買賣超股票排行"
 
 on:
   schedule:
-    # Intended Taipei 17:00 / 19:00; advance 1303 minutes; Fubon publication time is provisional.
-    - cron: '17 11 * * 0-4'
-    - cron: '17 13 * * 0-4'
+    # Resilience v2: Taipei 17:00 target, 120-minute compensation slots and normal recovery.
+    - cron: '17 11 * * 0-4' # advance 1303 min
+    - cron: '17 13 * * 0-4' # advance 1183 min
+    - cron: '17 15 * * 0-4' # advance 1063 min
+    - cron: '17 17 * * 0-4' # advance 943 min
+    - cron: '17 19 * * 0-4' # advance 823 min
+    - cron: '17 21 * * 0-4' # advance 703 min
+    - cron: '17 23 * * 0-4' # advance 583 min
+    - cron: '17 1 * * 1-5' # advance 463 min
+    - cron: '0 9 * * 1-5' # advance 0 min
+    - cron: '0 11 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -35,6 +43,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Trust checked-out repository inside Playwright container
@@ -51,13 +60,6 @@ jobs:
           cache: 'npm'
           cache-dependency-path: package-lock.json
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify bundled Playwright Chromium
-        run: |
-          node -e 'const fs = require("node:fs"); const { chromium } = require("playwright"); const p = chromium.executablePath(); fs.accessSync(p, fs.constants.X_OK); console.log("Bundled Chromium ready: " + p);'
-
       - name: Resolve target date
         id: target
         shell: bash
@@ -70,13 +72,30 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             target_date="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            case "$SCHEDULE_EXPR" in
+              '17 11 * * 0-4') advance=1303 ;;
+              '17 13 * * 0-4') advance=1183 ;;
+              '17 15 * * 0-4') advance=1063 ;;
+              '17 17 * * 0-4') advance=943 ;;
+              '17 19 * * 0-4') advance=823 ;;
+              '17 21 * * 0-4') advance=703 ;;
+              '17 23 * * 0-4') advance=583 ;;
+              '17 1 * * 1-5') advance=463 ;;
+              '0 9 * * 1-5') advance=0 ;;
+              '0 11 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name "$EVENT_NAME" \
               --schedule "$SCHEDULE_EXPR" \
               --policy same_trade_date \
-              --schedule-advance-minutes 1303 \
+              --schedule-advance-minutes "$advance" \
               --json)
-            node -e 'const p=JSON.parse(process.argv[1]); if(!p.collection_due) throw new Error("WAITING_DATA: intended collection time has not arrived");' "$resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo 'ready=false' >> "$GITHUB_OUTPUT"
+              echo "::notice::SKIPPED_NOT_DUE_OR_NON_TRADING_DATE: $resolved"
+              exit 0
+            fi
             target_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             echo "Delay-safe scheduled date: $resolved"
           else
@@ -89,10 +108,12 @@ jobs:
             exit 1
           fi
 
+          echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "date=$target_date" >> "$GITHUB_OUTPUT"
           echo "Target date: $target_date"
 
       - name: Check trading calendar
+        if: steps.target.outputs.ready == 'true'
         id: calendar
         shell: bash
         run: |
@@ -118,6 +139,15 @@ jobs:
             echo "should_run=true" >> "$GITHUB_OUTPUT"
             echo "$dashed is a trading day."
           fi
+
+      - name: Install dependencies
+        if: steps.calendar.outputs.should_run == 'true'
+        run: npm ci
+
+      - name: Verify bundled Playwright Chromium
+        if: steps.calendar.outputs.should_run == 'true'
+        run: |
+          node -e 'const fs = require("node:fs"); const { chromium } = require("playwright"); const p = chromium.executablePath(); fs.accessSync(p, fs.constants.X_OK); console.log("Bundled Chromium ready: " + p);'
 
       - name: Crawl all broker branches with resume checkpoints
         if: steps.calendar.outputs.should_run == 'true'
