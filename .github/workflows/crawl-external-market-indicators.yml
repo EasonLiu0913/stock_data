@@ -2,14 +2,30 @@ name: "[02 外部市場] Crawl External Market Indicators"
 
 on:
   schedule:
-    # Intended Taipei 05:10 / 05:40 / 06:10 / 06:40 / 07:10 / 07:40; advance 1303 minutes.
-    # Preserve six provisional/final probes; later windows cover winter close.
-    - cron: '27 23 * * 0-4'
-    - cron: '57 23 * * 0-4'
-    - cron: '27 0 * * 1-5'
-    - cron: '57 0 * * 1-5'
-    - cron: '27 1 * * 1-5'
-    - cron: '57 1 * * 1-5'
+    # Resilience v2: explicit per-slot advance, preserve market-session anchor.
+    - cron: '27 23 * * 0-4' # advance 1303 min
+    - cron: '27 0 * * 1-5' # advance 1243 min
+    - cron: '27 1 * * 1-5' # advance 1183 min
+    - cron: '27 2 * * 1-5' # advance 1123 min
+    - cron: '27 3 * * 1-5' # advance 1063 min
+    - cron: '27 4 * * 1-5' # advance 1003 min
+    - cron: '27 5 * * 1-5' # advance 943 min
+    - cron: '27 6 * * 1-5' # advance 883 min
+    - cron: '27 7 * * 1-5' # advance 823 min
+    - cron: '27 8 * * 1-5' # advance 763 min
+    - cron: '27 9 * * 1-5' # advance 703 min
+    - cron: '27 10 * * 1-5' # advance 643 min
+    - cron: '27 11 * * 1-5' # advance 583 min
+    - cron: '27 12 * * 1-5' # advance 523 min
+    - cron: '27 13 * * 1-5' # advance 463 min
+    - cron: '27 14 * * 1-5' # advance 403 min
+    - cron: '27 15 * * 1-5' # advance 343 min
+    - cron: '10 21 * * 1-5' # advance 0 min
+    - cron: '40 21 * * 1-5' # advance 0 min
+    - cron: '10 22 * * 1-5' # advance 0 min
+    - cron: '40 22 * * 1-5' # advance 0 min
+    - cron: '10 23 * * 1-5' # advance 0 min
+    - cron: '40 23 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -59,11 +75,37 @@ jobs:
             resolution_source=manual_explicit_date
             scheduled_at=
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            case "$EVENT_SCHEDULE" in
+              '27 23 * * 0-4') advance=1303 ;;
+              '27 0 * * 1-5') advance=1243 ;;
+              '27 1 * * 1-5') advance=1183 ;;
+              '27 2 * * 1-5') advance=1123 ;;
+              '27 3 * * 1-5') advance=1063 ;;
+              '27 4 * * 1-5') advance=1003 ;;
+              '27 5 * * 1-5') advance=943 ;;
+              '27 6 * * 1-5') advance=883 ;;
+              '27 7 * * 1-5') advance=823 ;;
+              '27 8 * * 1-5') advance=763 ;;
+              '27 9 * * 1-5') advance=703 ;;
+              '27 10 * * 1-5') advance=643 ;;
+              '27 11 * * 1-5') advance=583 ;;
+              '27 12 * * 1-5') advance=523 ;;
+              '27 13 * * 1-5') advance=463 ;;
+              '27 14 * * 1-5') advance=403 ;;
+              '27 15 * * 1-5') advance=343 ;;
+              '10 21 * * 1-5') advance=0 ;;
+              '40 21 * * 1-5') advance=0 ;;
+              '10 22 * * 1-5') advance=0 ;;
+              '40 22 * * 1-5') advance=0 ;;
+              '10 23 * * 1-5') advance=0 ;;
+              '40 23 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name "$EVENT_NAME" \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
-              --schedule-advance-minutes 1303 \
+              --schedule-advance-minutes "$advance" \
               --time-zone UTC \
               --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then

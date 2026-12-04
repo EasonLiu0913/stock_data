@@ -2,10 +2,34 @@ name: "[02 外部市場] Crawl Market News"
 
 on:
   schedule:
-    # Intended Taipei 05:30 / 12:30 / 16:57; advance 1303 minutes.
-    - cron: '47 23 * * *'
-    - cron: '47 6 * * *'
-    - cron: '14 11 * * *'
+    # Resilience v2: explicit per-slot advance, preserve market-session anchor.
+    - cron: '47 23 * * *' # advance 1303 min
+    - cron: '47 1 * * *' # advance 1183 min
+    - cron: '47 3 * * *' # advance 1063 min
+    - cron: '47 5 * * *' # advance 943 min
+    - cron: '47 7 * * *' # advance 823 min
+    - cron: '47 9 * * *' # advance 703 min
+    - cron: '47 11 * * *' # advance 583 min
+    - cron: '47 13 * * *' # advance 463 min
+    - cron: '30 21 * * *' # advance 0 min
+    - cron: '47 6 * * *' # advance 1303 min
+    - cron: '47 8 * * *' # advance 1183 min
+    - cron: '47 10 * * *' # advance 1063 min
+    - cron: '47 12 * * *' # advance 943 min
+    - cron: '47 14 * * *' # advance 823 min
+    - cron: '47 16 * * *' # advance 703 min
+    - cron: '47 18 * * *' # advance 583 min
+    - cron: '47 20 * * *' # advance 463 min
+    - cron: '30 4 * * *' # advance 0 min
+    - cron: '14 11 * * *' # advance 1303 min
+    - cron: '14 13 * * *' # advance 1183 min
+    - cron: '14 15 * * *' # advance 1063 min
+    - cron: '14 17 * * *' # advance 943 min
+    - cron: '14 19 * * *' # advance 823 min
+    - cron: '14 21 * * *' # advance 703 min
+    - cron: '14 23 * * *' # advance 583 min
+    - cron: '14 1 * * *' # advance 463 min
+    - cron: '57 8 * * *' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -44,19 +68,58 @@ jobs:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
           set -euo pipefail
+          advance=0
+          if [ "$EVENT_NAME" = schedule ]; then
+            case "$EVENT_SCHEDULE" in
+              '47 23 * * *') advance=1303 ;;
+              '47 1 * * *') advance=1183 ;;
+              '47 3 * * *') advance=1063 ;;
+              '47 5 * * *') advance=943 ;;
+              '47 7 * * *') advance=823 ;;
+              '47 9 * * *') advance=703 ;;
+              '47 11 * * *') advance=583 ;;
+              '47 13 * * *') advance=463 ;;
+              '30 21 * * *') advance=0 ;;
+              '47 6 * * *') advance=1303 ;;
+              '47 8 * * *') advance=1183 ;;
+              '47 10 * * *') advance=1063 ;;
+              '47 12 * * *') advance=943 ;;
+              '47 14 * * *') advance=823 ;;
+              '47 16 * * *') advance=703 ;;
+              '47 18 * * *') advance=583 ;;
+              '47 20 * * *') advance=463 ;;
+              '30 4 * * *') advance=0 ;;
+              '14 11 * * *') advance=1303 ;;
+              '14 13 * * *') advance=1183 ;;
+              '14 15 * * *') advance=1063 ;;
+              '14 17 * * *') advance=943 ;;
+              '14 19 * * *') advance=823 ;;
+              '14 21 * * *') advance=703 ;;
+              '14 23 * * *') advance=583 ;;
+              '14 1 * * *') advance=463 ;;
+              '57 8 * * *') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
+          fi
           resolved="$(node scripts/resolve_scheduled_collection_date.js \
             --event-name "$EVENT_NAME" \
             --schedule "$EVENT_SCHEDULE" \
             --input-date "${INPUT_DATE:-}" \
-            --policy same_calendar_date --schedule-advance-minutes 1303 --json)"
+            --policy same_calendar_date --schedule-advance-minutes "$advance" --json)"
           if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due===false?1:0)' "$resolved"; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "::notice::WAITING_DATA: intended news collection time has not arrived."
             exit 0
           fi
           TARGET_DATE=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
-          echo "run=true" >> "$GITHUB_OUTPUT"
           echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = schedule ] && node -e 'const fs=require("node:fs");const d=process.argv[1],r=JSON.parse(process.argv[2]);try{const f=`data_market_news/${d}/market_news.json`,p=JSON.parse(fs.readFileSync(f)),risk=JSON.parse(fs.readFileSync(`data_market_risk/${d}/market_risk_snapshot.json`));if(p.collection_date!==d||!Array.isArray(p.articles)||!p.articles.length||p.article_count!==p.articles.length||!Array.isArray(p.query_results)||!p.query_results.length||p.query_results.some(x=>x.status!=="ok")||Date.parse(p.generated_at)<Date.parse(r.intended_collection_at_utc)||!Number.isFinite(Date.parse(p.generated_at))||risk.date!==d||risk.source_files?.news!==f||!Number.isFinite(Date.parse(risk.generated_at))||Date.parse(risk.generated_at)<Date.parse(p.generated_at))process.exit(1)}catch{process.exit(1)}' "$TARGET_DATE" "$resolved"; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SKIPPED_ALREADY_COMPLETE: news window $TARGET_DATE"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "Collection target=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "Collection date: $TARGET_DATE"
 
       - name: Crawl market news

@@ -339,6 +339,25 @@ async function main() {
     return;
   }
 
+  const existingFile = path.join(OUTPUT_DIR, targetDate, 'external_market_indicators.json');
+  if (args.has('skip-existing') && existingSnapshotIsFinal(existingFile, targetDate)) {
+    const existing = JSON.parse(fs.readFileSync(existingFile, 'utf8'));
+    const primary = (existing.indicators || []).filter(item => PRIMARY_MARKET_INDICATOR_IDS.has(item.id));
+    if (primary.length === PRIMARY_MARKET_INDICATOR_IDS.size &&
+        new Set(primary.map(item => item.id)).size === PRIMARY_MARKET_INDICATOR_IDS.size &&
+        primary.every(item => item.market_date === targetDate) &&
+        (existing.errors || []).length === 0) {
+      writeGitHubOutput('market_date', targetDate);
+      writeGitHubOutput('output_file', path.relative(ROOT, existingFile).replaceAll(path.sep, '/'));
+      writeGitHubOutput('data_status', 'final');
+      writeGitHubOutput('is_final', 'true');
+      writeGitHubOutput('needs_refresh', 'false');
+      writeGitHubOutput('skipped', 'true');
+      console.log('SKIPPED_ALREADY_COMPLETE: exact-date final external snapshot ' + targetDate);
+      return;
+    }
+  }
+
   const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
   const indicators = [];
   const errors = [];

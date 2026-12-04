@@ -14,9 +14,24 @@ on:
         default: false
         type: boolean
   schedule:
-    # Intended Taipei Tue-Sat 06:35; after 17:00 New York in both seasons. Advance 1303 minutes.
-    - cron: '52 0 * * 1-5'
-
+    # Resilience v2: explicit per-slot advance, preserve market-session anchor.
+    - cron: '52 0 * * 1-5' # advance 1303 min
+    - cron: '52 1 * * 1-5' # advance 1243 min
+    - cron: '52 2 * * 1-5' # advance 1183 min
+    - cron: '52 3 * * 1-5' # advance 1123 min
+    - cron: '52 4 * * 1-5' # advance 1063 min
+    - cron: '52 5 * * 1-5' # advance 1003 min
+    - cron: '52 6 * * 1-5' # advance 943 min
+    - cron: '52 7 * * 1-5' # advance 883 min
+    - cron: '52 8 * * 1-5' # advance 823 min
+    - cron: '52 9 * * 1-5' # advance 763 min
+    - cron: '52 10 * * 1-5' # advance 703 min
+    - cron: '52 11 * * 1-5' # advance 643 min
+    - cron: '52 12 * * 1-5' # advance 583 min
+    - cron: '52 13 * * 1-5' # advance 523 min
+    - cron: '52 14 * * 1-5' # advance 463 min
+    - cron: '35 22 * * 1-5' # advance 0 min
+    - cron: '35 23 * * 1-5' # advance 0 min
 permissions:
   contents: write
 
@@ -38,6 +53,7 @@ jobs:
         shell: bash
         env:
           INPUT_DATE: ${{ inputs.date || '' }}
+          FORCE: ${{ inputs.force || false }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
@@ -45,11 +61,31 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             target=$(node scripts/crawl_vix_index.js --resolve-date --date "$INPUT_DATE")
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            case "$EVENT_SCHEDULE" in
+              '52 0 * * 1-5') advance=1303 ;;
+              '52 1 * * 1-5') advance=1243 ;;
+              '52 2 * * 1-5') advance=1183 ;;
+              '52 3 * * 1-5') advance=1123 ;;
+              '52 4 * * 1-5') advance=1063 ;;
+              '52 5 * * 1-5') advance=1003 ;;
+              '52 6 * * 1-5') advance=943 ;;
+              '52 7 * * 1-5') advance=883 ;;
+              '52 8 * * 1-5') advance=823 ;;
+              '52 9 * * 1-5') advance=763 ;;
+              '52 10 * * 1-5') advance=703 ;;
+              '52 11 * * 1-5') advance=643 ;;
+              '52 12 * * 1-5') advance=583 ;;
+              '52 13 * * 1-5') advance=523 ;;
+              '52 14 * * 1-5') advance=463 ;;
+              '35 22 * * 1-5') advance=0 ;;
+              '35 23 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
             occurrence_json=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name schedule \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
-              --schedule-advance-minutes 1303 \
+              --schedule-advance-minutes "$advance" \
               --time-zone UTC \
               --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$occurrence_json"; then
@@ -66,6 +102,11 @@ jobs:
             target=$(node scripts/crawl_vix_index.js --resolve-date)
           fi
           echo "date=$target" >> "$GITHUB_OUTPUT"
+          if [ "$FORCE" != true ] && node -e 'const fs=require("node:fs");const d=process.argv[1];const file=`data_vix/${d}/vix.json`;const errors=require("./scripts/crawl_vix_index").validateStored(file,d);if(errors.length)process.exit(1);const p=JSON.parse(fs.readFileSync(file,"utf8"));if(!["open","high","low","close"].every(k=>p[k]!==null&&p[k]!==""&&Number.isFinite(Number(p[k]))&&Number(p[k])>0))process.exit(1);' "$target"; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SKIPPED_ALREADY_COMPLETE: VIX $target"
+            exit 0
+          fi
           set +e
           node scripts/crawl_vix_index.js --plan-only --start "$target" --end "$target" --output-dir "$RUNNER_TEMP/vix-check" > /tmp/vix-plan.json
           status=$?
