@@ -82,6 +82,8 @@ jobs:
             fi
             scheduled_at=$(node -e "const fs=require('node:fs'); const payload=JSON.parse(fs.readFileSync(0,'utf8')); process.stdout.write(payload.intended_collection_at_utc)" <<< "$occurrence_json")
             month=$(node -e "process.stdout.write(require('./scripts/crawl_mops_monthly_revenue').autoRevenueMonth(new Date(process.argv[1])))" "$scheduled_at")
+            original_scheduled_at=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).scheduled_at_utc)' "$occurrence_json")
+            echo "Original scheduled_at_utc: $original_scheduled_at"
             echo "Scheduled occurrence: $scheduled_at"
           else
             month=$(node -e "process.stdout.write(require('./scripts/crawl_mops_monthly_revenue').autoRevenueMonth())")
