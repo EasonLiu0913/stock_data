@@ -177,12 +177,11 @@ const MAX_CONCURRENCY = 3;
     }
 
     const changed = await context.waitForFunction(
-     (selector, expectedDate) => {
+     ({ selector, expectedDate }) => {
       const el = document.querySelector(selector);
       return !!(el && el.textContent && el.textContent.trim() !== expectedDate);
      },
-     '.opsBtmTitleK',
-     currentDate,
+     { selector: '.opsBtmTitleK', expectedDate: currentDate },
      { timeout: 3500 }
     ).then(() => true).catch(() => false);
 
@@ -276,15 +275,21 @@ const MAX_CONCURRENCY = 3;
    setNumericField('Low', '.opsLegendK-l span', el => el.innerText.trim());
    setNumericField('Volume', '.opsLegendK-v', el => el.innerText.trim());
 
-   if (spanTexts.length % 2 === 0 && spanTexts.length > 0) {
-    for (let i = 0; i < spanTexts.length; i += 2) {
-     dataObj[spanTexts[i]] = removeCommas(spanTexts[i + 1]);
-    }
+   for (let i = 0; i + 1 < spanTexts.length; i++) {
+    const label = spanTexts[i].trim();
+    const value = removeCommas(spanTexts[i + 1]).trim();
+    if (/^SMA\d+$/.test(label) && /^\d+(?:\.\d+)?$/.test(value)) dataObj[label] = value;
+   }
+   // Some layouts put label and value in the same span or contain extra legend spans.
+   const legendText = fg0.innerText || '';
+   for (const match of legendText.matchAll(/\b(SMA\d+)\s*[:：]?\s*([\d,]+(?:\.\d+)?)(?![\d.])/g)) {
+    const value = removeCommas(match[2]);
+    if (/^\d+(?:\.\d+)?$/.test(value)) dataObj[match[1]] ??= value;
    }
 
    const requiredFields = ['Price', 'Open', 'High', 'Low', 'Volume'];
    const missingFields = requiredFields.filter(field => !dataObj[field]);
-   const hasSmaField = Object.keys(dataObj).some(field => field.startsWith('SMA') && dataObj[field]);
+   const hasSmaField = Object.keys(dataObj).some(field => /^SMA\d+$/.test(field) && /^\d+(?:\.\d+)?$/.test(dataObj[field]));
    if (!hasSmaField) {
     missingFields.push('SMA*');
    }
@@ -346,11 +351,14 @@ const MAX_CONCURRENCY = 3;
    }
 
    // 提取 SMA 資料
-   let data = await extractSmaData(targetFrame);
-
-   if (!data.error && data.date > targetDateKey) {
-    console.log(`  ↩️  [${currentIdx}/${total}] ${stockNumber}: 取得 ${data.date}，嘗試回切到 ${targetDateKey}`);
-    data = await moveToTargetDate(targetFrame, data.date, stockNumber);
+   // Resolve chart date independently of the legend; a missing latest-day SMA must not block historical navigation.
+   const chartDate = await getChartDate(targetFrame);
+   let data;
+   if (/^\d{4}\/\d{2}\/\d{2}$/.test(chartDate) && chartDate > targetDateKey) {
+    console.log(`  ↩️  [${currentIdx}/${total}] ${stockNumber}: 取得 ${chartDate}，嘗試回切到 ${targetDateKey}`);
+    data = await moveToTargetDate(targetFrame, chartDate, stockNumber);
+   } else {
+    data = await extractSmaData(targetFrame);
    }
 
    if (data.error) {
