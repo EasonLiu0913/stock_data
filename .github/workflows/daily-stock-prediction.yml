@@ -119,6 +119,15 @@ jobs:
           source /tmp/forecast-dates.env
           set +a
 
+          # Live predictions must never capture a historical or already-open session.
+          # Apply the same cutoff to explicit manual and auto-resolved dates.
+          cutoff=$(node -e 'const d=process.argv[1];if(!/^\d{8}$/.test(d))throw Error("Invalid forecast date");process.stdout.write(`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}T09:00:00+08:00`)' "$FORECAST_TARGET_DATE")
+          if ! node -e 'const cutoff=Date.parse(process.argv[1]);process.exit(Number.isFinite(cutoff)&&Date.now()<cutoff?0:1)' "$cutoff"; then
+            echo "::error::Live forecast cutoff exceeded for $FORECAST_TARGET_DATE; historical reconstruction requires a separate validated workflow."
+            exit 1
+          fi
+          echo "PREDICTION_LIVE_CUTOFF=$cutoff" >> "$GITHUB_ENV"
+
           echo "target_date=$FORECAST_TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "date_mode=$date_mode" >> "$GITHUB_OUTPUT"
 
