@@ -281,6 +281,27 @@ jobs:
           done
           exit 1
 
+      - name: Build independent FINRA shadow sidecar
+        if: success() && steps.dates.outputs.run == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test tests/finra_market_shadow.test.js
+          node scripts/build_finra_market_shadow.js
+          file="data_market_environment/${FORECAST_TARGET_DATE}/finra-shadow.json"
+          git add "$file"
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: record ${FORECAST_TARGET_DATE} FINRA shadow observation"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
+
       - name: Report retry decision
         if: always()
         shell: bash
