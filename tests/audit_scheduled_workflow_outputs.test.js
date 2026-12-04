@@ -61,11 +61,12 @@ test('audit registry covers every known scheduled workflow from the completed in
   const rules = buildRules();
   const names = rules.map((rule) => rule.workflow);
   assert.equal(new Set(names).size, names.length);
-  assert.equal(names.length, 46);
+  assert.equal(names.length, 47);
   for (const expected of [
     'crawl-cnn-fear-and-greed.yml',
     'crawl-eia-crude-spot.yml',
     'crawl-finra-margin-debt.yml',
+    'crawl-finra-monthly-indices.yml',
     'crawl-rankings.yml',
     'crawl-refined-product-tightness.yml',
     'crawl-tdcc-shareholding-snapshot.yml',
@@ -86,6 +87,7 @@ test('audit registry covers every known scheduled workflow from the completed in
 test('source-owned and non-daily workflows are not mislabeled as market-date exact outputs', () => {
   const semantics = Object.fromEntries(buildRules().map((rule) => [rule.workflow, rule.semantic]));
   assert.equal(semantics['crawl-finra-margin-debt.yml'], 'source_observation_month');
+  assert.equal(semantics['crawl-finra-monthly-indices.yml'], 'source_observation_month');
   assert.equal(semantics['crawl-eia-crude-spot.yml'], 'source_observation_date');
   assert.equal(semantics['crawl-refined-product-tightness.yml'], 'source_observation_date');
   assert.equal(semantics['crawl-tdcc-shareholding-snapshot.yml'], 'source_observation_date');
