@@ -3,9 +3,14 @@ name: '[07 研究] TWSE－季財報品質快照'
 on:
   workflow_dispatch:
   schedule:
-    # Intended Taipei weekdays 17:10; advance 1303 minutes; retain source snapshot timestamps.
-    - cron: '27 11 * * 0-4'
-
+    # Resilience v2: independently mapped compensation and normal recovery.
+    - cron: '27 11 * * 0,1,2,3,4' # advance 1303 min
+    - cron: '27 14 * * 0,1,2,3,4' # advance 1123 min
+    - cron: '27 17 * * 0,1,2,3,4' # advance 943 min
+    - cron: '27 20 * * 0,1,2,3,4' # advance 763 min
+    - cron: '27 23 * * 0,1,2,3,4' # advance 583 min
+    - cron: '27 2 * * 1,2,3,4,5' # advance 403 min
+    - cron: '10 9 * * 1,2,3,4,5' # advance 0 min
 permissions:
   contents: write
 
@@ -37,7 +42,17 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = schedule ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            case "$EVENT_SCHEDULE" in
+              '27 11 * * 0,1,2,3,4') advance=1303 ;;
+              '27 14 * * 0,1,2,3,4') advance=1123 ;;
+              '27 17 * * 0,1,2,3,4') advance=943 ;;
+              '27 20 * * 0,1,2,3,4') advance=763 ;;
+              '27 23 * * 0,1,2,3,4') advance=583 ;;
+              '27 2 * * 1,2,3,4,5') advance=403 ;;
+              '10 9 * * 1,2,3,4,5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes "$advance" --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
               echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "::notice::WAITING_DATA: intended collection window has not arrived."

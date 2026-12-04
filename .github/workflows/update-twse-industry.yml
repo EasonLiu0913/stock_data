@@ -2,8 +2,14 @@ name: "[07 維護更新] Update TWSE Industry Lists"
 
 on:
   schedule:
-    # Intended Taipei daily 06:42; advance 1303 minutes.
-    - cron: '59 0 * * *'
+    # Resilience v2: independently mapped compensation and normal recovery.
+    - cron: '59 0 * * *' # advance 1303 min
+    - cron: '59 3 * * *' # advance 1123 min
+    - cron: '59 6 * * *' # advance 943 min
+    - cron: '59 9 * * *' # advance 763 min
+    - cron: '59 12 * * *' # advance 583 min
+    - cron: '59 15 * * *' # advance 403 min
+    - cron: '42 22 * * *' # advance 0 min
   workflow_dispatch:
 
 permissions:
@@ -22,6 +28,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -40,7 +47,17 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = schedule ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            case "$EVENT_SCHEDULE" in
+              '59 0 * * *') advance=1303 ;;
+              '59 3 * * *') advance=1123 ;;
+              '59 6 * * *') advance=943 ;;
+              '59 9 * * *') advance=763 ;;
+              '59 12 * * *') advance=583 ;;
+              '59 15 * * *') advance=403 ;;
+              '42 22 * * *') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes "$advance" --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
               echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "::notice::WAITING_DATA: intended maintenance window has not arrived."

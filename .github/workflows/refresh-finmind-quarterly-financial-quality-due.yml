@@ -2,8 +2,14 @@ name: '[07 研究] FinMind－季財報品質到期刷新'
 
 on:
   schedule:
-    # Intended daily 09:35 Taipei; advance 1303 minutes; bounded due-only planner.
-    - cron: '52 3 * * *'
+    # Resilience v2: independently mapped compensation and normal recovery.
+    - cron: '52 3 * * *' # advance 1303 min
+    - cron: '52 6 * * *' # advance 1123 min
+    - cron: '52 9 * * *' # advance 943 min
+    - cron: '52 12 * * *' # advance 763 min
+    - cron: '52 15 * * *' # advance 583 min
+    - cron: '52 18 * * *' # advance 403 min
+    - cron: '35 1 * * *' # advance 0 min
   workflow_dispatch:
     inputs:
       as_of_date:
@@ -55,7 +61,17 @@ jobs:
           if [ -n "${INPUT_AS_OF_DATE:-}" ]; then
             as_of_date="$INPUT_AS_OF_DATE"
           elif [ "$EVENT_NAME" = schedule ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            case "$EVENT_SCHEDULE" in
+              '52 3 * * *') advance=1303 ;;
+              '52 6 * * *') advance=1123 ;;
+              '52 9 * * *') advance=943 ;;
+              '52 12 * * *') advance=763 ;;
+              '52 15 * * *') advance=583 ;;
+              '52 18 * * *') advance=403 ;;
+              '35 1 * * *') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes "$advance" --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
               echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "::notice::WAITING_DATA: intended FinMind planning window has not arrived."

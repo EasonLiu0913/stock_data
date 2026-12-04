@@ -1,9 +1,21 @@
 name: "[02 外部市場] Crawl FINRA Margin Debt"
 on:
   schedule:
-    # Taipei 06:00 / 22:00, advance 1303 minutes.
-    - cron: '17 0 * * *'
-    - cron: '17 16 * * *'
+    # Resilience v2: independently mapped compensation and normal recovery.
+    - cron: '17 0 * * *' # advance 1303 min
+    - cron: '17 3 * * *' # advance 1123 min
+    - cron: '17 6 * * *' # advance 943 min
+    - cron: '17 9 * * *' # advance 763 min
+    - cron: '17 12 * * *' # advance 583 min
+    - cron: '17 15 * * *' # advance 403 min
+    - cron: '0 22 * * *' # advance 0 min
+    - cron: '17 16 * * *' # advance 1303 min
+    - cron: '17 19 * * *' # advance 1123 min
+    - cron: '17 22 * * *' # advance 943 min
+    - cron: '17 1 * * *' # advance 763 min
+    - cron: '17 4 * * *' # advance 583 min
+    - cron: '17 7 * * *' # advance 403 min
+    - cron: '0 14 * * *' # advance 0 min
   workflow_dispatch:
     inputs:
       force:
@@ -30,34 +42,65 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Install dependencies
-        run: python -m pip install requests==2.32.5 beautifulsoup4==4.14.3 openpyxl==3.1.5
-      - name: Collect and verify FINRA
+      - name: Resolve FINRA collection window
+        id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           FORCE: ${{ inputs.force || false }}
         run: |
           set -euo pipefail
-          args=()
           if [ "$EVENT_NAME" = schedule ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --time-zone Asia/Taipei --schedule-advance-minutes 1303 --json)
+            case "$EVENT_SCHEDULE" in
+              '17 0 * * *') advance=1303 ;;
+              '17 3 * * *') advance=1123 ;;
+              '17 6 * * *') advance=943 ;;
+              '17 9 * * *') advance=763 ;;
+              '17 12 * * *') advance=583 ;;
+              '17 15 * * *') advance=403 ;;
+              '0 22 * * *') advance=0 ;;
+              '17 16 * * *') advance=1303 ;;
+              '17 19 * * *') advance=1123 ;;
+              '17 22 * * *') advance=943 ;;
+              '17 1 * * *') advance=763 ;;
+              '17 4 * * *') advance=583 ;;
+              '17 7 * * *') advance=403 ;;
+              '0 14 * * *') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --time-zone Asia/Taipei --schedule-advance-minutes "$advance" --json)
             echo "$resolved"
             if ! node -e 'const r=JSON.parse(process.argv[1]);const now=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit"}).format(new Date()).replace(/[^0-9]/g,"");process.exit(r.collection_due && r.logical_date.slice(0,6)===now ? 0:1)' "$resolved"; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
               echo "WAITING_DATA: intended collection not due or stale month"
               exit 0
             fi
-            args+=(--scheduled)
           fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v6
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        if: steps.gate.outputs.run == 'true'
+        run: python -m pip install requests==2.32.5 beautifulsoup4==4.14.3 openpyxl==3.1.5
+      - name: Collect and verify FINRA
+        if: steps.gate.outputs.run == 'true'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$EVENT_NAME" = schedule ]; then args+=(--scheduled); fi
           if [ "$FORCE" = true ]; then args+=(--force); fi
           python -m py_compile scripts/crawl_finra_margin_statistics.py
           python scripts/crawl_finra_margin_statistics.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build public FINRA history
+        if: steps.gate.outputs.run == 'true'
         run: python scripts/build_finra_margin_public.py
       - name: Commit verified data
+        if: steps.gate.outputs.run == 'true'
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'

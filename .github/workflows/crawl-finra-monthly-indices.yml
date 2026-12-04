@@ -1,12 +1,23 @@
 name: "[02 外部市場] Refresh FINRA Comparison Index History"
 on:
   schedule:
-    # Summer Taipei 04:30/05:30/06:30; winter 05:30/06:30/07:30.
-    # UTC triggers advanced 1303 minutes; New York time gate selects three slots.
-    - cron: '47 22 * * 0-4'
-    - cron: '47 23 * * 0-4'
-    - cron: '47 0 * * 1-5'
-    - cron: '47 1 * * 1-5'
+    # Resilience v2: independently mapped compensation and normal recovery.
+    - cron: '47 22 * * 0,1,2,3,4' # advance 1303 min
+    - cron: '47 1 * * 1,2,3,4,5' # advance 1123 min
+    - cron: '47 4 * * 1,2,3,4,5' # advance 943 min
+    - cron: '47 7 * * 1,2,3,4,5' # advance 763 min
+    - cron: '47 10 * * 1,2,3,4,5' # advance 583 min
+    - cron: '47 13 * * 1,2,3,4,5' # advance 403 min
+    - cron: '30 20 * * 1,2,3,4,5' # advance 0 min
+    - cron: '47 23 * * 0,1,2,3,4' # advance 1303 min
+    - cron: '47 2 * * 1,2,3,4,5' # advance 1123 min
+    - cron: '47 5 * * 1,2,3,4,5' # advance 943 min
+    - cron: '47 8 * * 1,2,3,4,5' # advance 763 min
+    - cron: '47 11 * * 1,2,3,4,5' # advance 583 min
+    - cron: '47 14 * * 1,2,3,4,5' # advance 403 min
+    - cron: '30 21 * * 1,2,3,4,5' # advance 0 min
+    - cron: '30 22 * * 1,2,3,4,5' # advance 0 min
+    - cron: '30 23 * * 1,2,3,4,5' # advance 0 min
   workflow_dispatch:
   push:
     branches: [main]
@@ -43,7 +54,26 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --time-zone America/New_York --schedule-advance-minutes 1303 --json)
+          case "$EVENT_SCHEDULE" in
+            '47 22 * * 0,1,2,3,4') advance=1303 ;;
+            '47 1 * * 1,2,3,4,5') advance=1123 ;;
+            '47 4 * * 1,2,3,4,5') advance=943 ;;
+            '47 7 * * 1,2,3,4,5') advance=763 ;;
+            '47 10 * * 1,2,3,4,5') advance=583 ;;
+            '47 13 * * 1,2,3,4,5') advance=403 ;;
+            '30 20 * * 1,2,3,4,5') advance=0 ;;
+            '47 23 * * 0,1,2,3,4') advance=1303 ;;
+            '47 2 * * 1,2,3,4,5') advance=1123 ;;
+            '47 5 * * 1,2,3,4,5') advance=943 ;;
+            '47 8 * * 1,2,3,4,5') advance=763 ;;
+            '47 11 * * 1,2,3,4,5') advance=583 ;;
+            '47 14 * * 1,2,3,4,5') advance=403 ;;
+            '30 21 * * 1,2,3,4,5') advance=0 ;;
+            '30 22 * * 1,2,3,4,5') advance=0 ;;
+            '30 23 * * 1,2,3,4,5') advance=0 ;;
+            *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+          esac
+          resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --time-zone America/New_York --schedule-advance-minutes "$advance" --json)
           echo "$resolved"
           if node -e 'const r=JSON.parse(process.argv[1]);const f=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",hourCycle:"h23",hour:"2-digit",minute:"2-digit",weekday:"short"});const p=Object.fromEntries(f.formatToParts(new Date(r.intended_collection_at_utc)).map(x=>[x.type,x.value]));process.exit(r.collection_due && ["Mon","Tue","Wed","Thu","Fri"].includes(p.weekday) && ["16","17","18"].includes(p.hour) && p.minute==="30" ? 0:1)' "$resolved"; then
             echo "run=true" >> "$GITHUB_OUTPUT"

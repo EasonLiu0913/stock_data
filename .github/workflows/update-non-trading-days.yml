@@ -2,8 +2,14 @@ name: "[07 維護更新] Update Non-Trading Days"
 
 on:
   schedule:
-    # Intended Taipei Dec 27/30/31 06:11; advance 1303 minutes.
-    - cron: '28 0 26,29-30 12 *'
+    # Resilience v2: independently mapped compensation and normal recovery.
+    - cron: '28 0 26,29,30 12 *' # advance 1303 min
+    - cron: '28 3 26,29,30 12 *' # advance 1123 min
+    - cron: '28 6 26,29,30 12 *' # advance 943 min
+    - cron: '28 9 26,29,30 12 *' # advance 763 min
+    - cron: '28 12 26,29,30 12 *' # advance 583 min
+    - cron: '28 15 26,29,30 12 *' # advance 403 min
+    - cron: '11 22 26,29,30 12 *' # advance 0 min
   workflow_dispatch:
 
 permissions:
@@ -17,6 +23,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          ref: main
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -31,8 +38,18 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = schedule ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
-            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
+            case "$EVENT_SCHEDULE" in
+              '28 0 26,29,30 12 *') advance=1303 ;;
+              '28 3 26,29,30 12 *') advance=1123 ;;
+              '28 6 26,29,30 12 *') advance=943 ;;
+              '28 9 26,29,30 12 *') advance=763 ;;
+              '28 12 26,29,30 12 *') advance=583 ;;
+              '28 15 26,29,30 12 *') advance=403 ;;
+              '11 22 26,29,30 12 *') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes "$advance" --json)
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && /1227$|1230$|1231$/.test(p.logical_date)?0:1)' "$resolved"; then
               echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "::notice::WAITING_DATA: intended maintenance window has not arrived."
               exit 0

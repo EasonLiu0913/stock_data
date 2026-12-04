@@ -2,10 +2,21 @@ name: '[02 外部市場] MOPS－上市公司月營收'
 
 on:
   schedule:
-    # Intended Taipei days 1-15 at 14:20 / 19:20; advance 1303 minutes.
-    # Include possible previous-month final days; the intended-date gate filters extras.
-    - cron: '37 8 1-14,28-31 * *'
-    - cron: '37 13 1-14,28-31 * *'
+    # Resilience v2: independently mapped compensation and normal recovery.
+    - cron: '37 8 1-14,28-31 * *' # advance 1303 min
+    - cron: '37 11 1-14,28-31 * *' # advance 1123 min
+    - cron: '37 14 1-14,28-31 * *' # advance 943 min
+    - cron: '37 17 1-15 * *' # advance 763 min
+    - cron: '37 20 1-15 * *' # advance 583 min
+    - cron: '37 23 1-15 * *' # advance 403 min
+    - cron: '20 6 1-15 * *' # advance 0 min
+    - cron: '37 13 1-14,28-31 * *' # advance 1303 min
+    - cron: '37 16 1-15 * *' # advance 1123 min
+    - cron: '37 19 1-15 * *' # advance 943 min
+    - cron: '37 22 1-15 * *' # advance 763 min
+    - cron: '37 1 1-15 * *' # advance 583 min
+    - cron: '37 4 1-15 * *' # advance 403 min
+    - cron: '20 11 1-15 * *' # advance 0 min
   workflow_dispatch:
     inputs:
       revenue_month:
@@ -68,11 +79,28 @@ jobs:
             month="$INPUT_MONTH"
             explicit=true
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            case "$EVENT_SCHEDULE" in
+              '37 8 1-14,28-31 * *') advance=1303 ;;
+              '37 11 1-14,28-31 * *') advance=1123 ;;
+              '37 14 1-14,28-31 * *') advance=943 ;;
+              '37 17 1-15 * *') advance=763 ;;
+              '37 20 1-15 * *') advance=583 ;;
+              '37 23 1-15 * *') advance=403 ;;
+              '20 6 1-15 * *') advance=0 ;;
+              '37 13 1-14,28-31 * *') advance=1303 ;;
+              '37 16 1-15 * *') advance=1123 ;;
+              '37 19 1-15 * *') advance=943 ;;
+              '37 22 1-15 * *') advance=763 ;;
+              '37 1 1-15 * *') advance=583 ;;
+              '37 4 1-15 * *') advance=403 ;;
+              '20 11 1-15 * *') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
             occurrence_json=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name schedule \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
-              --schedule-advance-minutes 1303 \
+              --schedule-advance-minutes "$advance" \
               --time-zone Asia/Taipei \
               --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]); const day=Number(p.logical_date.slice(-2)); process.exit(p.collection_due && day>=1 && day<=15 ? 0 : 1)' "$occurrence_json"; then
