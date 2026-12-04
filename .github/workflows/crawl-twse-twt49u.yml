@@ -14,9 +14,16 @@ on:
         default: false
         type: boolean
   schedule:
-    # Intended Taipei 14:20 daily (13:50 production + 30 minutes); advance 1303 minutes.
-    - cron: '37 8 * * *'
-
+    # Resilience v2: explicit per-slot compensation, original publication cadence.
+    - cron: '37 8 * * 0,1,2,3,4' # advance 1303 min
+    - cron: '37 10 * * 0,1,2,3,4' # advance 1183 min
+    - cron: '37 12 * * 0,1,2,3,4' # advance 1063 min
+    - cron: '37 14 * * 0,1,2,3,4' # advance 943 min
+    - cron: '37 16 * * 0,1,2,3,4' # advance 823 min
+    - cron: '37 18 * * 0,1,2,3,4' # advance 703 min
+    - cron: '37 20 * * 0,1,2,3,4' # advance 583 min
+    - cron: '37 22 * * 0,1,2,3,4' # advance 463 min
+    - cron: '20 6 * * 1,2,3,4,5' # advance 0 min
 permissions:
   contents: write
 
@@ -37,14 +44,6 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run TWT49U safety tests
-        run: |
-          node --test tests/crawl_twse_twt49u.test.js tests/crawl_twse_twt49u_safe.test.js
-          node --test tests/resolve_scheduled_collection_date.test.js
 
       - name: Resolve requested date
         id: date
@@ -70,11 +69,23 @@ jobs:
           fi
 
           if [ "$EVENT_NAME" = "schedule" ]; then
+            case "$SCHEDULE_EXPR" in
+              '37 8 * * 0,1,2,3,4') advance=1303 ;;
+              '37 10 * * 0,1,2,3,4') advance=1183 ;;
+              '37 12 * * 0,1,2,3,4') advance=1063 ;;
+              '37 14 * * 0,1,2,3,4') advance=943 ;;
+              '37 16 * * 0,1,2,3,4') advance=823 ;;
+              '37 18 * * 0,1,2,3,4') advance=703 ;;
+              '37 20 * * 0,1,2,3,4') advance=583 ;;
+              '37 22 * * 0,1,2,3,4') advance=463 ;;
+              '20 6 * * 1,2,3,4,5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name "$EVENT_NAME" \
               --schedule "$SCHEDULE_EXPR" \
               --policy next_trade_date \
-              --schedule-advance-minutes 1303 \
+              --schedule-advance-minutes "$advance" \
               --json)
             logical_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.logical_date);' "$resolved")
             target_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
@@ -118,6 +129,16 @@ jobs:
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "date=$target_date" >> "$GITHUB_OUTPUT"
           echo "Trading day $taipei_today: crawl next trading date $target_date (force=$FORCE_RUN)."
+
+      - name: Install dependencies
+        if: steps.date.outputs.run == 'true'
+        run: npm ci
+
+      - name: Run TWT49U safety tests
+        if: steps.date.outputs.run == 'true'
+        run: |
+          node --test tests/crawl_twse_twt49u.test.js tests/crawl_twse_twt49u_safe.test.js
+          node --test tests/resolve_scheduled_collection_date.test.js
 
       - name: Crawl TWSE TWT49U
         if: steps.date.outputs.run == 'true'

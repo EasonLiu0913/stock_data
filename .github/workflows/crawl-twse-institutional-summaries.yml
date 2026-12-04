@@ -9,13 +9,18 @@ on:
         default: ''
         type: string
   schedule:
-    # Intended Taipei weekdays 17:30, 18:24, 19:39; preserve 54/75 minute gaps.
-    - cron: '47 11 * * 0-4'
-    - cron: '41 12 * * 0-4'
-    - cron: '56 13 * * 0-4'
-    # Uncompensated recovery at 19:39 Taipei.
-    - cron: '39 11 * * 1-5'
-
+    # Resilience v2: explicit per-slot compensation, original publication cadence.
+    - cron: '47 11 * * 0,1,2,3,4' # advance 1303 min
+    - cron: '47 13 * * 0,1,2,3,4' # advance 1183 min
+    - cron: '47 15 * * 0,1,2,3,4' # advance 1063 min
+    - cron: '47 17 * * 0,1,2,3,4' # advance 943 min
+    - cron: '47 19 * * 0,1,2,3,4' # advance 823 min
+    - cron: '47 21 * * 0,1,2,3,4' # advance 703 min
+    - cron: '47 23 * * 0,1,2,3,4' # advance 583 min
+    - cron: '47 1 * * 1,2,3,4,5' # advance 463 min
+    - cron: '30 9 * * 1,2,3,4,5' # advance 0 min
+    - cron: '24 10 * * 1,2,3,4,5' # advance 0 min
+    - cron: '39 11 * * 1,2,3,4,5' # advance 0 min
 permissions:
   contents: write
 
@@ -39,16 +44,6 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run institutional-summary safety tests
-        run: |
-          node --test \
-            tests/crawl_twse_foreign_investors.test.js \
-            tests/crawl_twse_dealers.test.js \
-            tests/crawl_twse_institutional_summaries.test.js
-
       - name: Resolve target date
         id: date
         shell: bash
@@ -61,8 +56,20 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            advance=1303
-            if [ "$SCHEDULE_EXPR" = "39 11 * * 1-5" ]; then advance=0; fi
+            case "$SCHEDULE_EXPR" in
+              '47 11 * * 0,1,2,3,4') advance=1303 ;;
+              '47 13 * * 0,1,2,3,4') advance=1183 ;;
+              '47 15 * * 0,1,2,3,4') advance=1063 ;;
+              '47 17 * * 0,1,2,3,4') advance=943 ;;
+              '47 19 * * 0,1,2,3,4') advance=823 ;;
+              '47 21 * * 0,1,2,3,4') advance=703 ;;
+              '47 23 * * 0,1,2,3,4') advance=583 ;;
+              '47 1 * * 1,2,3,4,5') advance=463 ;;
+              '30 9 * * 1,2,3,4,5') advance=0 ;;
+              '24 10 * * 1,2,3,4,5') advance=0 ;;
+              '39 11 * * 1,2,3,4,5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
@@ -90,23 +97,39 @@ jobs:
           echo "date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "Institutional-summary target date: $TARGET_DATE"
 
-      - name: Crawl TWSE TWT38U
+      - name: Install dependencies
         if: steps.date.outputs.waiting != 'true'
-        env:
-          TARGET_DATE: ${{ steps.date.outputs.date }}
-        run: npm run crawl:twse-foreign-investors -- --date "$TARGET_DATE"
+        run: npm ci
 
-      - name: Crawl TWSE TWT44U
+      - name: Run institutional-summary safety tests
         if: steps.date.outputs.waiting != 'true'
-        env:
-          TARGET_DATE: ${{ steps.date.outputs.date }}
-        run: npm run crawl:twse-investment-trust -- --date "$TARGET_DATE"
+        run: |
+          node --test \
+            tests/crawl_twse_foreign_investors.test.js \
+            tests/crawl_twse_dealers.test.js \
+            tests/crawl_twse_institutional_summaries.test.js
 
-      - name: Crawl TWSE TWT43U
+      - name: Collect independent institutional summaries
+        id: collect
         if: steps.date.outputs.waiting != 'true'
+        shell: bash
         env:
           TARGET_DATE: ${{ steps.date.outputs.date }}
-        run: npm run crawl:twse-dealers -- --date "$TARGET_DATE"
+        run: |
+          set -euo pipefail
+          for dataset in foreign_investors investment_trust dealers; do
+            file="data_twse_${dataset}/${TARGET_DATE}_twse_${dataset}.json"
+            script="scripts/crawl_twse_${dataset}.js"
+            if [ -s "$file" ] && node -e 'require("./"+process.argv[1]).validateExistingFile(process.argv[2],process.argv[3])' "$script" "$file" "$TARGET_DATE"; then
+              echo "SKIPPED_ALREADY_COMPLETE: $dataset $TARGET_DATE"
+            elif ! node "$script" --date "$TARGET_DATE"; then
+              echo "::warning::Incomplete $dataset; continuing independent endpoints"
+              continue
+            fi
+            if node -e 'require("./"+process.argv[1]).validateExistingFile(process.argv[2],process.argv[3])' "$script" "$file" "$TARGET_DATE"; then
+              echo "$dataset=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
 
       - name: Commit institutional-summary data
         if: steps.date.outputs.waiting != 'true'
@@ -117,10 +140,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add \
-            data_twse_foreign_investors \
-            data_twse_investment_trust \
-            data_twse_dealers
+          for dataset in foreign_investors investment_trust dealers; do
+            if node -e 'require("./scripts/crawl_twse_"+process.argv[1]+".js").validateExistingFile("data_twse_"+process.argv[1]+"/"+process.argv[2]+"_twse_"+process.argv[1]+".json",process.argv[2])' "$dataset" "$TARGET_DATE"; then
+              git add -- "data_twse_$dataset"
+            fi
+          done
           if git diff --cached --quiet; then
             if [ -n "$(git status --porcelain)" ]; then
               echo "Unexpected uncommitted changes remain:"
@@ -150,6 +174,13 @@ jobs:
 
           echo "Institutional-summary push failed after 5 attempts"
           exit 1
+      - name: Enforce independent completeness after publishing
+        if: steps.date.outputs.waiting != 'true'
+        run: |
+          if [ "${{ steps.collect.outputs.foreign_investors }}" != true ] || [ "${{ steps.collect.outputs.investment_trust }}" != true ] || [ "${{ steps.collect.outputs.dealers }}" != true ]; then
+            echo "::error::PARTIAL_CHECKPOINT: one or more institutional endpoints incomplete"
+            exit 1
+          fi
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'

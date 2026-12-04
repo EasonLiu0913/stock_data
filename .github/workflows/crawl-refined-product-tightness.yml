@@ -2,11 +2,14 @@ name: "[02 外部市場] EIA－成品油緊張程度"
 
 on:
   schedule:
-    # 台灣時間週二至週六 07:20；對應美國週一至週五晚間。
-    # EIA APIv2 並非所有資料都有固定更新時間，因此每日檢查一次，
-    # 同 observation_date 預設不覆寫，避免沒有新資料時產生垃圾 commit。
-    # Advance 1303 minutes; intended Taipei Tue-Sat 07:20 unchanged.
-    - cron: '37 1 * * 1-5'
+    # Resilience v2: explicit per-slot compensation, original publication cadence.
+    - cron: '37 1 * * 1,2,3,4,5' # advance 1303 min
+    - cron: '37 4 * * 1,2,3,4,5' # advance 1123 min
+    - cron: '37 7 * * 1,2,3,4,5' # advance 943 min
+    - cron: '37 10 * * 1,2,3,4,5' # advance 763 min
+    - cron: '37 13 * * 1,2,3,4,5' # advance 583 min
+    - cron: '37 16 * * 1,2,3,4,5' # advance 403 min
+    - cron: '20 23 * * 1,2,3,4,5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -71,11 +74,21 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             echo "date=$INPUT_DATE" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "schedule" ]; then
+            case "$EVENT_SCHEDULE" in
+              '37 1 * * 1,2,3,4,5') advance=1303 ;;
+              '37 4 * * 1,2,3,4,5') advance=1123 ;;
+              '37 7 * * 1,2,3,4,5') advance=943 ;;
+              '37 10 * * 1,2,3,4,5') advance=763 ;;
+              '37 13 * * 1,2,3,4,5') advance=583 ;;
+              '37 16 * * 1,2,3,4,5') advance=403 ;;
+              '20 23 * * 1,2,3,4,5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --event-name "$EVENT_NAME" \
               --schedule "$EVENT_SCHEDULE" \
               --policy same_calendar_date \
-              --time-zone UTC --schedule-advance-minutes 1303 --json)
+              --time-zone UTC --schedule-advance-minutes "$advance" --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "::notice::WAITING_DATA: intended EIA window has not arrived."

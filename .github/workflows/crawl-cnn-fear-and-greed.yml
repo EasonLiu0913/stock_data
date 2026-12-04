@@ -2,13 +2,42 @@ name: "[02 外部市場] Crawl CNN Fear and Greed Index"
 
 on:
   schedule:
-    # Intended Taipei 05:45 / 09:22 / 12:06 / 16:15 / 17:11; advance 1303 minutes.
-    # First probe accommodates winter close; retain original gaps and source timestamps.
-    - cron: '2 0 * * *'
-    - cron: '39 3 * * *'
-    - cron: '23 6 * * *'
-    - cron: '32 10 * * *'
-    - cron: '28 11 * * *'
+    # Resilience v2: explicit per-slot compensation, original publication cadence.
+    - cron: '2 0 * * *' # advance 1303 min
+    - cron: '2 3 * * *' # advance 1123 min
+    - cron: '2 6 * * *' # advance 943 min
+    - cron: '2 9 * * *' # advance 763 min
+    - cron: '2 12 * * *' # advance 583 min
+    - cron: '2 15 * * *' # advance 403 min
+    - cron: '45 21 * * *' # advance 0 min
+    - cron: '39 3 * * *' # advance 1303 min
+    - cron: '39 6 * * *' # advance 1123 min
+    - cron: '39 9 * * *' # advance 943 min
+    - cron: '39 12 * * *' # advance 763 min
+    - cron: '39 15 * * *' # advance 583 min
+    - cron: '39 18 * * *' # advance 403 min
+    - cron: '22 1 * * *' # advance 0 min
+    - cron: '23 6 * * *' # advance 1303 min
+    - cron: '23 9 * * *' # advance 1123 min
+    - cron: '23 12 * * *' # advance 943 min
+    - cron: '23 15 * * *' # advance 763 min
+    - cron: '23 18 * * *' # advance 583 min
+    - cron: '23 21 * * *' # advance 403 min
+    - cron: '6 4 * * *' # advance 0 min
+    - cron: '32 10 * * *' # advance 1303 min
+    - cron: '32 13 * * *' # advance 1123 min
+    - cron: '32 16 * * *' # advance 943 min
+    - cron: '32 19 * * *' # advance 763 min
+    - cron: '32 22 * * *' # advance 583 min
+    - cron: '32 1 * * *' # advance 403 min
+    - cron: '15 8 * * *' # advance 0 min
+    - cron: '28 11 * * *' # advance 1303 min
+    - cron: '28 14 * * *' # advance 1123 min
+    - cron: '28 17 * * *' # advance 943 min
+    - cron: '28 20 * * *' # advance 763 min
+    - cron: '28 23 * * *' # advance 583 min
+    - cron: '28 2 * * *' # advance 403 min
+    - cron: '11 9 * * *' # advance 0 min
   workflow_dispatch:
 
 permissions:
@@ -42,7 +71,45 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "schedule" ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            case "$EVENT_SCHEDULE" in
+              '2 0 * * *') advance=1303 ;;
+              '2 3 * * *') advance=1123 ;;
+              '2 6 * * *') advance=943 ;;
+              '2 9 * * *') advance=763 ;;
+              '2 12 * * *') advance=583 ;;
+              '2 15 * * *') advance=403 ;;
+              '45 21 * * *') advance=0 ;;
+              '39 3 * * *') advance=1303 ;;
+              '39 6 * * *') advance=1123 ;;
+              '39 9 * * *') advance=943 ;;
+              '39 12 * * *') advance=763 ;;
+              '39 15 * * *') advance=583 ;;
+              '39 18 * * *') advance=403 ;;
+              '22 1 * * *') advance=0 ;;
+              '23 6 * * *') advance=1303 ;;
+              '23 9 * * *') advance=1123 ;;
+              '23 12 * * *') advance=943 ;;
+              '23 15 * * *') advance=763 ;;
+              '23 18 * * *') advance=583 ;;
+              '23 21 * * *') advance=403 ;;
+              '6 4 * * *') advance=0 ;;
+              '32 10 * * *') advance=1303 ;;
+              '32 13 * * *') advance=1123 ;;
+              '32 16 * * *') advance=943 ;;
+              '32 19 * * *') advance=763 ;;
+              '32 22 * * *') advance=583 ;;
+              '32 1 * * *') advance=403 ;;
+              '15 8 * * *') advance=0 ;;
+              '28 11 * * *') advance=1303 ;;
+              '28 14 * * *') advance=1123 ;;
+              '28 17 * * *') advance=943 ;;
+              '28 20 * * *') advance=763 ;;
+              '28 23 * * *') advance=583 ;;
+              '28 2 * * *') advance=403 ;;
+              '11 9 * * *') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $EVENT_SCHEDULE"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes "$advance" --json)
             echo "Delay-safe CNN probe: $resolved"
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
               echo "run=false" >> "$GITHUB_OUTPUT"
