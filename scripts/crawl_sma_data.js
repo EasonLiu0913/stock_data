@@ -429,11 +429,13 @@ const MAX_CONCURRENCY = 5; // 最大並發數
    }
 
    // 提取 SMA 資料
-   let data = await extractSmaData(targetFrame);
-
-   if (!data.error && data.date > targetDateKey) {
-    console.log(`  ↩️  [${currentIdx}/${total}] ${stockNumber}: 取得 ${data.date}，嘗試回切到 ${targetDateKey}`);
-    data = await moveToTargetDate(targetFrame, data.date, stockNumber);
+   const chartDate = await getChartDate(targetFrame);
+   let data;
+   if (/^\d{4}\/\d{2}\/\d{2}$/.test(chartDate) && chartDate > targetDateKey) {
+    console.log(`  ↩️  [${currentIdx}/${total}] ${stockNumber}: 取得 ${chartDate}，嘗試回切到 ${targetDateKey}`);
+    data = await moveToTargetDate(targetFrame, chartDate, stockNumber);
+   } else {
+    data = await extractSmaData(targetFrame);
    }
 
    if (data.error) {

@@ -36,6 +36,7 @@ jobs:
       target_date: ${{ steps.crawl.outputs.target_date }}
       ready: ${{ steps.crawl.outputs.ready }}
       skip_reason: ${{ steps.crawl.outputs.skip_reason }}
+      downstream_ready: ${{ steps.crawl.outputs.downstream_ready }}
       available_sma_date: ${{ steps.crawl.outputs.available_sma_date }}
     steps:
       - name: Checkout latest main
@@ -127,8 +128,10 @@ jobs:
             if [ -f "$failed_file" ]; then
               rm "$failed_file"
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              echo "downstream_ready=true" >> "$GITHUB_OUTPUT"
             elif [ ! -s "data_daily_gain_over_5/${target_date}.json" ] || [ ! -s "data_daily_gain_over_5/market-summary/${target_date}.json" ]; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
+              echo "downstream_ready=true" >> "$GITHUB_OUTPUT"
               echo "::notice::SMA complete; recover missing downstream output."
             else
               echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -177,9 +180,19 @@ jobs:
           echo "- SMA 狀態：目標日期已就緒，開始爬取。" >> "$GITHUB_STEP_SUMMARY"
           # One pass over missing/invalid rows, including failedList and unrecorded omissions.
           node scripts/crawl_sma_data.js --date "$target_date"
+          after=$(node scripts/sma_incremental_plan.js "$target_date")
+          echo "SMA post-crawl plan: $after"
+          valid=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).valid))' "$after")
+          if [ "$valid" -ge 100 ]; then
+            echo "downstream_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "downstream_ready=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=partial_checkpoint" >> "$GITHUB_OUTPUT"
+            echo "::notice::Persisting partial checkpoint; calendar and downstream deferred."
+          fi
 
       - name: Sync canonical trading calendar from validated SMA checkpoint
-        if: steps.crawl.outputs.ready == 'true'
+        if: steps.crawl.outputs.downstream_ready == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -244,7 +257,7 @@ jobs:
   daily-gainers:
     name: 產生當日 5% 漲幅清單並發布
     needs: crawl-sma
-    if: needs.crawl-sma.outputs.ready == 'true'
+    if: needs.crawl-sma.outputs.downstream_ready == 'true'
     uses: ./.github/workflows/daily-gainers-over-5.yml
     with:
       date: ${{ needs.crawl-sma.outputs.target_date }}
@@ -299,6 +312,8 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           elif [ "$SKIP_REASON" = "already_exists" ]; then
             echo "### ⏭️ SKIPPED_ALREADY_EXISTS: $target_date — 已驗證 SMA，跳過重複爬取及下游執行。" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SKIP_REASON" = "partial_checkpoint" ]; then
+            echo "### ⚠️ PARTIAL_CHECKPOINT: 已保留本輪資料及失敗清單；等待下一輪補齊，暫不發布下游。" >> "$GITHUB_STEP_SUMMARY"
           elif [ "$SKIP_REASON" = "non_trading_date" ]; then
             echo "### ⏭️ SKIPPED_NON_TRADING_DATE: $target_date" >> "$GITHUB_STEP_SUMMARY"
           elif [ "$ready" != "true" ]; then
