@@ -96,7 +96,7 @@ jobs:
 
           dates_raw="${INPUT_DATES:-}"
           if [ "$EVENT_NAME" = schedule ]; then
-            git sparse-checkout add --no-cone /scripts/resolve_scheduled_collection_date.js /scripts/resolve_forecast_dates.js /data_history_sma/non_trading_days.json
+            git sparse-checkout add /scripts/resolve_scheduled_collection_date.js /scripts/resolve_forecast_dates.js /data_history_sma/non_trading_days.json
             resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
               echo "ready=false" >> "$GITHUB_OUTPUT"
