@@ -1,6 +1,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { validRow } = require('./sma_incremental_plan');
 
 /**
  * 重爬 SMA 失敗的股票
@@ -123,7 +124,7 @@ const MAX_CONCURRENCY = 3;
    smaData = JSON.parse(fs.readFileSync(smaDataPath, 'utf8'));
    removeStaleUnknownEntries(smaData);
   } catch (e) {
-   console.log(`⚠️ 無法讀取現有 SMA 資料`);
+   throw new Error(`Cannot read existing SMA checkpoint: ${e.message}`);
   }
  }
 
@@ -133,8 +134,8 @@ const MAX_CONCURRENCY = 3;
  let successCount = 0;
  let failCount = 0;
  const stillFailedList = [];
- const queue = [...failedList];
- const total = failedList.length;
+ const queue = [...new Map(failedList.filter(item => !validRow(smaData[item.stock]?.[targetDateKey])).map(item => [String(item.stock),item])).values()];
+ const total = queue.length;
  let processedCount = 0;
 
  async function focusChart(context) {
@@ -365,6 +366,9 @@ const MAX_CONCURRENCY = 3;
     console.log(`  ❌ [${currentIdx}/${total}] ${stockNumber}: ${data.error}`);
     failCount++;
     stillFailedList.push({ stock: stockNumber, url: url, error: data.error });
+   } else if (data.date === targetDateKey && !validRow(data.data?.[targetDateKey])) {
+    failCount++;
+    stillFailedList.push({ stock: stockNumber, url, error: 'Invalid required target-date SMA fields' });
    } else if (data.date !== targetDateKey) {
     const errorPrefix = data.date < targetDateKey ? '日期早於目標日期' : '日期不符';
     const errorMessage = `${errorPrefix}: 取得 ${data.date}，預期 ${targetDateKey}`;

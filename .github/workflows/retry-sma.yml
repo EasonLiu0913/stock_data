@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: retry-sma
+  group: crawl-sma
   cancel-in-progress: false
 
 jobs:
@@ -27,6 +27,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Trust checked-out repository inside Playwright container
@@ -68,7 +69,10 @@ jobs:
               --policy same_trade_date \
               --schedule-advance-minutes 1303 \
               --json)
-            node -e 'const p=JSON.parse(process.argv[1]); if(!p.collection_due) throw new Error("WAITING_DATA: intended retry time has not arrived");' "$resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.is_trading_date ? 0 : 1)' "$resolved"; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             echo "Delay-safe retry date: $resolved"
           else
@@ -78,6 +82,7 @@ jobs:
 
       - name: Check if failed list exists
         id: check
+        if: steps.date.outputs.skip != 'true'
         run: |
           FAILED_FILE="data_fubon/fubon_${{ steps.date.outputs.target }}_sma_failedList.json"
           if [ -f "$FAILED_FILE" ]; then

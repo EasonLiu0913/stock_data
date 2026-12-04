@@ -1,6 +1,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { validRow } = require('./sma_incremental_plan');
 
 // --- 設定區 ---
 const MAX_CONCURRENCY = 5; // 最大並發數
@@ -179,20 +180,13 @@ const MAX_CONCURRENCY = 5; // 最大並發數
    ).length;
    console.log(`📋 發現現有資料檔案，已有 ${existingCount} 個股票的資料\n`);
   } catch (e) {
-   console.log(`⚠️ 讀取現有資料檔案失敗，將重新建立\n`);
+   throw new Error(`Cannot read existing SMA checkpoint: ${e.message}`);
   }
  }
 
  // 篩選待處理股票 (跳過已有 SMA 資料的)
- const stockNumbersToProcess = stockNumbers.filter(stock => {
-  if (!existingData[stock]) return true;
-  const keys = Object.keys(existingData[stock]);
-  // 檢查是否有日期格式的 key (SMA 資料)
-  const smaKeys = keys.filter(k => k !== 'StockName' && /^\d{4}\/\d{2}\/\d{2}$/.test(k));
-  if (smaKeys.length === 0) return true;
-
-  return !existingData[stock][targetDateKey] || !existingData[stock][targetDateKey].Price;
- });
+ const stockNumbersToProcess = stockNumbers.filter(stock => !validRow(existingData[stock]?.[targetDateKey]));
+ const failedListFile = path.join(__dirname, `../data_fubon/fubon_${targetDateStr}_sma_failedList.json`);
 
  const skippedCount = stockNumbers.length - stockNumbersToProcess.length;
  if (skippedCount > 0) console.log(`⏭️ 跳過 ${skippedCount} 個已有資料的股票\n`);
@@ -205,6 +199,7 @@ const MAX_CONCURRENCY = 5; // 最大並發數
    fs.writeFileSync(outputFilePath, JSON.stringify(existingData, null, 2), 'utf8');
    console.log(`💾 已更新資料到: ${outputFilePath}`);
   }
+  if (fs.existsSync(failedListFile)) fs.unlinkSync(failedListFile);
   await browser.close();
   return;
  }
@@ -445,6 +440,9 @@ const MAX_CONCURRENCY = 5; // 最大並發數
     console.log(`  ❌ [${currentIdx}/${total}] ${stockNumber}: ${data.error}`);
     failCount++;
     failedStocks.push({ stock: stockNumber, url: url, error: data.error });
+   } else if (data.date === targetDateKey && !validRow(data.data?.[targetDateKey])) {
+    failCount++;
+    failedStocks.push({ stock: stockNumber, url, error: 'Invalid required target-date SMA fields' });
    } else if (data.date !== targetDateKey) {
     const errorPrefix = data.date < targetDateKey ? '日期早於目標日期' : '日期不符';
     const errorMessage = `${errorPrefix}: 取得 ${data.date}，預期 ${targetDateKey}`;
@@ -508,9 +506,10 @@ const MAX_CONCURRENCY = 5; // 最大並發數
   });
   console.log('');
 
-  const failedListFile = path.join(__dirname, `../data_fubon/fubon_${targetDateStr}_sma_failedList.json`);
   fs.writeFileSync(failedListFile, JSON.stringify(failedStocks, null, 2), 'utf8');
   console.log(`📋 失敗清單已儲存到: ${failedListFile}\n`);
+ } else if (fs.existsSync(failedListFile)) {
+  fs.unlinkSync(failedListFile);
  }
 
  if (successCount > 0) {
