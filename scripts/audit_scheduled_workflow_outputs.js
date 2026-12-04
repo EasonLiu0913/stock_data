@@ -225,6 +225,29 @@ function buildRules() {
         return { expected, actual: expected.filter(exists), ok: missing.length === 0, missing };
       },
     },
+    {
+      workflow: 'crawl-finra-margin-debt.yml',
+      semantic: 'source_observation_month',
+      note: 'FINRA publishes monthly on an unfixed date; allow the prior published month through the collection window, then require the new month next month.',
+      check(c) {
+        const target = previousMonth(c.audit_date);
+        const fallback = previousMonth(target + '01');
+        const dir = 'data_finra/margin_statistics';
+        const boundary = new Date(`${iso(c.audit_date)}T07:01:00+08:00`);
+        const candidates = [target, fallback].map(m => m.slice(0,4) + '-' + m.slice(4));
+        const valid = candidates.filter(m => {
+          const row = readJson(`${dir}/${m}.json`);
+          return row?.reference_month === m && row.unit === 'USD million'
+            && Number.isFinite(row.debit_usd_million) && row.debit_usd_million > 0
+            && Number.isFinite(Date.parse(row.first_seen_at))
+            && Date.parse(row.first_seen_at) <= boundary.getTime();
+        });
+        return { expected: candidates.map(m => `${dir}/${m}.json`),
+          actual: valid.map(m => `${dir}/${m}.json`), ok: valid.length > 0,
+          missing: valid.length ? [] : ['valid FINRA monthly observation available by audit time'],
+          observed_month: valid[0] || null };
+      },
+    },
     exactRule('crawl-fubon-broker-details.yml', 'market_date',
       (c) => [`data_fubon_broker_details/fubon_${c.target_trade_date}_券商分點進出明細.json`]),
     {
