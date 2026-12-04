@@ -153,9 +153,7 @@ function topEntries(map, limit = 12) {
     .slice(0, limit);
 }
 
-function loadAliasMap() {
-  const stocks = readJson(INDUSTRY_FILE, {});
-  const aliases = readJson(ALIAS_FILE, { stockAliases: {}, industryKeywords: {} });
+function loadAliasMap(stocks = readJson(INDUSTRY_FILE, {}), aliases = readJson(ALIAS_FILE, { stockAliases: {}, industryKeywords: {} })) {
   const stockMap = Object.entries(stocks).map(([code, item]) => ({
     code,
     name: item.Name || item.name || '',
@@ -275,6 +273,19 @@ function latestFileAtOrBefore(rootDir, date, fileName) {
   return latest ? path.join(rootDir, latest, fileName) : null;
 }
 
+function combineRisk(newsRisk, marketRisk) {
+  return round(
+    newsRisk.keyword_risk_score * 0.28 +
+    newsRisk.foreign_selling_news_weight * 0.16 +
+    newsRisk.adr_sox_nasdaq_news_risk * 0.16 +
+    newsRisk.oil_news_risk * 0.08 +
+    marketRisk.external_market_risk_score * 0.18 +
+    marketRisk.adr_sox_nasdaq_market_risk * 0.10 +
+    marketRisk.oil_futures_risk * 0.04,
+    1
+  );
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const targetDate = normalizeDate(args.get('date') || taipeiCompactDate());
@@ -285,16 +296,7 @@ function main() {
   const aliasMap = loadAliasMap();
   const newsRisk = scoreNews(news.articles || [], aliasMap);
   const marketRisk = externalRisk(external.indicators || []);
-  const total = round(
-    newsRisk.keyword_risk_score * 0.28 +
-    newsRisk.foreign_selling_news_weight * 0.16 +
-    newsRisk.adr_sox_nasdaq_news_risk * 0.16 +
-    newsRisk.oil_news_risk * 0.08 +
-    marketRisk.external_market_risk_score * 0.18 +
-    marketRisk.adr_sox_nasdaq_market_risk * 0.10 +
-    marketRisk.oil_futures_risk * 0.04,
-    1
-  );
+  const total = combineRisk(newsRisk, marketRisk);
   const payload = {
     schemaVersion: 1,
     generated_at: new Date().toISOString(),
@@ -338,4 +340,5 @@ function main() {
   }));
 }
 
-main();
+if (require.main === module) main();
+module.exports = { loadAliasMap, scoreNews, externalRisk, combineRisk };
