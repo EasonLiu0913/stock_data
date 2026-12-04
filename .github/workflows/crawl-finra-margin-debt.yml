@@ -1,0 +1,62 @@
+name: "[02 外部市場] Crawl FINRA Margin Debt"
+on:
+  schedule:
+    # Taipei 06:00 (previous UTC day) and 22:00.
+    - cron: '0 22 * * *'
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Recheck official source even if target exists
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/crawl-finra-margin-debt.yml'
+      - 'scripts/crawl_finra_margin_statistics.py'
+permissions:
+  contents: write
+concurrency:
+  group: finra-margin-debt
+  cancel-in-progress: false
+jobs:
+  crawl:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install requests==2.32.5 beautifulsoup4==4.14.3 openpyxl==3.1.5
+      - name: Collect and verify FINRA
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$EVENT_NAME" = schedule ]; then args+=(--scheduled); fi
+          if [ "$FORCE" = true ]; then args+=(--force); fi
+          python -m py_compile scripts/crawl_finra_margin_statistics.py
+          python scripts/crawl_finra_margin_statistics.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Commit verified data
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ ! -d data_finra/margin_statistics ]; then exit 0; fi
+          git add data_finra/margin_statistics
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: update FINRA monthly margin statistics"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 5
+          done
+          exit 1
