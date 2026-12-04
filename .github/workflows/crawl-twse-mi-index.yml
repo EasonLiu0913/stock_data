@@ -2,13 +2,24 @@ name: "[01 台股資料] Crawl TWSE MI Index"
 
 on:
   schedule:
-    # 1303-minute compensation; intended Taipei weekdays 14:30, 15:16, 16:22, 18:24.
-    - cron: '47 8 * * 0-4'
-    - cron: '33 9 * * 0-4'
-    - cron: '39 10 * * 0-4'
-    - cron: '41 12 * * 0-4'
-    # Uncompensated recovery if early runs skipped or data was not yet ready.
-    - cron: '24 10 * * 1-5'
+    # Taipei weekday 14:30 target; 1303..463 minutes in 60-minute steps, plus zero-advance recovery at 14:30 and 18:24.
+    - cron: '47 8 * * 0-4' # advance 1303 min
+    - cron: '47 9 * * 0-4' # advance 1243 min
+    - cron: '47 10 * * 0-4' # advance 1183 min
+    - cron: '47 11 * * 0-4' # advance 1123 min
+    - cron: '47 12 * * 0-4' # advance 1063 min
+    - cron: '47 13 * * 0-4' # advance 1003 min
+    - cron: '47 14 * * 0-4' # advance 943 min
+    - cron: '47 15 * * 0-4' # advance 883 min
+    - cron: '47 16 * * 0-4' # advance 823 min
+    - cron: '47 17 * * 0-4' # advance 763 min
+    - cron: '47 18 * * 0-4' # advance 703 min
+    - cron: '47 19 * * 0-4' # advance 643 min
+    - cron: '47 20 * * 0-4' # advance 583 min
+    - cron: '47 21 * * 0-4' # advance 523 min
+    - cron: '47 22 * * 0-4' # advance 463 min
+    - cron: '30 6 * * 1-5' # advance 0 min
+    - cron: '24 10 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -34,6 +45,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
 
       - name: Setup Node.js for date resolution
@@ -53,8 +65,26 @@ jobs:
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            advance=1303
-            if [ "$SCHEDULE_EXPR" = "24 10 * * 1-5" ]; then advance=0; fi
+            case "$SCHEDULE_EXPR" in
+              '47 8 * * 0-4') advance=1303 ;;
+              '47 9 * * 0-4') advance=1243 ;;
+              '47 10 * * 0-4') advance=1183 ;;
+              '47 11 * * 0-4') advance=1123 ;;
+              '47 12 * * 0-4') advance=1063 ;;
+              '47 13 * * 0-4') advance=1003 ;;
+              '47 14 * * 0-4') advance=943 ;;
+              '47 15 * * 0-4') advance=883 ;;
+              '47 16 * * 0-4') advance=823 ;;
+              '47 17 * * 0-4') advance=763 ;;
+              '47 18 * * 0-4') advance=703 ;;
+              '47 19 * * 0-4') advance=643 ;;
+              '47 20 * * 0-4') advance=583 ;;
+              '47 21 * * 0-4') advance=523 ;;
+              '47 22 * * 0-4') advance=463 ;;
+              '30 6 * * 1-5') advance=0 ;;
+              '24 10 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
+            esac
             resolved=$(node scripts/resolve_scheduled_collection_date.js \
               --schedule-advance-minutes "$advance" \
               --event-name "$EVENT_NAME" \
