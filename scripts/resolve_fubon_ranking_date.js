@@ -33,7 +33,12 @@ function resolveFubonRankingDate(pageDate, anchorValue) {
 
   if (!candidates.length) throw new Error(`Invalid Fubon source page date: ${pageDate}`);
   const selected = candidates[0];
-  return selected.toISOString().slice(0, 10).replaceAll('-', '');
+  const actual = selected.toISOString().slice(0, 10).replaceAll('-', '');
+  const expected = String(process.env.FUBON_EXPECTED_SOURCE_DATE || '').trim();
+  if (expected && (!/^\d{8}$/.test(expected) || actual !== expected)) {
+    throw new Error(`Fubon source date mismatch: expected ${expected}, got ${actual}; refuse historical relabeling`);
+  }
+  return actual;
 }
 
 function requiredAnchorFromEnv(env = process.env) {
