@@ -34,9 +34,20 @@ jobs:
           node scripts/plan_historical_prediction_pit.js "$FORECAST_DATE" > "$RUNNER_TEMP/pit-inventory.json"
           cat "$RUNNER_TEMP/pit-inventory.json"
           node -e 'const p=require(process.argv[1]);const fs=require("fs");fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,["## Historical prediction PIT inventory","- Forecast: "+p.forecast_date,"- Base: "+p.base_trade_date,"- Status: "+p.status,"- Prediction allowed: "+p.prediction_allowed,...p.sources.map(s=>"- "+s.dataset+": "+s.status)].join("\n")+"\n")' "$RUNNER_TEMP/pit-inventory.json"
+      - name: Reconstruct historical news risk without publishing
+        env:
+          FORECAST_DATE: ${{ inputs.forecast_date }}
+        run: |
+          set -euo pipefail
+          node --check scripts/reconstruct_historical_news_risk.js
+          node --check scripts/generate_market_risk_snapshot.js
+          node scripts/reconstruct_historical_news_risk.js "$FORECAST_DATE" > "$RUNNER_TEMP/pit-news-risk.json"
+          node -e 'const p=require(process.argv[1]); console.log(JSON.stringify({forecast_date:p.forecast_date,eligible:p.eligible_article_count,rejected:p.rejected_article_count,news_risk:p.news.keyword_risk_score,market_risk:p.market_risk_score,status:p.status,prediction_allowed:p.prediction_allowed}));' "$RUNNER_TEMP/pit-news-risk.json"
       - uses: actions/upload-artifact@v7
         with:
           name: historical-prediction-pit-${{ inputs.forecast_date }}
-          path: ${{ runner.temp }}/pit-inventory.json
+          path: |
+            ${{ runner.temp }}/pit-inventory.json
+            ${{ runner.temp }}/pit-news-risk.json
           if-no-files-found: error
           retention-days: 14
