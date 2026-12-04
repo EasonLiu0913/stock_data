@@ -1,0 +1,72 @@
+name: "[03 市場環境] P2 Completion Orchestrator"
+on:
+  workflow_run:
+    workflows:
+      - "[01 台股資料] Crawl SMA Data"
+      - "[01 台股資料] Crawl TWSE MI Index"
+      - "[01 台股資料] Crawl TWSE Margin Balance"
+      - "[01 台股資料] 富邦－股票視角：前15大買賣超券商"
+      - "[01 台股資料] TWSE－單日外資／投信／自營商分表"
+      - "[01 台股資料] Crawl 外資期貨未平倉 TAIFEX Futures Contracts Institutional Traders"
+      - "[02 外部市場] Crawl External Market Indicators"
+      - "[02 外部市場] Crawl Market News"
+      - "[06 回填修復] 富邦價量／SMA－區間資料補齊"
+      - "[06 回填修復] Retry SMA Failed"
+      - "[01 台股資料] TWSE－單日三大法人合併明細"
+      - "[03 市場環境] Prepare Market Environment"
+      - "[04 預測覆盤] 每日產生股票預測"
+      - "[05 清單] 每日漲幅 5% 以上股票"
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dispatch:
+        description: 'Enable actual downstream dispatch; default plan only'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: p2-completion-orchestrator
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Validate and reconcile independent P2 lanes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_DISPATCH: ${{ github.event_name == 'workflow_run' || inputs.dispatch }}
+        run: |
+          set -euo pipefail
+          node --check scripts/orchestrate_p2_completion.js
+          args=()
+          if [ "$ENABLE_DISPATCH" = true ]; then args+=(--dispatch); fi
+          node scripts/orchestrate_p2_completion.js "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
