@@ -4,7 +4,7 @@ const root=path.resolve(__dirname,'..');
 const source=path.join(root,'data_finra/margin_statistics');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 function choose(records,cutoff){
- return records.filter(x=>x.row.historical_backfill===false&&Number.isFinite(Date.parse(x.row.first_seen_at))&&Date.parse(x.row.first_seen_at)<=cutoff&&Number.isFinite(Date.parse(x.row.observed_at||x.row.first_seen_at))&&Date.parse(x.row.observed_at||x.row.first_seen_at)<=cutoff&&Number.isFinite(x.row.debit_usd_million)&&x.row.debit_usd_million>0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x.row.reference_month)&&Date.parse(x.row.reference_month+'-01T00:00:00Z')<=cutoff).sort((a,b)=>b.row.reference_month.localeCompare(a.row.reference_month)||Date.parse(b.row.observed_at||b.row.first_seen_at)-Date.parse(a.row.observed_at||a.row.first_seen_at))[0]||null;
+ return records.filter(x=>x.row.historical_backfill===false&&Number.isFinite(Date.parse(x.row.first_seen_at))&&Date.parse(x.row.first_seen_at)<=cutoff&&Number.isFinite(Date.parse(x.row.observed_at))&&Date.parse(x.row.observed_at)<=cutoff&&Number.isFinite(x.row.debit_usd_million)&&x.row.debit_usd_million>0&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x.row.reference_month)&&Date.parse(x.row.observed_at)>=Date.parse(x.row.first_seen_at)&&Date.parse(x.row.reference_month+'-01T00:00:00Z')<=cutoff).sort((a,b)=>b.row.reference_month.localeCompare(a.row.reference_month)||Date.parse(b.row.observed_at)-Date.parse(a.row.observed_at))[0]||null;
 }
 function classify(y){return !Number.isFinite(y)?'unknown':y<0?'contraction':y<=20?'ordinary_expansion':y<=30?'elevated_expansion':y<=40?'high_expansion':'extreme_expansion'}
 function readRecords(){
@@ -43,4 +43,4 @@ function main(){
  fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,JSON.stringify(result,null,2)+'\n',{flag:'wx'});console.log(JSON.stringify(result));
 }
 if(require.main===module)main();
-module.exports={choose,build,classify};
+module.exports={choose,build,classify,readRecords};
