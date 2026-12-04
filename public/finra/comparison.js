@@ -29,7 +29,14 @@ function model(history,indices){
  });
  return rows;
 }
-if(typeof module!=='undefined'&&module.exports){module.exports={model,correlation,previous,ret};return}
+function shiftMonth(m,n){let [y,k]=m.split('-').map(Number),q=y*12+k-1+n;return Math.floor(q/12)+'-'+String(q%12+1).padStart(2,'0')}
+function lagCorrelation(rows,key,window=0){
+ const lookup=new Map(rows.map(r=>[r.month,r]));
+ const available=rows.filter(r=>finite(r.level.finra));
+ const sample=window?available.slice(-window):available;
+ return Array.from({length:13},(_,i)=>{const lag=i-6;return {lag,...correlation(sample.map(r=>[r.returns.finra,lookup.get(shiftMonth(r.month,lag))?.returns[key]]))}});
+}
+if(typeof module!=='undefined'&&module.exports){module.exports={model,correlation,previous,ret,shiftMonth,lagCorrelation};return}
 let rows=[],windowSize=12;
 function element(tag,txt){const e=document.createElement(tag);e.textContent=txt;return e}
 function load(url){return fetch(url,{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error('HTTP '+r.status+' '+url);return r.json()})}
@@ -52,11 +59,15 @@ function draw(){
  $('compare-note').textContent=(mode==='level'?'共同基期：'+(base?.month??'無共同資料'):'月漲跌幅：相對前一個曆月')+'｜未公布融資月份留白；非含息指數。';
  $('compare-head').replaceChildren(...['月份',...keys.map(k=>names[k])].map(v=>element('th',v)));
  $('compare-rows').replaceChildren(...values.slice().reverse().map(r=>{let tr=element('tr','');tr.append(element('td',r.month),...keys.map(k=>element('td',fmt(r.v[k]))));return tr}));
- const common=rows.filter(r=>finite(r.level.finra)); 
+ const common=rows.filter(r=>finite(r.level.finra));
+ const lagWindow=Number($('lag-window').value);
+ const lagResults=Object.fromEntries(keys.slice(1).map(k=>[k,lagCorrelation(rows,k,lagWindow)]));
+ $('lag-rows').replaceChildren(...Array.from({length:13},(_,i)=>{let tr=element('tr','');tr.append(element('td',String(i-6)));for(const k of keys.slice(1)){const v=lagResults[k][i];let td=element('td',fmt(v.r)+' / '+v.n);if(finite(v.r))td.style.backgroundColor=v.r>=0?'rgba(201,65,55,'+Math.abs(v.r)*0.55+')':'rgba(55,125,191,'+Math.abs(v.r)*0.55+')';tr.append(td)}return tr})); 
  $('correlation-rows').replaceChildren(...keys.slice(1).map(k=>{let tr=element('tr','');tr.append(element('td',names[k]));for(const n of [12,24,36,60,0]){const p=(n?common.slice(-n):common).map(r=>[r.returns.finra,r.returns[k]]);const v=correlation(p);tr.append(element('td',fmt(v.r)+' / '+v.n))}return tr}));
 }
 for(const [i,k] of keys.entries()){let l=element('label','');let box=document.createElement('input');box.type='checkbox';box.checked=true;box.onchange=()=>{if(box.checked)active.add(k);else active.delete(k);draw()};let label=element('span',names[k]);label.style.color=colors[i];l.append(box,label);$('series-controls').append(l)}
 $('compare-mode').onchange=draw;
+$('lag-window').onchange=draw;
 $('ranges').addEventListener('click',e=>{if(e.target.tagName!=='BUTTON')return;windowSize=({'6個月':6,'1年':12,'3年':36,'5年':60,'10年':120,'全部':0})[e.target.textContent]??12;draw()});
 Promise.all([load('../data/finra-margin/history.json'),load('../data/finra-margin/monthly-indices.json')]).then(([h,i])=>{
  rows=model(h,i);$('compare-status').textContent='融資最新 '+h.rows.at(-1).reference_month+'｜指數最新 '+i.aligned_months.at(-1)+'｜共同月份 '+rows.filter(r=>keys.every(k=>finite(r.level[k]))).length;draw();
