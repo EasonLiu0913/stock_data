@@ -143,14 +143,19 @@ def main():
              "three_month_pct":pct(debt,history.get(offset(m,-3),{}).get(FIELDS[0])),
              "published_at":None,"first_seen_at":prior.get("first_seen_at",stamp) if prior else stamp,
              "historical_backfill":prior.get("historical_backfill",m!=latest) if prior else m!=latest}
-        if prior and prior!=obj:
-            # Preserve first observed vintage; never silently rewrite PIT data.
+        # Create an append-only observation receipt for each newly observed live vintage.
+        # Existing canonical history remains untouched. A receipt created today is
+        # available today, not at an inferred historical release date.
+        if not prior:
+            path.write_text(json.dumps(obj,indent=2)+"\n")
+        if prior and prior!=obj or m==latest:
             revision=OUT/"revisions"/m
             revision.mkdir(parents=True,exist_ok=True)
             key=hashlib.sha256(json.dumps(obj,sort_keys=True).encode()).hexdigest()
-            (revision/f"{key}.json").write_text(json.dumps({**obj,"observed_at":stamp},indent=2)+"\n")
-        elif not prior:
-            path.write_text(json.dumps(obj,indent=2)+"\n")
+            receipt=revision/f"{key}.json"
+            if not receipt.exists():
+                with receipt.open("x") as handle:
+                    handle.write(json.dumps({**obj,"observed_at":stamp},indent=2)+"\n")
     print(json.dumps({"status":"PASS","latest":latest,"rows":len(history),"official_html_xlsx_match":True,"latest_values":recent[latest],"workbook_sha256":hashlib.sha256(workbook).hexdigest(),"workbook_url":link},indent=2))
 if __name__=="__main__":
     main()
