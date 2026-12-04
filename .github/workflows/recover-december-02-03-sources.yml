@@ -1,0 +1,121 @@
+name: "[06 回填修復] 20261202-03 bounded source recovery"
+run-name: "20261202-03 P0/P1 source recovery"
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'recovery-requests/20261202-03-sources.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: recovery-20261202-03-sources
+  cancel-in-progress: false
+jobs:
+  dispatch-source:
+    name: "Recover ${{ matrix.workflow }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - workflow: crawl-twse-margin-balance.yml
+            dates: '20261203'
+          - workflow: calculate-twse-margin-maintenance.yml
+            dates: '20261202 20261203'
+          - workflow: crawl-tpex-daily-market-data.yml
+            dates: '20261202 20261203'
+          - workflow: crawl-fubon-broker-details.yml
+            dates: '20261203'
+          - workflow: crawl-fubon-brokers-trade.yml
+            dates: '20261202'
+          - workflow: crawl-institutional.yml
+            dates: '20261203'
+          - workflow: retry-sma.yml
+            dates: '20261202 20261203'
+          - workflow: crawl-taifex-major-institutional-traders-futures-options.yml
+            dates: '20261203'
+          - workflow: crawl-vix-index.yml
+            dates: '20261202 20261203'
+          - workflow: crawl-external-market-indicators.yml
+            dates: '20261202 20261203'
+    steps:
+      - name: Dispatch exact closed dates and record child Run IDs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WF: ${{ matrix.workflow }}
+          DATES: ${{ matrix.dates }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          repo="$GITHUB_REPOSITORY"
+          api="repos/$repo/actions/workflows/$WF/runs"
+          log() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          exists() {
+            local encoded
+            encoded="$(jq -rn --arg p "$1" '$p|split("/")|map(@uri)|join("/")')"
+            gh api "repos/$repo/contents/$encoded?ref=main" --silent 2>/dev/null
+          }
+          already_present() {
+            local d="$1"
+            case "$WF" in
+              crawl-twse-margin-balance.yml) exists "data_twse_margin_balance/${d}_twse_margin_balance.csv" ;;
+              calculate-twse-margin-maintenance.yml) exists "data_twse_margin_maintenance/${d}_twse_margin_maintenance.json" ;;
+              crawl-tpex-daily-market-data.yml) exists "data_tpex_daily_quotes/${d}_tpex_daily_quotes.json" && exists "data_tpex_margin_balance/${d}_tpex_margin_balance.json" ;;
+              crawl-fubon-broker-details.yml) exists "data_fubon_broker_details/fubon_${d}_券商分點進出明細.json" ;;
+              crawl-fubon-brokers-trade.yml) return 1 ;;
+              crawl-institutional.yml) return 1 ;;
+              retry-sma.yml)
+                # A failedList can remain for source-unavailable instruments; preserve the existing retry contract.
+                return 1 ;;
+              crawl-taifex-major-institutional-traders-futures-options.yml) exists "data_taifex_major_institutional_traders_futures_options/${d}_taifex_major_institutional_traders_futures_options.csv" ;;
+              crawl-vix-index.yml) exists "data_vix/$d/vix.json" ;;
+              crawl-external-market-indicators.yml) return 1 ;; # existing workflow skips final snapshots and validates exact primary date
+              *) exit 1 ;;
+            esac
+          }
+          for d in $DATES; do
+            [[ "$d" == 20261202 || "$d" == 20261203 ]]
+            [[ "$d" < "$(TZ=Asia/Taipei date +%Y%m%d)" ]]
+            if already_present "$d"; then log "PRESENT $WF $d"; continue; fi
+            if [[ "$WF" == calculate-twse-margin-maintenance.yml ]]; then
+              ready=0
+              for attempt in $(seq 1 120); do
+                if exists "data_twse_margin_balance/${d}_twse_margin_balance.csv" && exists "data_twse_mi_index/${d}_twse_mi_index.json"; then ready=1; break; fi
+                sleep 15
+              done
+              if [[ "$ready" != 1 ]]; then log "BLOCKED $WF $d missing upstream"; exit 1; fi
+            fi
+            # Different workflow lanes run concurrently; serialize dates within a lane.
+            # Do not displace an already active source run or GitHub's pending slot.
+            ready=0
+            for attempt in $(seq 1 120); do
+              active="$(gh api "$api?per_page=50" --jq '[.workflow_runs[] | select(.status != "completed")] | length')"
+              if [[ "$active" == 0 ]]; then ready=1; break; fi
+              sleep 15
+            done
+            if [[ "$ready" != 1 ]]; then log "DEFERRED $WF $d active source run"; exit 1; fi
+            if already_present "$d"; then log "PRESENT $WF $d"; continue; fi
+            before="$(gh api "$api?event=workflow_dispatch&per_page=50" --jq '[.workflow_runs[].id]')"
+            dispatched_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            gh workflow run "$WF" --repo "$repo" --ref main -f date="$d"
+            log "DISPATCH_ACCEPTED $WF date=$d"
+            child=""
+            for attempt in $(seq 1 30); do
+              candidates="$(gh api "$api?event=workflow_dispatch&per_page=50" | jq -r --argjson before "$before" --arg t "$dispatched_at" '[.workflow_runs[] | select(.head_branch=="main" and .created_at >= $t) | select(.id as $id | ($before|index($id)|not))] | if length==1 then .[0].id else empty end')"
+              if [[ "$candidates" =~ ^[0-9]+$ ]]; then child="$candidates"; break; fi
+              sleep 5
+            done
+            if [[ -z "$child" ]]; then log "DISPATCH_ACCEPTED_RUN_ID_UNCONFIRMED $WF $d; do not repeat blindly"; exit 1; fi
+            log "DISPATCHED $WF date=$d run_id=$child https://github.com/$repo/actions/runs/$child"
+            # Only the same source's next date waits; no cross-source completion barrier.
+            if [[ "$d" != "${DATES##* }" ]]; then
+              if ! gh run watch "$child" --repo "$repo" --interval 20 --exit-status; then
+                log "FIRST_DATE_FAILED $WF $d; independent next date will still be attempted"
+              fi
+            fi
+          done
