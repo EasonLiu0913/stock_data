@@ -1,0 +1,10 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {choose,build,classify}=require('../scripts/build_finra_market_shadow');
+const stamp='2026-12-04T08:00:00Z';
+const rec=(extra={})=>({row:{reference_month:'2026-10',historical_backfill:false,first_seen_at:stamp,observed_at:stamp,debit_usd_million:1448360,yoy_pct:22.36,...extra},file:'/tmp/receipt.json',sha256:'a'.repeat(64)});
+test('excludes future observations and historical backfills',()=>{const cutoff=Date.parse('2026-12-05T01:00:00Z');assert.equal(choose([rec({historical_backfill:true}),rec({observed_at:'2026-12-06T00:00:00Z'})],cutoff),null);assert.ok(choose([rec()],cutoff))});
+test('uses latest eligible version only',()=>{const a=rec(),b=rec({observed_at:'2026-12-05T00:00:00Z',yoy_pct:30});assert.equal(choose([a,b],Date.parse('2026-12-04T12:00:00Z')),a);assert.equal(choose([a,b],Date.parse('2026-12-05T00:30:00Z')),b)});
+test('caps cutoff at forecast opening and cannot alter production score',()=>{const result=build({forecast:'20261204',base:'20261203',cutoff:'2026-12-04T09:00:00Z',now:'2026-12-04T10:00:00Z',records:[rec()]});assert.equal(result.information_cutoff,'2026-12-04T01:00:00.000Z');assert.equal(result.status,'UNAVAILABLE');assert.equal(result.production_score_effect,false)});
+test('available observation is shadow only and has source evidence',()=>{const result=build({forecast:'20261207',base:'20261204',cutoff:'2026-12-07T00:00:00Z',now:'2026-12-07T00:00:00Z',records:[rec()]});assert.equal(result.status,'AVAILABLE');assert.equal(result.risk_band,'elevated_expansion');assert.equal(result.production_score_effect,false);assert.equal(result.source.sha256,'a'.repeat(64))});
+test('risk classification boundaries',()=>{assert.equal(classify(null),'unknown');assert.equal(classify(-1),'contraction');assert.equal(classify(20),'ordinary_expansion');assert.equal(classify(30),'elevated_expansion');assert.equal(classify(40),'high_expansion');assert.equal(classify(40.01),'extreme_expansion')});
