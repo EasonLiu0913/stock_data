@@ -1,0 +1,42 @@
+name: "[06 回填修復] Audit Historical Prediction PIT"
+on:
+  workflow_dispatch:
+    inputs:
+      forecast_date:
+        description: '歷史預測交易日 YYYYMMDD'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Validate scripts and run focused regression tests
+        run: |
+          node --check scripts/plan_historical_prediction_pit.js
+          node --check scripts/generate_all_stock_predictions.js
+          node --check scripts/generate_all_stock_predictions_v2.js
+          node --test tests/market_environment.test.js tests/prediction_dashboard_backfill.test.js
+      - name: Inventory historical source versions without modifying data
+        env:
+          FORECAST_DATE: ${{ inputs.forecast_date }}
+        run: |
+          set -euo pipefail
+          node scripts/plan_historical_prediction_pit.js "$FORECAST_DATE" > "$RUNNER_TEMP/pit-inventory.json"
+          cat "$RUNNER_TEMP/pit-inventory.json"
+          node -e 'const p=require(process.argv[1]);const fs=require("fs");fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,["## Historical prediction PIT inventory","- Forecast: "+p.forecast_date,"- Base: "+p.base_trade_date,"- Status: "+p.status,"- Prediction allowed: "+p.prediction_allowed,...p.sources.map(s=>"- "+s.dataset+": "+s.status)].join("\n")+"\n")' "$RUNNER_TEMP/pit-inventory.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: historical-prediction-pit-${{ inputs.forecast_date }}
+          path: ${{ runner.temp }}/pit-inventory.json
+          if-no-files-found: error
+          retention-days: 14
