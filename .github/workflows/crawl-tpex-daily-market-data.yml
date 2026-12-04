@@ -2,10 +2,18 @@ name: "[01 台股資料] Crawl TPEx Daily Market Data"
 
 on:
   schedule:
-    # Intended Taipei 21:30 / 22:36 / 23:42; advance 1303 minutes, preserve 66-minute intervals.
-    - cron: '47 15 * * 0-4'
-    - cron: '53 16 * * 0-4'
-    - cron: '59 17 * * 0-4'
+    # Taipei 21:30 target; eight 120-minute compensation slots and original recovery windows.
+    - cron: '47 15 * * 0-4' # advance 1303 min
+    - cron: '47 17 * * 0-4' # advance 1183 min
+    - cron: '47 19 * * 0-4' # advance 1063 min
+    - cron: '47 21 * * 0-4' # advance 943 min
+    - cron: '47 23 * * 0-4' # advance 823 min
+    - cron: '47 1 * * 1-5' # advance 703 min
+    - cron: '47 3 * * 1-5' # advance 583 min
+    - cron: '47 5 * * 1-5' # advance 463 min
+    - cron: '30 13 * * 1-5' # advance 0 min
+    - cron: '36 14 * * 1-5' # advance 0 min
+    - cron: '42 15 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -58,8 +66,27 @@ jobs:
             target_date="$INPUT_DATE"
             source="manual_explicit"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js               --event-name "$EVENT_NAME"               --schedule "$SCHEDULE_EXPR"               --policy same_trade_date               --schedule-advance-minutes 1303               --json)
-            node -e 'const p=JSON.parse(process.argv[1]); if(!p.collection_due || !p.is_trading_date) throw new Error("WAITING_DATA or non-trading date");' "$resolved"
+            case "$SCHEDULE_EXPR" in
+              '47 15 * * 0-4') advance=1303 ;;
+              '47 17 * * 0-4') advance=1183 ;;
+              '47 19 * * 0-4') advance=1063 ;;
+              '47 21 * * 0-4') advance=943 ;;
+              '47 23 * * 0-4') advance=823 ;;
+              '47 1 * * 1-5') advance=703 ;;
+              '47 3 * * 1-5') advance=583 ;;
+              '47 5 * * 1-5') advance=463 ;;
+              '30 13 * * 1-5') advance=0 ;;
+              '36 14 * * 1-5') advance=0 ;;
+              '42 15 * * 1-5') advance=0 ;;
+              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js               --event-name "$EVENT_NAME"               --schedule "$SCHEDULE_EXPR"               --policy same_trade_date               --schedule-advance-minutes "$advance"               --json)
+            echo "Delay-safe scheduled date: $resolved"
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date?0:1)' "$resolved"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::SKIPPED_NOT_DUE_OR_NON_TRADING_DATE"
+              exit 0
+            fi
             target_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             source="scheduled_same_trade_date"
           elif [ "$EVENT_NAME" = "push" ]; then
@@ -79,6 +106,7 @@ jobs:
           fi
 
           [[ "$target_date" =~ ^20[0-9]{6}$ ]] || { echo "Invalid target date: $target_date"; exit 1; }
+          echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
           echo "Target date: $target_date ($source)"
           {
@@ -87,125 +115,114 @@ jobs:
             echo "- 日期來源：`$source`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Crawl missing TPEx daily quotes
-        shell: bash
-        run: |
-          set -euo pipefail
-          target="${{ steps.resolve.outputs.target_date }}"
-          file="data_tpex_daily_quotes/${target}_tpex_daily_quotes.json"
-          if [ -f "$file" ]; then
-            echo "Existing quote checkpoint: $file"
-          else
-            node scripts/crawl_tpex_daily_quotes.js --date "$target"
-          fi
-
-      - name: Crawl missing TPEx margin balance
-        shell: bash
-        run: |
-          set -euo pipefail
-          target="${{ steps.resolve.outputs.target_date }}"
-          file="data_tpex_margin_balance/${target}_tpex_margin_balance.json"
-          if [ -f "$file" ]; then
-            echo "Existing margin checkpoint: $file"
-          else
-            node scripts/crawl_tpex_margin_balance.js --date "$target"
-          fi
-
-      - name: Build compact TPEx price history
-        run: node scripts/generate_tpex_quote_compact_history.js --limit 30
-
-      - name: Validate fetched TPEx artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          target="${{ steps.resolve.outputs.target_date }}"
-          TARGET_DATE="$target" node - <<'NODE'
-          const fs=require('node:fs');
-          const target=process.env.TARGET_DATE;
-          const checks=[
-            ['data_tpex_daily_quotes/'+target+'_tpex_daily_quotes.json','quote'],
-            ['data_tpex_margin_balance/'+target+'_tpex_margin_balance.json','margin']
-          ];
-          for(const [file,kind] of checks){
-            const p=JSON.parse(fs.readFileSync(file,'utf8'));
-            const date=String(p.date||'').replaceAll('/','').replaceAll('-','');
-            if(p.stat!=='ok'||date!==target)throw new Error(`${kind} artifact failed date/stat validation: ${file}`);
-            const rows=(p.tables||[]).reduce((n,t)=>n+(Array.isArray(t.data)?t.data.length:0),0);
-            if(rows<100)throw new Error(`${kind} artifact has suspicious row count ${rows}: ${file}`);
-          }
-          const compact=JSON.parse(fs.readFileSync('data_tpex_daily_quotes/compact-history.json','utf8'));
-          if(compact.latest_date < target)throw new Error(`compact history latest ${compact.latest_date} is older than ${target}`);
-          if(Object.keys(compact.stocks||{}).length<100)throw new Error('compact history stock coverage is suspiciously small');
-          console.log(`Validated TPEx target ${target}; compact latest=${compact.latest_date}, stocks=${Object.keys(compact.stocks).length}`);
-          NODE
-
-      - name: Snapshot validated raw artifacts
-        id: snapshot
-        shell: bash
-        run: |
-          set -euo pipefail
-          target="${{ steps.resolve.outputs.target_date }}"
-          dir="$RUNNER_TEMP/tpex-publish"
-          mkdir -p "$dir"
-          cp "data_tpex_daily_quotes/${target}_tpex_daily_quotes.json" "$dir/quote.json"
-          cp "data_tpex_margin_balance/${target}_tpex_margin_balance.json" "$dir/margin.json"
-          echo "dir=$dir" >> "$GITHUB_OUTPUT"
-
-      - name: Race-safe publish TPEx artifacts
-        id: publish
+      - name: Collect and independently validate TPEx datasets
+        id: collect
+        if: steps.resolve.outputs.ready == 'true'
         shell: bash
         env:
           TARGET_DATE: ${{ steps.resolve.outputs.target_date }}
-          SNAPSHOT_DIR: ${{ steps.snapshot.outputs.dir }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tpex-publish"
+          mkdir -p "$dir"
+          for kind in quote margin; do
+            if [ "$kind" = quote ]; then dataset=daily_quotes; else dataset=margin_balance; fi
+            file="data_tpex_${dataset}/${TARGET_DATE}_tpex_${dataset}.json"
+            validator="./scripts/crawl_tpex_${dataset}.js"
+            check() {
+              node -e 'const p=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));require(process.argv[2]).validatePayload(p,process.argv[3]);const n=(p.tables||[]).reduce((s,t)=>s+(Array.isArray(t.data)?t.data.length:0),0);if(n<100)throw Error("Suspicious row count: "+n)' "$file" "$validator" "$TARGET_DATE"
+            }
+            if [ -s "$file" ] && check; then
+              echo "SKIPPED_ALREADY_COMPLETE: $kind $TARGET_DATE"
+            else
+              if ! node "$validator" --date "$TARGET_DATE"; then
+                echo "::warning::TPEx $kind crawl unsuccessful; preserving other validated dataset"
+                continue
+              fi
+              if ! check; then
+                echo "::warning::TPEx $kind failed validation"
+                continue
+              fi
+            fi
+            cp "$file" "$dir/$kind.json"
+            echo "$kind=true" >> "$GITHUB_OUTPUT"
+          done
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Race-safe publish independently validated TPEx artifacts
+        id: publish
+        if: steps.collect.outputs.quote == 'true' || steps.collect.outputs.margin == 'true'
+        shell: bash
+        env:
+          TARGET_DATE: ${{ steps.resolve.outputs.target_date }}
+          SNAPSHOT_DIR: ${{ steps.collect.outputs.dir }}
+          QUOTE_READY: ${{ steps.collect.outputs.quote }}
+          MARGIN_READY: ${{ steps.collect.outputs.margin }}
         run: |
           set -euo pipefail
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
-
           export QUOTE_FILE="data_tpex_daily_quotes/${TARGET_DATE}_tpex_daily_quotes.json"
           export MARGIN_FILE="data_tpex_margin_balance/${TARGET_DATE}_tpex_margin_balance.json"
-          export QUOTE_INDEX="data_tpex_daily_quotes/files.json"
-          export MARGIN_INDEX="data_tpex_margin_balance/files.json"
-          export COMPACT_FILE="data_tpex_daily_quotes/compact-history.json"
-
-          PREPARE_SCRIPT="$RUNNER_TEMP/tpex-publish/prepare.sh"
-          VALIDATE_SCRIPT="$RUNNER_TEMP/tpex-publish/validate.sh"
-
+          PREPARE_SCRIPT="$SNAPSHOT_DIR/prepare.sh"
+          VALIDATE_SCRIPT="$SNAPSHOT_DIR/validate.sh"
           cat > "$PREPARE_SCRIPT" <<'PREPARE'
           #!/usr/bin/env bash
           set -euo pipefail
-          mkdir -p "$(dirname "$QUOTE_FILE")" "$(dirname "$MARGIN_FILE")"
-          cp "$SNAPSHOT_DIR/quote.json" "$QUOTE_FILE"
-          cp "$SNAPSHOT_DIR/margin.json" "$MARGIN_FILE"
-          node scripts/generate_file_lists.js --only data_tpex_daily_quotes,data_tpex_margin_balance
-          node scripts/generate_tpex_quote_compact_history.js --limit 30
+          if [ "$QUOTE_READY" = true ]; then
+            cp "$SNAPSHOT_DIR/quote.json" "$QUOTE_FILE"
+            node scripts/generate_file_lists.js --only data_tpex_daily_quotes
+            node scripts/generate_tpex_quote_compact_history.js --limit 30
+          fi
+          if [ "$MARGIN_READY" = true ]; then
+            cp "$SNAPSHOT_DIR/margin.json" "$MARGIN_FILE"
+            node scripts/generate_file_lists.js --only data_tpex_margin_balance
+          fi
           PREPARE
-
           cat > "$VALIDATE_SCRIPT" <<'VALIDATE'
           #!/usr/bin/env bash
           set -euo pipefail
           node - <<'NODE'
           const fs=require('node:fs');
           const target=process.env.TARGET_DATE;
-          for(const [file,indexFile] of [
-            [process.env.QUOTE_FILE,process.env.QUOTE_INDEX],
-            [process.env.MARGIN_FILE,process.env.MARGIN_INDEX]
+          for(const [ready,file,dataset] of [
+            [process.env.QUOTE_READY,process.env.QUOTE_FILE,'daily_quotes'],
+            [process.env.MARGIN_READY,process.env.MARGIN_FILE,'margin_balance']
           ]){
+            if(ready!=='true')continue;
             const p=JSON.parse(fs.readFileSync(file,'utf8'));
-            const date=String(p.date||'').replaceAll('/','').replaceAll('-','');
-            if(p.stat!=='ok'||date!==target)throw new Error(`Invalid persisted TPEx artifact: ${file}`);
-            const index=JSON.parse(fs.readFileSync(indexFile,'utf8'));
-            if(!index.includes(file.split('/').at(-1)))throw new Error(`Index missing ${file}`);
+            require('./scripts/crawl_tpex_'+dataset+'.js').validatePayload(p,target);
+            const rows=(p.tables||[]).reduce((n,t)=>n+(Array.isArray(t.data)?t.data.length:0),0);
+            if(rows<100)throw Error('Suspicious row count: '+file);
+            const index=JSON.parse(fs.readFileSync('data_tpex_'+dataset+'/files.json','utf8'));
+            if(!index.includes(file.split('/').at(-1)))throw Error('Index missing '+file);
           }
-          const compact=JSON.parse(fs.readFileSync(process.env.COMPACT_FILE,'utf8'));
-          if(compact.latest_date < target)throw new Error(`Persisted compact history is stale: ${compact.latest_date} < ${target}`);
+          if(process.env.QUOTE_READY==='true'){
+            const c=JSON.parse(fs.readFileSync('data_tpex_daily_quotes/compact-history.json','utf8'));
+            if(c.latest_date<target||Object.keys(c.stocks||{}).length<100)throw Error('Invalid compact history');
+          }
           NODE
           VALIDATE
-
           chmod +x "$PREPARE_SCRIPT" "$VALIDATE_SCRIPT"
-          current=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
-          scripts/race_safe_main_publish.sh             --prepare-script "$PREPARE_SCRIPT"             --validate-script "$VALIDATE_SCRIPT"             --commit-message "data: update TPEx daily market data ${TARGET_DATE} (${current})"             --add-path "$QUOTE_FILE"             --add-path "$MARGIN_FILE"             --add-path "$QUOTE_INDEX"             --add-path "$MARGIN_INDEX"             --add-path "$COMPACT_FILE"             --max-attempts 5             --output-key pages_changed
+          paths=()
+          if [ "$QUOTE_READY" = true ]; then
+            paths+=(--add-path "$QUOTE_FILE" --add-path data_tpex_daily_quotes/files.json --add-path data_tpex_daily_quotes/compact-history.json)
+          fi
+          if [ "$MARGIN_READY" = true ]; then
+            paths+=(--add-path "$MARGIN_FILE" --add-path data_tpex_margin_balance/files.json)
+          fi
+          scripts/race_safe_main_publish.sh --prepare-script "$PREPARE_SCRIPT" --validate-script "$VALIDATE_SCRIPT" --commit-message "data: update validated TPEx datasets ${TARGET_DATE}" "${paths[@]}" --max-attempts 5 --output-key pages_changed
 
+      - name: Enforce independent TPEx completeness
+        if: steps.resolve.outputs.ready == 'true'
+        shell: bash
+        run: |
+          if [ "${{ steps.collect.outputs.quote }}" != true ] || [ "${{ steps.collect.outputs.margin }}" != true ]; then
+            echo "::error::PARTIAL_CHECKPOINT: one or both datasets remain missing; validated outputs preserved"
+            exit 1
+          fi
+          echo "COMPLETE: both TPEx datasets validated"
+      
       - name: Write result summary
         if: always()
         shell: bash

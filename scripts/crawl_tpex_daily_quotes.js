@@ -87,7 +87,7 @@ async function fetchDailyQuotes(compactDate) {
     }
 }
 
-(async () => {
+if (require.main === module) (async () => {
     try {
         const targetDate = normalizeDate(getArg('--date'));
         const payload = await fetchDailyQuotes(targetDate);
@@ -108,3 +108,5 @@ async function fetchDailyQuotes(compactDate) {
         process.exit(1);
     }
 })();
+
+module.exports = { validatePayload };

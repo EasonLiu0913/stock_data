@@ -95,7 +95,7 @@ async function fetchMarginBalance(compactDate) {
     }
 }
 
-(async () => {
+if (require.main === module) (async () => {
     try {
         const targetDate = normalizeDate(getArg('--date'));
         const payload = await fetchMarginBalance(targetDate);
@@ -117,3 +117,5 @@ async function fetchMarginBalance(compactDate) {
         process.exit(1);
     }
 })();
+
+module.exports = { validatePayload };
