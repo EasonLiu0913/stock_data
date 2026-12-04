@@ -169,8 +169,31 @@ function pickLatestRows(rows, targetDate) {
 
 async function crawlIndicator(indicator, targetDate) {
   const url = yahooChartUrl(indicator.symbol, targetDate);
-  const payload = await fetchJson(url);
-  const rows = parseYahooRows(payload);
+  let rows = parseYahooRows(await fetchJson(url));
+  const now = zonedDateTimeParts(new Date(), NEW_YORK_TIME_ZONE);
+  const closed = targetDate < now.dateCompact || (targetDate === now.dateCompact && now.hour * 60 + now.minute >= US_MARKET_CLOSE_MINUTES);
+  let sourceHost = 'query1.finance.yahoo.com';
+  if (closed && PRIMARY_MARKET_INDICATOR_IDS.has(indicator.id) && !rows.some(row => row.date === targetDate)) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const retryUrl = new URL(url);
+      retryUrl.hostname = attempt === 1 ? 'query2.finance.yahoo.com' : 'query1.finance.yahoo.com';
+      retryUrl.searchParams.set('_', String(Date.now()));
+      console.warn(`Missing exact session ${targetDate} for ${indicator.symbol}; retry ${attempt}/2 via ${retryUrl.hostname}`);
+      await new Promise(resolve => setTimeout(resolve, attempt * 3000));
+      try {
+        const candidate = parseYahooRows(await fetchJson(retryUrl.toString()));
+        if (candidate.some(row => row.date === targetDate)) {
+          rows = candidate;
+          sourceHost = retryUrl.hostname;
+          break;
+        }
+      } catch (error) {
+        console.warn(`Exact-session retry failed for ${indicator.symbol}: ${error.message}`);
+      }
+    }
+  }
+  // Exclude later sessions from historical snapshots, including the embedded history.
+  rows = rows.filter(row => row.date <= targetDate);
   const { latest, previous } = pickLatestRows(rows, targetDate);
   if (!latest) throw new Error(`No price rows for ${indicator.symbol}`);
   const change = previous ? latest.close - previous.close : null;
@@ -178,6 +201,7 @@ async function crawlIndicator(indicator, targetDate) {
   return {
     ...indicator,
     source: 'yahoo_finance_chart',
+    source_host: sourceHost,
     requested_date: targetDate,
     market_date: latest.date,
     previous_market_date: previous?.date || null,
