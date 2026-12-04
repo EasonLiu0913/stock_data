@@ -1,0 +1,44 @@
+name: "[06 回填修復] 20261203 exact ranking and news recovery"
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'recovery-requests/20261203-ranking-news.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: recovery-20261203-ranking-news
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        workflow: [crawl-rankings.yml, crawl-market-news.yml]
+    steps:
+      - name: Dispatch exact date and record child run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WF: ${{ matrix.workflow }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$(TZ=Asia/Taipei date +%Y%m%d)" > 20261203 ]]
+          api="repos/$GITHUB_REPOSITORY/actions/workflows/$WF/runs"
+          active="$(gh api "$api?per_page=50" --jq '[.workflow_runs[] | select(.status != "completed")] | length')"
+          if [[ "$active" != 0 ]]; then echo "DEFERRED: $WF already active" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          before="$(gh api "$api?event=workflow_dispatch&per_page=50" --jq '[.workflow_runs[].id]')"
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run "$WF" --ref main -f date=20261203
+          for attempt in $(seq 1 30); do
+            child="$(gh api "$api?event=workflow_dispatch&per_page=50" | jq -r --argjson before "$before" --arg t "$started" '[.workflow_runs[] | select(.head_branch=="main" and .created_at >= $t) | select(.id as $id | ($before|index($id)|not))] | if length==1 then .[0].id else empty end')"
+            if [[ "$child" =~ ^[0-9]+$ ]]; then echo "DISPATCHED $WF 20261203 run_id=$child" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+            sleep 5
+          done
+          echo "DISPATCH_ACCEPTED_RUN_ID_UNCONFIRMED: do not retry blindly" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
