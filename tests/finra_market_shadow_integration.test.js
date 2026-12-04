@@ -32,3 +32,21 @@ test('missing, inverted and future observation timestamps are rejected',()=>{
  assert.equal(choose([{...r,row:{...r.row,observed_at}}],cutoff),null);
  }
 });
+
+test('actual existing market environment is not modified and reconstructed capture is identified',()=>{
+ const envFile=path.join(root,'data_market_environment','20261203','market_environment.json');
+ const before=fs.readFileSync(envFile),env=JSON.parse(before);
+ assert.equal(env.forecast_date_compact,'20261203');
+ const result=build({forecast:env.forecast_date_compact,base:env.base_trade_date_compact,cutoff:env.information_cutoff,now:'2026-12-04T11:00:00Z',records:readRecords()});
+ assert.equal(result.capture_kind,'HISTORICAL_RECONSTRUCTION');
+ assert.equal(result.status,'UNAVAILABLE');
+ assert.equal(result.production_score_effect,false);
+ assert.equal(result.information_cutoff,'2026-12-03T01:00:00.000Z');
+ assert.deepEqual(fs.readFileSync(envFile),before);
+});
+test('preopen simulated capture remains distinguishable from late reconstruction',()=>{
+ const records=readRecords().filter(x=>x.file===file);
+ const params={forecast:'20261207',base:'20261204',cutoff:'2026-12-07T00:00:00Z',records};
+ assert.equal(build({...params,now:'2026-12-07T00:30:00Z'}).capture_kind,'PREOPEN_OBSERVATION');
+ assert.equal(build({...params,now:'2026-12-07T01:01:00Z'}).capture_kind,'HISTORICAL_RECONSTRUCTION');
+});
