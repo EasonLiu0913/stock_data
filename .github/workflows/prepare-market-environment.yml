@@ -71,6 +71,8 @@ jobs:
             fi
             scheduled_at="$(printf '%s' "$occurrence_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).intended_collection_at_utc))')"
             args+=(--now "$scheduled_at")
+            original_scheduled_at="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).scheduled_at_utc)' "$occurrence_json")"
+            echo "Original scheduled_at_utc: $original_scheduled_at"
             echo "Scheduled forecast resolver anchor: $scheduled_at"
           fi
           node scripts/resolve_forecast_dates.js "${args[@]}" > /tmp/environment-dates.env
