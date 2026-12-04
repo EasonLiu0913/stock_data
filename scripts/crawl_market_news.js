@@ -307,7 +307,9 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const targetDate = normalizeCompactDate(args.get('date') || taipeiCompactDate());
   const crawledAt = new Date();
-  const searchDateWindowDays = args.get('search-date-window-days') || args.get('historical-window-days') || 0;
+  const historical = targetDate < taipeiCompactDate(crawledAt);
+  if (targetDate > taipeiCompactDate(crawledAt)) throw new Error('Future news collection date is forbidden');
+  const searchDateWindowDays = args.get('search-date-window-days') || args.get('historical-window-days') || (historical ? 1 : 0);
   const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
   const outputDir = path.join(OUTPUT_DIR, targetDate);
   const byKey = new Map();
@@ -363,7 +365,16 @@ async function main() {
     direct_source_results.push(result);
   }
 
-  const articles = [...byKey.values()].sort((left, right) => {
+  const eligible = [...byKey.values()].filter(article => {
+    if (!historical) return true;
+    const raw = String(article.published_at || '');
+    // Reject date-only/zone-less timestamps in historical mode.
+    if (!/(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC)\s*$/i.test(raw)) return false;
+    const published = new Date(raw);
+    return !Number.isNaN(published.getTime()) && taipeiCompactDate(published) === targetDate;
+  });
+  if (historical && eligible.length === 0) throw new Error('No verified same-day historical news; refusing empty or later-date archive');
+  const articles = eligible.sort((left, right) => {
     const time = Date.parse(right.published_at || '') - Date.parse(left.published_at || '');
     if (Number.isFinite(time) && time !== 0) return time;
     return left.title.localeCompare(right.title, 'zh-Hant');
@@ -373,6 +384,7 @@ async function main() {
     schemaVersion: 1,
     generated_at: crawledAt.toISOString(),
     collection_date: targetDate,
+    ...(historical ? { historical_backfill: true, snapshot_semantics: 'retrospective_same_publication_date_not_original_capture' } : {}),
     source_config: path.relative(ROOT, CONFIG_PATH),
     crawler: path.relative(ROOT, __filename),
     query_results: queryResults,
@@ -393,8 +405,8 @@ async function main() {
   fs.writeFileSync(path.join(OUTPUT_DIR, 'manifest.json'), `${JSON.stringify({
     schemaVersion: 1,
     generated_at: payload.generated_at,
-    latest_date: targetDate,
-    latest_file: `data_market_news/${targetDate}/market_news.json`,
+    latest_date: dateDirs.at(-1),
+    latest_file: `data_market_news/${dateDirs.at(-1)}/market_news.json`,
     available_dates: dateDirs
   }, null, 2)}\n`, 'utf8');
 
