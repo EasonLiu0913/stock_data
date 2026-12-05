@@ -46,5 +46,10 @@ jobs:
           const {plan,dispatch}=require('./scripts/orchestrate_p2_completion');
           const items=plan();
           console.log(JSON.stringify({mode:'PLAN_ONLY',candidate_count:items.length}));
+          const {inspectCandidate}=require('./scripts/lib/p2_receipt_ledger');
+          for(const item of items){
+            if(!item.receipt_key){console.log(JSON.stringify({decision:'UNVERIFIED_SOURCE_MANIFEST',workflow:item.workflow,date:item.date}));continue;}
+            console.log(JSON.stringify({decision:'RECEIPT_PLAN',workflow:item.workflow,date:item.date,...inspectCandidate(item)}));
+          }
           dispatch(items,true);
           NODE
