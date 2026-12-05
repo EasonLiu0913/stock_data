@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs');
 const {sourceFingerprint,receiptKey}=require('./lib/p2_dispatch_receipt');
+const {factsPaths}=require('./lib/p2_facts_source_guard');
 const {execFileSync}=require('node:child_process');
 const dates=require('./resolve_forecast_dates');
 const lib=require('./market_environment_lib');
@@ -48,7 +49,7 @@ function factsState(d){
   try{
     const raw='data_daily_gain_over_5/'+d+'.json',list=read(raw);
     if(list.target_date!==d||!Array.isArray(list.stocks)||!/^20\d{6}$/.test(list.previous_date))return null;
-    const sources=[raw,'data_fubon/fubon_'+d+'_sma.json','data_fubon/fubon_'+list.previous_date+'_sma.json','data_twse_margin_balance/'+d+'_twse_margin_balance.csv','data_fubon_broker_details/fubon_'+d+'_券商分點進出明細.json','data_twse_mi_index/'+d+'_twse_mi_index.json',...['foreign_investors','investment_trust','dealers'].map(x=>'data_twse_'+x+'/'+d+'_twse_'+x+'.json')];
+    const sources=factsPaths(d,list);
     if(!sources.every(exists))return null;
     const broker=read(sources[4]);if(broker.complete!==true)return null;
     const facts='data_daily_gain_over_5/analysis-facts/'+d+'.json';
@@ -56,9 +57,9 @@ function factsState(d){
     if(exists(facts)){
       const p=read(facts);
       const commit=run('git',['log','-1','--format=%H','--',facts]);
-      current=Boolean(commit)&&isLatestFacts(p)&&p.target_date===d&&p.stock_count===list.stocks.length&&REQUIRED_SOURCES.every(k=>p.source_status?.[k]==='available')&&!run('git',['diff','--name-only',commit,'HEAD','--',...sources,'config/daily-gainers-ai-contract.json','scripts/build_daily_gainers_ai_facts.js','scripts/annotate_daily_gainers_facts_completeness.js']);
+      current=Boolean(commit)&&isLatestFacts(p)&&p.target_date===d&&p.stock_count===list.stocks.length&&REQUIRED_SOURCES.every(k=>p.source_status?.[k]==='available')&&!run('git',['diff','--name-only',commit,'HEAD','--',...sources]);
     }
-    return {current,sources:[...sources,'config/daily-gainers-ai-contract.json','scripts/build_daily_gainers_ai_facts.js','scripts/annotate_daily_gainers_facts_completeness.js']};
+    return {current,sources};
   }catch{return null}
 }
 function plan(now=new Date()){

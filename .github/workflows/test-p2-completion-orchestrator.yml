@@ -9,6 +9,9 @@ on:
       - 'scripts/lib/p2_dispatch_receipt.js'
       - 'scripts/lib/p2_receipt_ledger.js'
       - 'tests/p2_receipt_ledger.test.js'
+      - 'scripts/lib/p2_facts_source_guard.js'
+      - 'tests/p2_facts_source_guard.test.js'
+      - '.github/workflows/analyze-daily-gainers-margin-flow-2200.yml'
       - '.github/workflows/orchestrate-p2-completion.yml'
       - '.github/workflows/test-p2-completion-orchestrator.yml'
   workflow_dispatch:
@@ -30,4 +33,4 @@ jobs:
         with:
           node-version: '24'
       - run: node --check scripts/orchestrate_p2_completion.js
-      - run: node --test tests/orchestrate_p2_completion.test.js tests/p2_dispatch_receipt.test.js tests/p2_receipt_ledger.test.js
+      - run: node --test tests/orchestrate_p2_completion.test.js tests/p2_dispatch_receipt.test.js tests/p2_receipt_ledger.test.js tests/p2_facts_source_guard.test.js

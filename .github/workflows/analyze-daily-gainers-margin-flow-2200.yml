@@ -12,6 +12,11 @@ on:
         description: '分析日期 YYYYMMDD；留空時使用最新已有 5% 清單日期'
         required: false
         default: ''
+      receipt_key:
+        description: 'Optional P2 receipt bound to this run; blank keeps legacy mode'
+        required: false
+        type: string
+        default: ''
   workflow_call:
     inputs:
       date:
@@ -45,6 +50,8 @@ concurrency:
 jobs:
   prepare-ai-facts:
     runs-on: ubuntu-24.04
+    env:
+      P2_RECEIPT_KEY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.receipt_key || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,6 +73,12 @@ jobs:
           set -euo pipefail
           d="${INPUT_DATE:-}"
           mode="manual"
+          if [ -n "$P2_RECEIPT_KEY" ]; then
+            [[ "$d" =~ ^20[0-9]{6}$ ]] || { echo 'Receipt requires explicit date' >&2; exit 1; }
+            git fetch origin main
+            git reset --hard origin/main
+            node scripts/lib/p2_facts_source_guard.js "$P2_RECEIPT_KEY" "$d"
+          fi
 
           if [ "$EVENT_NAME" = "schedule" ]; then
             resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
@@ -161,6 +174,7 @@ jobs:
           echo "- 觸發模式：${{ steps.input.outputs.mode }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Base ready：$ready" >> "$GITHUB_STEP_SUMMARY"
           if [ "$ready" != true ]; then
+            if [ -n "$P2_RECEIPT_KEY" ]; then echo 'Receipt inputs not ready' >&2; exit 1; fi
             echo "- 缺少：${reasons[*]}" >> "$GITHUB_STEP_SUMMARY"
             echo "Base inputs are not ready yet; keep existing Facts unchanged."
           fi
@@ -200,6 +214,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           for attempt in 1 2 3 4 5; do
+            if [ -n "$P2_RECEIPT_KEY" ]; then
+              node scripts/lib/p2_facts_source_guard.js "$P2_RECEIPT_KEY" "$d"
+              node -e 'const p=require("./"+process.argv[1]);const a=require("./scripts/annotate_daily_gainers_facts_completeness");if(p.target_date!==process.argv[2]||a.REQUIRED_SOURCES.some(k=>p.source_status?.[k]!=="available")||p.source_completeness?.status!=="complete")throw Error("Receipt Facts incomplete");' "$f" "$d"
+            fi
             git add -- "$f"
             if git diff --cached --quiet; then
               echo "Facts already current"
@@ -211,6 +229,7 @@ jobs:
             echo "Push conflict; rebuild from latest main before retry ${attempt}/5."
             git fetch origin main
             git reset --hard origin/main
+            if [ -n "$P2_RECEIPT_KEY" ]; then node scripts/lib/p2_facts_source_guard.js "$P2_RECEIPT_KEY" "$d"; fi
             node scripts/build_daily_gainers_ai_facts.js "$d"
             node scripts/annotate_daily_gainers_facts_completeness.js "$f"
             node scripts/daily_gainers_ai_contract_cli.js assert-facts "$f"
