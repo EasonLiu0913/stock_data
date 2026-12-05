@@ -75,9 +75,18 @@ jobs:
           mode="manual"
           if [ -n "$P2_RECEIPT_KEY" ]; then
             [[ "$d" =~ ^20[0-9]{6}$ ]] || { echo 'Receipt requires explicit date' >&2; exit 1; }
-            git fetch origin main
-            git reset --hard origin/main
-            node scripts/lib/p2_facts_source_guard.js "$P2_RECEIPT_KEY" "$d"
+            bound=false
+            for attempt in $(seq 1 12); do
+              git fetch origin main
+              git reset --hard origin/main
+              rc=0
+              node scripts/lib/p2_facts_source_guard.js "$P2_RECEIPT_KEY" "$d" || rc=$?
+              if [ "$rc" = 0 ]; then bound=true; break; fi
+              if [ "$rc" != 75 ]; then exit "$rc"; fi
+              echo "Waiting for confirmed Receipt Run ID ($attempt/12)"
+              if [ "$attempt" != 12 ]; then sleep 10; fi
+            done
+            [ "$bound" = true ] || { echo 'Receipt binding timed out; no Facts built' >&2; exit 1; }
           fi
 
           if [ "$EVENT_NAME" = "schedule" ]; then

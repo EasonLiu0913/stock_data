@@ -17,6 +17,9 @@ function verifyFactsReceipt(key,d,{cwd=process.cwd(),runId=process.env.GITHUB_RU
  const head=git(['rev-parse','HEAD']);
  const record=readReceipt(key,head,{cwd});
  // Do not accept an unclaimed RESERVED receipt: it is not authorization for this runner.
+ if(record&&record.workflow===WORKFLOW&&record.target_date===d&&record.status==='RESERVED'&&record.dispatch_run_id==null){
+   const error=Error('Receipt not bound: awaiting confirmed Run ID');error.code='P2_BINDING_PENDING';throw error;
+ }
  if(!record||record.workflow!==WORKFLOW||record.target_date!==d||!['QUEUED','RUNNING'].includes(record.status)||String(record.dispatch_run_id)!==String(runId))throw Error('Receipt not bound to this Facts run');
  const list=JSON.parse(git(['show',head+':data_daily_gain_over_5/'+d+'.json']));
  const files=factsPaths(d,list);
@@ -28,5 +31,5 @@ function verifyFactsReceipt(key,d,{cwd=process.cwd(),runId=process.env.GITHUB_RU
  }
  return {receipt_key:key,target_date:d,run_id:String(runId),source_commit:head,source_fingerprint:evidence.source_fingerprint,source_count:files.length};
 }
-if(require.main===module){const [key,date]=process.argv.slice(2);console.log(JSON.stringify(verifyFactsReceipt(key,date)));}
+if(require.main===module){const [key,date]=process.argv.slice(2);try{console.log(JSON.stringify(verifyFactsReceipt(key,date)));}catch(error){console.error(error.message);process.exitCode=error.code==='P2_BINDING_PENDING'?75:1;}}
 module.exports={factsPaths,verifyFactsReceipt,WORKFLOW};

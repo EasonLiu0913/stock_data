@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {sourceFingerprint,receiptKey,createReceipt,saveReceipt}=require('../scripts/lib/p2_dispatch_receipt');
-const {ROOT,readReceipt,inspectCandidate,receiptPath,remoteHead,reserveNewCandidate}=require('../scripts/lib/p2_receipt_ledger');
+const {ROOT,readReceipt,inspectCandidate,receiptPath,remoteHead,reserveNewCandidate,advanceReceipt}=require('../scripts/lib/p2_receipt_ledger');
 function fixture(fn){
  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'p2-ledger-'));
  const git=args=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -72,4 +72,33 @@ test('remote rejection during push fails closed with no receipt',()=>remoteFixtu
  fs.writeFileSync(hook,'#!/bin/sh\nexit 1\n',{mode:0o755});
  assert.throws(()=>reserveNewCandidate(item,{cwd}),/Reservation push not confirmed/);
  assert.equal(remoteHead(cwd),item.source_commit);
+}));
+
+test('CAS binds run ID and advances a committed receipt',()=>remoteFixture(({cwd,build})=>{
+ const item=build(),r=reserveNewCandidate(item,{cwd});
+ const q=advanceReceipt(item.receipt_key,r.reservation_commit,'QUEUED',{cwd,runId:123});
+ assert.equal(readReceipt(item.receipt_key,q.ledger_commit,{cwd}).dispatch_run_id,123);
+ const running=advanceReceipt(item.receipt_key,q.ledger_commit,'RUNNING',{cwd,runId:123});
+ assert.equal(running.record.status,'RUNNING');
+ assert.equal(remoteHead(cwd),running.ledger_commit);
+}));
+test('stale state CAS cannot overwrite run binding',()=>remoteFixture(({cwd,build,second,other})=>{
+ const item=build(),r=reserveNewCandidate(item,{cwd});
+ other(['fetch','origin','main']);
+ advanceReceipt(item.receipt_key,r.reservation_commit,'QUEUED',{cwd,runId:123});
+ assert.throws(()=>advanceReceipt(item.receipt_key,r.reservation_commit,'QUEUED',{cwd:second,runId:456}),/Ledger main changed/);
+}));
+test('bound run cannot be replaced and PASS needs validator evidence',()=>remoteFixture(({cwd,build})=>{
+ const item=build(),r=reserveNewCandidate(item,{cwd});
+ const q=advanceReceipt(item.receipt_key,r.reservation_commit,'QUEUED',{cwd,runId:123});
+ assert.throws(()=>advanceReceipt(item.receipt_key,q.ledger_commit,'RUNNING',{cwd,runId:456}),/Run ID cannot change/);
+ assert.throws(()=>advanceReceipt(item.receipt_key,q.ledger_commit,'PASS',{cwd}),/Validator PASS/);
+ assert.equal(remoteHead(cwd),q.ledger_commit);
+}));
+test('ambiguous dispatch can be recorded UNKNOWN and blocks new reservations',()=>remoteFixture(({cwd,git,build})=>{
+ const item=build(),r=reserveNewCandidate(item,{cwd});
+ const u=advanceReceipt(item.receipt_key,r.reservation_commit,'UNKNOWN',{cwd});
+ git(['pull','--ff-only','origin','main']);
+ assert.equal(inspectCandidate(build(),{cwd}).receipt_decision,'BLOCK');
+ assert.equal(u.record.dispatch_run_id,null);
 }));

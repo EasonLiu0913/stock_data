@@ -3,7 +3,7 @@ const {execFileSync}=require('node:child_process');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {receiptKey,createReceipt,receiptDecision,sourceFingerprint}=require('./p2_dispatch_receipt');
+const {receiptKey,createReceipt,receiptDecision,sourceFingerprint,transition}=require('./p2_dispatch_receipt');
 const ROOT='ops/p2-dispatch-receipts';
 const hex=/^[a-f0-9]{40}$/;
 function git(args,cwd){return execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()}
@@ -41,6 +41,11 @@ function reserveNewCandidate(item,{cwd=process.cwd(),now=new Date()}={}){
   const actual=sourceFingerprint(item.sources.map(s=>s.path),expected,{git:args=>git(args,cwd)});
   if(actual.source_fingerprint!==item.source_fingerprint||JSON.stringify(actual.sources)!==JSON.stringify(item.sources))throw Error('Source evidence differs from committed blobs');
   const record=createReceipt(item,actual,now);
+  const commit=writeReceiptCommit(record,expected,{cwd});
+  return {record,reservation_commit:commit,expected_parent:expected};
+}
+// Internal one-file fast-forward writer; callers validate expected state first.
+function writeReceiptCommit(record,expected,{cwd}){
   const file=receiptPath(record.key);
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'p2-reserve-index-'));
   const env={...process.env,GIT_INDEX_FILE:path.join(temp,'index')};
@@ -62,7 +67,17 @@ function reserveNewCandidate(item,{cwd=process.cwd(),now=new Date()}={}){
     }
     // Conservative acknowledgement: if another commit landed immediately, stop and reconcile.
     if(remoteHead(cwd)!==commit)throw Error('Reservation remote acknowledgement changed; do not dispatch; reconcile '+record.key);
-    return {record,reservation_commit:commit,expected_parent:expected};
+    return commit;
   }finally{fs.rmSync(temp,{recursive:true,force:true})}
 }
-module.exports={ROOT,receiptPath,readReceipt,inspectCandidate,remoteHead,reserveNewCandidate};
+// Bind or advance an existing receipt using the exact expected ledger commit.
+// Never silently rebase a stale state or change a run ID. No production caller yet.
+function advanceReceipt(key,expected,status,{cwd=process.cwd(),runId,validator,now=new Date()}={}){
+  if(!hex.test(expected)||remoteHead(cwd)!==expected)throw Error('Ledger main changed; reconcile required');
+  const record=readReceipt(key,expected,{cwd});
+  if(!record)throw Error('Missing committed receipt');
+  const next=transition(record,status,{runId,validator,now});
+  const commit=writeReceiptCommit(next,expected,{cwd});
+  return {record:next,ledger_commit:commit,expected_parent:expected};
+}
+module.exports={ROOT,receiptPath,readReceipt,inspectCandidate,remoteHead,reserveNewCandidate,advanceReceipt};
