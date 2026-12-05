@@ -1,5 +1,10 @@
 name: "[07 研究] P2 Facts Receipt Pilot"
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/dispatch_p2_facts_pilot.js'
+      - '.github/workflows/p2-facts-receipt-pilot.yml'
   workflow_dispatch:
     inputs:
       date:
@@ -16,8 +21,29 @@ concurrency:
   group: p2-completion-orchestrator
   cancel-in-progress: false
 jobs:
+  smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Read-only real repository pilot smoke
+        env:
+          P2_ENABLE_DISPATCH: 'false'
+        run: |
+          set -euo pipefail
+          node --test tests/p2_facts_dispatch_pilot.test.js
+          node scripts/dispatch_p2_facts_pilot.js | tee -a "$GITHUB_STEP_SUMMARY"
   pilot:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

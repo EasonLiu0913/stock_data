@@ -7,7 +7,7 @@ const git=args=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe',
 const gh=args=>execFileSync('gh',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000}).trim();
 function parseDispatchResponse(raw){
  const response=JSON.parse(raw);
- const id=response.workflow_run_id??response.id;
+ const id=response.workflow_run_id;
  if(!/^\d+$/.test(String(id??''))||!Number.isSafeInteger(Number(id))||Number(id)<=0)throw Error('No confirmed dispatch Run ID');
  return String(id);
 }
@@ -25,7 +25,7 @@ function dispatchFacts(item,{repository,api=gh,reserve=reserveNewCandidate,advan
  let id;
  try{
    // Explicit API response only. Never guess the newest run or repeat a timed-out POST.
-   id=parseDispatchResponse(api(['api','--method','POST','-H','X-GitHub-Api-Version: 2022-11-28',endpoint+'/dispatches','-f','ref=main','-f','inputs[date]='+item.date,'-f','inputs[receipt_key]='+item.receipt_key,'-F','return_run_details=true']));
+   id=parseDispatchResponse(api(['api','--method','POST','-H','X-GitHub-Api-Version: 2026-03-10',endpoint+'/dispatches','-f','ref=main','-f','inputs[date]='+item.date,'-f','inputs[receipt_key]='+item.receipt_key]));
    confirmRun(JSON.parse(api(['api','repos/'+repository+'/actions/runs/'+id])),id,repository);
  }catch(error){
    try{const head=refresh();const record=read(item.receipt_key,head);if(record?.status==='RESERVED'&&record.dispatch_run_id==null)advance(item.receipt_key,head,'UNKNOWN');}catch(e){log('UNKNOWN_STATE_WRITE_FAILED '+e.message);}
@@ -42,8 +42,14 @@ function dispatchFacts(item,{repository,api=gh,reserve=reserveNewCandidate,advan
  throw Error('Confirmed Run ID '+id+' not bound; reconcile without redispatch');
 }
 function main(){
- if(process.env.GITHUB_EVENT_NAME!=='workflow_dispatch'||process.env.GITHUB_REF!=='refs/heads/main')throw Error('Manual main pilot only');
+ if(!['workflow_dispatch','push'].includes(process.env.GITHUB_EVENT_NAME)||process.env.GITHUB_REF!=='refs/heads/main')throw Error('Main pilot only');
+ if(process.env.P2_ENABLE_DISPATCH==='true'&&process.env.GITHUB_EVENT_NAME!=='workflow_dispatch')throw Error('Actual dispatch requires manual invocation');
  const date=process.env.P2_TARGET_DATE;
+ if(process.env.GITHUB_EVENT_NAME==='push'){
+   const items=plan().filter(x=>x.workflow===WORKFLOW);
+   console.log(JSON.stringify({status:'PLAN_SMOKE',candidate_count:items.length,dates:items.map(x=>x.date)}));
+   return;
+ }
  if(!/^20\d{6}$/.test(date||''))throw Error('Explicit target date required');
  const item=plan().find(x=>x.workflow===WORKFLOW&&x.date===date);
  if(!item){console.log(JSON.stringify({status:'NO_ELIGIBLE_CANDIDATE',date}));return;}
