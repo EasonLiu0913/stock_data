@@ -1,6 +1,9 @@
 'use strict';
 const {execFileSync}=require('node:child_process');
-const {receiptKey,createReceipt,receiptDecision}=require('./p2_dispatch_receipt');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {receiptKey,createReceipt,receiptDecision,sourceFingerprint}=require('./p2_dispatch_receipt');
 const ROOT='ops/p2-dispatch-receipts';
 const hex=/^[a-f0-9]{40}$/;
 function git(args,cwd){return execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()}
@@ -26,4 +29,40 @@ function inspectCandidate(item,{cwd,run=git}={}){
   const record=readReceipt(key,head,{cwd,run});
   return {receipt_key:key,ledger_commit:head,receipt_status:record?.status??null,receipt_decision:receiptDecision(record)};
 }
-module.exports={ROOT,receiptPath,readReceipt,inspectCandidate,remoteHead};
+// A reservation is a single-file, direct-child commit of the exact planned main.
+// Ordinary fast-forward push is the competing-writer gate; never force or rebase.
+// The caller must NOT dispatch on any thrown error, including ambiguous network failures.
+// This primitive is not wired into the read-only production workflow.
+function reserveNewCandidate(item,{cwd=process.cwd(),now=new Date()}={}){
+  const expected=item.source_commit;
+  const decision=inspectCandidate(item,{cwd});
+  if(decision.receipt_decision!=='NEW')throw Error('Receipt not NEW: '+decision.receipt_decision);
+  if(remoteHead(cwd)!==expected)throw Error('Remote main changed; replan required');
+  const actual=sourceFingerprint(item.sources.map(s=>s.path),expected,{git:args=>git(args,cwd)});
+  if(actual.source_fingerprint!==item.source_fingerprint||JSON.stringify(actual.sources)!==JSON.stringify(item.sources))throw Error('Source evidence differs from committed blobs');
+  const record=createReceipt(item,actual,now);
+  const file=receiptPath(record.key);
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'p2-reserve-index-'));
+  const env={...process.env,GIT_INDEX_FILE:path.join(temp,'index')};
+  const isolated=(args,input)=>execFileSync('git',args,{cwd,env,input,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();
+  let commit;
+  try{
+    isolated(['read-tree',expected]);
+    const blob=isolated(['hash-object','-w','--stdin'],JSON.stringify(record,null,2)+'\n');
+    isolated(['update-index','--add','--cacheinfo','100644',blob,file]);
+    const tree=isolated(['write-tree']);
+    commit=isolated(['commit-tree',tree,'-p',expected,'-m','ops: reserve P2 receipt '+record.key]);
+    if(git(['rev-parse',commit+'^'],cwd)!==expected||git(['diff-tree','--no-commit-id','--name-only','-r',commit],cwd)!==file)throw Error('Reservation commit is not isolated');
+    if(remoteHead(cwd)!==expected)throw Error('Remote main changed before push; replan required');
+    try{
+      git(['push','origin',commit+':refs/heads/main'],cwd);
+    }catch(error){
+      const failure=Error('Reservation push not confirmed; do not dispatch; reconcile remote receipt '+record.key+' (candidate commit '+commit+')');
+      failure.cause=error;throw failure;
+    }
+    // Conservative acknowledgement: if another commit landed immediately, stop and reconcile.
+    if(remoteHead(cwd)!==commit)throw Error('Reservation remote acknowledgement changed; do not dispatch; reconcile '+record.key);
+    return {record,reservation_commit:commit,expected_parent:expected};
+  }finally{fs.rmSync(temp,{recursive:true,force:true})}
+}
+module.exports={ROOT,receiptPath,readReceipt,inspectCandidate,remoteHead,reserveNewCandidate};
