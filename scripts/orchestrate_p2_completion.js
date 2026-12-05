@@ -1,5 +1,6 @@
 'use strict';
 const fs=require('node:fs');
+const {sourceFingerprint,receiptKey}=require('./lib/p2_dispatch_receipt');
 const {execFileSync}=require('node:child_process');
 const dates=require('./resolve_forecast_dates');
 const lib=require('./market_environment_lib');
@@ -57,7 +58,7 @@ function factsState(d){
       const commit=run('git',['log','-1','--format=%H','--',facts]);
       current=Boolean(commit)&&isLatestFacts(p)&&p.target_date===d&&p.stock_count===list.stocks.length&&REQUIRED_SOURCES.every(k=>p.source_status?.[k]==='available')&&!run('git',['diff','--name-only',commit,'HEAD','--',...sources,'config/daily-gainers-ai-contract.json','scripts/build_daily_gainers_ai_facts.js','scripts/annotate_daily_gainers_facts_completeness.js']);
     }
-    return {current};
+    return {current,sources:[...sources,'config/daily-gainers-ai-contract.json','scripts/build_daily_gainers_ai_facts.js','scripts/annotate_daily_gainers_facts_completeness.js']};
   }catch{return null}
 }
 function plan(now=new Date()){
@@ -75,7 +76,10 @@ function plan(now=new Date()){
   for(const d of [compact(last),compact(dates.previousTradingDate(last,holidays,false))]){
     if(now.getTime()<Date.parse(iso(d)+'T22:40:00+08:00'))continue;
     const f=factsState(d);
-    if(f&&!f.current)result.push({workflow:'analyze-daily-gainers-margin-flow-2200.yml',field:'date',date:d});
+    if(f&&!f.current){
+      const item={workflow:'analyze-daily-gainers-margin-flow-2200.yml',field:'date',date:d};
+      try{const evidence=sourceFingerprint(f.sources,run('git',['rev-parse','HEAD']));result.push({...item,...evidence,receipt_key:receiptKey(item.workflow,d,evidence.source_fingerprint)});}catch(error){console.log('BLOCKED_SOURCE_FINGERPRINT '+d+' '+error.message);}
+    }
     try{
       validateReplayDate(lib.ROOT,d);
       if(universe(d,d)&&!['data_prediction_comparisons/'+d+'/comparison.json','data_predictions/'+d+'/replay.json','data_predictions/'+d+'/replay-dashboard.json'].every(exists))result.push({workflow:'daily-prediction-replay.yml',field:'replay_date',date:d});

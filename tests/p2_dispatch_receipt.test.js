@@ -1,0 +1,16 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {sourceFingerprint,receiptKey,createReceipt,transition,retryReceipt,receiptDecision,saveReceipt}=require('../scripts/lib/p2_dispatch_receipt');
+const commit='a'.repeat(40),other='b'.repeat(40);
+const git=args=>args[0]==='cat-file'?'blob':args[2].endsWith(':a')?'c'.repeat(40):'d'.repeat(40);
+const evidence=sourceFingerprint(['a','b'],commit,{git});
+const item={workflow:'analyze-daily-gainers-margin-flow-2200.yml',date:'20261203'};
+const reserved=()=>createReceipt(item,evidence);
+test('fingerprint stable across order, duplicates and unrelated commits',()=>assert.equal(sourceFingerprint(['b','a','a'],other,{git}).source_fingerprint,evidence.source_fingerprint));
+test('changed blob changes identity',()=>assert.notEqual(sourceFingerprint(['a','b'],commit,{git:args=>args[0]==='cat-file'?'blob':'e'.repeat(40)}).source_fingerprint,evidence.source_fingerprint));
+test('invalid paths and non-blob sources fail closed',()=>{assert.throws(()=>sourceFingerprint(['../a'],commit,{git}));assert.throws(()=>sourceFingerprint(['a'],commit,{git:args=>args[0]==='cat-file'?'tree':commit}));});
+test('workflow and date participate in receipt identity',()=>{assert.notEqual(receiptKey(item.workflow,'20261204',evidence.source_fingerprint),reserved().key);assert.throws(()=>receiptKey('youtube.yml',item.date,evidence.source_fingerprint));});
+test('reservation and unknown results block duplicate dispatch',()=>{assert.equal(receiptDecision(reserved()),'BLOCK');assert.equal(receiptDecision(transition(reserved(),'UNKNOWN')),'BLOCK');assert.equal(receiptDecision(null),'NEW');});
+test('confirmed run ID and validator evidence required',()=>{assert.throws(()=>transition(reserved(),'QUEUED'));const q=transition(reserved(),'QUEUED',{runId:123});assert.throws(()=>transition(q,'RUNNING',{runId:456}));assert.throws(()=>transition(q,'PASS'));assert.equal(transition(q,'PASS',{validator:{status:'PASS',result_commit:commit}}).status,'PASS');});
+test('only failed attempts can retry with history, bounded to three',()=>{const f=transition(reserved(),'FAIL');assert.equal(receiptDecision(f),'RETRY');const r=retryReceipt(f);assert.equal(r.attempt,2);assert.equal(r.previous_attempts.length,1);assert.throws(()=>retryReceipt(reserved()));assert.throws(()=>retryReceipt({...f,attempt:3}));});
+test('atomic create rejects duplicate reservation without overwrite',()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),'p2-receipt-'));try{const r=reserved(),file=saveReceipt(dir,r,{create:true});assert.throws(()=>saveReceipt(dir,r,{create:true}));assert.deepEqual(JSON.parse(fs.readFileSync(file)),r);saveReceipt(dir,transition(r,'UNKNOWN'));assert.equal(JSON.parse(fs.readFileSync(file)).status,'UNKNOWN');}finally{fs.rmSync(dir,{recursive:true,force:true})}});
