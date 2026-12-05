@@ -213,6 +213,7 @@ jobs:
           echo "- Missing semantic sources：$missing" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit refreshed facts
+        id: publish
         if: steps.readiness.outputs.ready == 'true'
         shell: bash
         run: |
@@ -230,10 +231,14 @@ jobs:
             git add -- "$f"
             if git diff --cached --quiet; then
               echo "Facts already current"
+              echo "result_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             git commit -m "analysis: refresh 5% AI facts ${d}"
-            if git push origin HEAD:main; then exit 0; fi
+            if git push origin HEAD:main; then
+              echo "result_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
 
             echo "Push conflict; rebuild from latest main before retry ${attempt}/5."
             git fetch origin main
@@ -245,6 +250,14 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Finalize receipt from committed Facts
+        if: success() && env.P2_RECEIPT_KEY != '' && steps.publish.outputs.result_commit != ''
+        env:
+          RESULT_COMMIT: ${{ steps.publish.outputs.result_commit }}
+          TARGET_DATE: ${{ steps.input.outputs.date }}
+        run: |
+          set -euo pipefail
+          node scripts/finalize_p2_facts_receipt.js "$P2_RECEIPT_KEY" "$TARGET_DATE" "$RESULT_COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
