@@ -1,6 +1,10 @@
 name: "[03 市場環境] P2 Completion Orchestrator"
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['[CI] P2 Completion Orchestrator']
+    types: [completed]
+    branches: [main]
   push:
     branches: [main]
     paths:
@@ -16,6 +20,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Verify isolated completion event
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            node -e 'const p=require(process.env.GITHUB_EVENT_PATH);const r=p.workflow_run;if(!r||r.head_branch!=="main"||r.head_repository?.full_name!==process.env.GITHUB_REPOSITORY||r.conclusion!=="success"||r.name!=="[CI] P2 Completion Orchestrator")throw Error("Unexpected upstream completion");console.log(JSON.stringify({event:"workflow_run",upstream_run_id:r.id,upstream_sha:r.head_sha,conclusion:r.conclusion}));'
+          fi
       - name: Checkout latest main
         uses: actions/checkout@v7
         with:
