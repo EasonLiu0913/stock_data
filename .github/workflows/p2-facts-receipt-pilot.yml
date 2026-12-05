@@ -1,0 +1,44 @@
+name: "[07 研究] P2 Facts Receipt Pilot"
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Explicit recent trading date YYYYMMDD'
+        required: true
+        type: string
+      enable_dispatch:
+        description: 'Opt in to one actual Facts dispatch; default PLAN-only'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: p2-completion-orchestrator
+  cancel-in-progress: false
+jobs:
+  pilot:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Test pilot and reconcile one Facts candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P2_TARGET_DATE: ${{ inputs.date }}
+          P2_ENABLE_DISPATCH: ${{ inputs.enable_dispatch }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          node --test tests/p2_facts_dispatch_pilot.test.js
+          node scripts/dispatch_p2_facts_pilot.js | tee -a "$GITHUB_STEP_SUMMARY"
