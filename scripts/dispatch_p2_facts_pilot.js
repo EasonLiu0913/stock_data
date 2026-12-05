@@ -4,7 +4,10 @@ const {plan,blockedByRuns}=require('./orchestrate_p2_completion');
 const {WORKFLOW}=require('./lib/p2_facts_source_guard');
 const {reserveNewCandidate,advanceReceipt,readReceipt,remoteHead}=require('./lib/p2_receipt_ledger');
 const git=args=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000}).trim();
-const gh=args=>execFileSync('gh',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000}).trim();
+const gh=args=>{
+ try{return execFileSync('gh',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:8*1024*1024}).trim();}
+ catch(error){throw Error('GitHub CLI failed: '+(error.code||error.status||'unknown')+'; inspect request status before retry');}
+};
 function parseDispatchResponse(raw){
  const response=JSON.parse(raw);
  const id=response.workflow_run_id;
@@ -18,7 +21,16 @@ function confirmRun(run,id,repository){
 function dispatchFacts(item,{repository,api=gh,reserve=reserveNewCandidate,advance=advanceReceipt,refresh=()=>{git(['fetch','origin','main']);return remoteHead(process.cwd())},read=readReceipt,now=()=>new Date(),log=console.log}={}){
  if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository||'')||item?.workflow!==WORKFLOW||item.field!=='date'||!/^20\d{6}$/.test(item.date)||! /^[a-f0-9]{64}$/.test(item.receipt_key||'')||item.sources?.length!==15)throw Error('Invalid Facts pilot candidate');
  const endpoint='repos/'+repository+'/actions/workflows/'+WORKFLOW;
- const inventory=JSON.parse(api(['api',endpoint+'/runs?branch=main&per_page=100']));
+ const inventory=JSON.parse(api(['api','--jq','{total_count,workflow_runs:[.workflow_runs[] | {id,status,created_at}]}',endpoint+'/runs?branch=main&per_page=100']));
+ if(!Number.isInteger(inventory.total_count)||inventory.total_count<0||!Array.isArray(inventory.workflow_runs)||inventory.workflow_runs.length!==Math.min(inventory.total_count,100))throw Error('Incomplete run inventory');
+ // A full page may hide older active runs. Query each active state separately.
+ if(inventory.total_count>100){
+   for(const status of ['queued','in_progress','waiting','requested','pending']){
+     const active=JSON.parse(api(['api','--jq','{total_count}',endpoint+'/runs?branch=main&status='+status+'&per_page=1']));
+     if(!Number.isInteger(active.total_count)||active.total_count<0)throw Error('Invalid active run inventory');
+     if(active.total_count>0)return {status:'SKIP_ACTIVE_OR_COOLDOWN'};
+   }
+ }
  if(blockedByRuns(inventory.workflow_runs,now().getTime()))return {status:'SKIP_ACTIVE_OR_COOLDOWN'};
  const reservation=reserve(item);
  log(JSON.stringify({status:'RESERVED',key:item.receipt_key,commit:reservation.reservation_commit}));
