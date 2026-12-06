@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "recovery-requests/daily-gainers/*.json"
+      - "recovery-requests/tpex-regression/*.json"
   workflow_dispatch:
     inputs:
       date:
@@ -48,6 +49,7 @@ jobs:
             data_fubon
             research_pending/daily-gainers-ai
             recovery-requests/daily-gainers
+            recovery-requests/tpex-regression
             scripts/verify_daily_gainers_official_numeric.js
           sparse-checkout-cone-mode: false
       - name: Discover missing files and safely dispatch date-matched repair workflows
@@ -65,12 +67,12 @@ jobs:
             # The Agent can push a date-scoped request through its GitHub connector.
             # Only an actual changed request triggers recovery, not workflow code changes.
             # Include head_commit and compare fallback; deleted-only requests are a no-op.
-            mapfile -t changed < <(jq -r '[.commits[]?, .head_commit?] | map(select(. != null)) | [.[] | (.added[]?, .modified[]?)] | unique[] | select(test("^recovery-requests/daily-gainers/20[0-9]{6}\\.json$"))' "$GITHUB_EVENT_PATH")
+            mapfile -t changed < <(jq -r '[.commits[]?, .head_commit?] | map(select(. != null)) | [.[] | (.added[]?, .modified[]?)] | unique[] | select(test("^recovery-requests/(daily-gainers|tpex-regression)/20[0-9]{6}\\.json$"))' "$GITHUB_EVENT_PATH")
             if [[ "${#changed[@]}" -eq 0 ]]; then
               before="$(jq -r '.before // empty' "$GITHUB_EVENT_PATH")"
               after="$(jq -r '.after // empty' "$GITHUB_EVENT_PATH")"
               if [[ -n "$before" && -n "$after" ]]; then
-                mapfile -t changed < <(gh api "repos/$GITHUB_REPOSITORY/compare/$before...$after" --jq '[.files[] | select(.status=="added" or .status=="modified") | .filename] | unique[] | select(test("^recovery-requests/daily-gainers/20[0-9]{6}\\.json$"))')
+                mapfile -t changed < <(gh api "repos/$GITHUB_REPOSITORY/compare/$before...$after" --jq '[.files[] | select(.status=="added" or .status=="modified") | .filename] | unique[] | select(test("^recovery-requests/(daily-gainers|tpex-regression)/20[0-9]{6}\\.json$"))')
               fi
             fi
             if [[ "${#changed[@]}" -eq 0 ]]; then
@@ -85,6 +87,9 @@ jobs:
             test -s "$request"
             jq -e --arg d "$TARGET" '.target_date==$d and .schema_version==1 and .mode=="missing_data_recovery" and (.reason|type=="string" and length>0)' "$request" >/dev/null
             MAX_DISPATCHES="$(jq -r '.max_dispatches // 2' "$request")"
+            if [[ "$request" == recovery-requests/tpex-regression/* ]]; then
+              jq -e '.maintenance_batch=="tpex_regression" and .max_dispatches==1' "$request" >/dev/null
+            fi
           fi
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]] && [[ "$TARGET" > "20261102" ]] || { echo "Bad/out-of-scope date" >&2; exit 1; }
           [[ "$MAX_DISPATCHES" == "1" || "$MAX_DISPATCHES" == "2" ]] || exit 1
