@@ -293,3 +293,33 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - 20261204 margin JSON blob 1da43f6f7fcc7798d1599332655226e4818607f2 仍為舊版，ratio 142.57595013944768，無 valuationPolicyVersion，缺價 1423/1439/1525/2431/6655/7732，共1942張。不可視為完整估值。
 - 下游初檢 verify_market_environment.js、generate_all_stock_predictions.js、generate_all_stock_predictions_v2.js 未見直接引用 maintenanceRatio；間接依賴及 Dashboard 未驗。官方替代估值證據尚缺，不填零或任意價格。
 - 本輪僅更新稽核紀錄，不修改交易資料、預測或 YouTube workflow，保留所有發布安全鎖。
+
+## 16. 第十三批正式回歸驗收（20261204）
+
+| ID | 本輪狀態 | 證據／限制 |
+|---|---|---|
+| P0-01 | UNVERIFIED | 3714 official independent check pending |
+| P0-02 | PARTIAL | 15/15 tests PASS, recalculation and push PASS; six unresolved valuations |
+| P0-03 | CARRIED | prior acceptance not rechecked |
+| P0-04 | CARRIED | prior acceptance not rechecked |
+| P0-05 | CARRIED | prior acceptance not rechecked |
+| P0-06 | IN_PROGRESS | 47676613495; data acceptance pending |
+| P0-07 | CARRIED | prior acceptance not rechecked |
+| P0-08 | CARRIED | prior acceptance not rechecked |
+| P0-09 | PARTIAL | 9 SMA unresolved |
+| P0-10 | CARRIED | prior acceptance not rechecked |
+| P1-01 | CARRIED | prior acceptance not rechecked |
+| P1-02 | UNVERIFIED | source revisions pending |
+| P1-03 | CARRIED | prior acceptance not rechecked |
+| P1-04 | CARRIED | prior acceptance not rechecked |
+| P2-01 | UNVERIFIED | PIT evidence incomplete |
+| P2-02 | BLOCKED | prediction_allowed=false |
+| P2-03 | BLOCKED | prediction_allowed=false |
+| P2-04 | BLOCKED | original evidence incomplete |
+| P2-05 | UNVERIFIED | not rechecked |
+| P2-06 | UNVERIFIED | not rechecked |
+| P2-07 | UNVERIFIED | not rechecked |
+
+- Run 47682449298 / job 146186425414：15/15 tests PASS，重算及 push PASS，最後品質 gate 如預期 FAILED（PARTIAL: unresolved valuation）。
+- 正式資料 commit cb6bc141afff73ab00c11b23381ecdc6200957fc，blob 663c5476199e52cd3f8102fa5c220107c6add05d；maintenanceRatio=null，numerator=null，observedNumeratorSubtotal=623029983770，denominator=436981120000，valuationPolicyVersion=article54-evidence-v1，六檔共1942張未估值。
+- 前批10/21為歷史接續基準，非本輪重新驗收；表內九項 CARRIED 不含仍待3714複核的P0-01。本輪不新增資料 PASS。保持 PIT false 及所有 YouTube 安全鎖。
