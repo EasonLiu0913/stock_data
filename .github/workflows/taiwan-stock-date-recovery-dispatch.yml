@@ -191,6 +191,17 @@ jobs:
               fi
               echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
               exit 0
+            elif [[ "$maintenance" == "pit_audit" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              workflow="audit-historical-prediction-pit.yml"
+              active="$(gh api "repos/$repo/actions/workflows/$workflow/runs?per_page=30" | jq '[.workflow_runs[] | select(.status!="completed")] | length')"
+              if (( active == 0 )); then
+                gh workflow run "$workflow" --ref main -f forecast_date="$TARGET"
+                echo "DISPATCHED $workflow forecast_date=$TARGET" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "RUNNING $workflow; no duplicate audit" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              exit 0
             elif [[ "$maintenance" == "news_margin" ]]; then
               [[ "$TARGET" < "$today" ]] || exit 1
               dispatch_missing "data_market_news/$TARGET/market_news.json" "crawl-market-news.yml"
