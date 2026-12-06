@@ -44,6 +44,7 @@ jobs:
             data_twse_dealers
             data_twse_margin_balance
             data_fubon_broker_details
+            data_fubon_brokers_trade
             data_fubon
             research_pending/daily-gainers-ai
             recovery-requests/daily-gainers
@@ -124,7 +125,7 @@ jobs:
               crawl-twse-institutional-summaries.yml) cutoff=1730 ;;
               crawl-twse-institutional-investors.yml) cutoff=1830 ;;
               crawl-twse-margin-balance.yml|crawl-tpex-daily-market-data.yml) cutoff=2130 ;;
-              crawl-fubon-broker-details.yml) cutoff=1700 ;;
+              crawl-fubon-broker-details.yml|crawl-fubon-brokers-trade.yml|crawl-institutional.yml|crawl-rankings.yml) cutoff=1700 ;;
               crawl-taifex-major-institutional-traders-futures-contracts.yml|crawl-taifex-major-institutional-traders-futures-options.yml) cutoff=1830 ;;
             esac
             if [[ "$TARGET" == "$today" ]] && (( 10#$hhmm < cutoff )); then
@@ -180,6 +181,15 @@ jobs:
           dispatch_missing "data_tpex_margin_balance/${TARGET}_tpex_margin_balance.json" "crawl-tpex-daily-market-data.yml"
           dispatch_missing "data_taifex_major_institutional_traders_futures_contracts/${TARGET}_taifex_major_institutional_traders_futures_contracts.json" "crawl-taifex-major-institutional-traders-futures-contracts.yml"
           dispatch_missing "data_taifex_major_institutional_traders_futures_options/${TARGET}_taifex_major_institutional_traders_futures_options.csv" "crawl-taifex-major-institutional-traders-futures-options.yml"
+          # Closed-date Fubon recovery; one request per workflow, existing checkpoints retained.
+          dispatch_missing "data_fubon/fubon_${TARGET}_上市主力買超1日排行.csv" "crawl-rankings.yml"
+          dispatch_missing "data_fubon/fubon_${TARGET}_institutional_status.json" "crawl-institutional.yml"
+          # Broker directory presence alone is not completion; only auto-dispatch a wholly absent date.
+          if [[ ! -d "data_fubon_brokers_trade/$TARGET" ]]; then
+            dispatch_missing "data_fubon_brokers_trade/$TARGET/.recovery-placeholder" "crawl-fubon-brokers-trade.yml"
+          else
+            echo "REVIEW_BROKER_CHECKPOINT $TARGET" >> "$GITHUB_STEP_SUMMARY"
+          fi
           # Official numeric evidence is a date-level audit, not a missing source crawl.
           # Only dispatch after required stored inputs exist; never treat file existence as PASS.
           receipt="data_daily_gain_over_5/verification/official-numeric/$TARGET.json"
