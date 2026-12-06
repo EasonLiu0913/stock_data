@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {sourceFingerprint,receiptKey,createReceipt,saveReceipt}=require('../scripts/lib/p2_dispatch_receipt');
-const {ROOT,readReceipt,inspectCandidate,receiptPath,remoteHead,reserveNewCandidate,advanceReceipt}=require('../scripts/lib/p2_receipt_ledger');
+const {ROOT,readReceipt,inspectCandidate,receiptPath,remoteHead,reserveNewCandidate,reserveFailedCandidate,advanceReceipt}=require('../scripts/lib/p2_receipt_ledger');
 function fixture(fn){
  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'p2-ledger-'));
  const git=args=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
@@ -101,4 +101,22 @@ test('ambiguous dispatch can be recorded UNKNOWN and blocks new reservations',()
  git(['pull','--ff-only','origin','main']);
  assert.equal(inspectCandidate(build(),{cwd}).receipt_decision,'BLOCK');
  assert.equal(u.record.dispatch_run_id,null);
+}));
+
+test('confirmed FAIL retry preserves history and uses exact main CAS',()=>remoteFixture(({cwd,git,build})=>{
+ const item=build(),r=reserveNewCandidate(item,{cwd});
+ const q=advanceReceipt(item.receipt_key,r.reservation_commit,'QUEUED',{cwd,runId:123});
+ const proof={status:'FAIL',validator:'p2-facts-run-failure-v1',run_id:'123',run_attempt:1,conclusion:'failure'};
+ advanceReceipt(item.receipt_key,q.ledger_commit,'FAIL',{cwd,validator:proof});
+ git(['pull','--ff-only','origin','main']);
+ const next=build();assert.throws(()=>reserveFailedCandidate(next,{cwd,failure:{...proof,run_attempt:2}}),/Confirmed failure evidence/);
+ const retry=reserveFailedCandidate(next,{cwd,failure:proof});
+ assert.equal(retry.record.attempt,2);assert.equal(retry.record.status,'RESERVED');assert.equal(retry.record.dispatch_run_id,null);
+ assert.equal(retry.record.previous_attempts[0].run_id,123);
+ assert.equal(remoteHead(cwd),retry.reservation_commit);
+ assert.throws(()=>reserveFailedCandidate(next,{cwd,failure:proof}),/Remote main changed/);
+}));
+test('UNKNOWN cannot obtain retry reservation',()=>remoteFixture(({cwd,git,build})=>{
+ const item=build(),r=reserveNewCandidate(item,{cwd});advanceReceipt(item.receipt_key,r.reservation_commit,'UNKNOWN',{cwd});git(['pull','--ff-only','origin','main']);
+ assert.throws(()=>reserveFailedCandidate(build(),{cwd}),/not eligible/);
 }));

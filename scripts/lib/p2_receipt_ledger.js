@@ -3,7 +3,7 @@ const {execFileSync}=require('node:child_process');
 const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
-const {receiptKey,createReceipt,receiptDecision,sourceFingerprint,transition}=require('./p2_dispatch_receipt');
+const {receiptKey,createReceipt,receiptDecision,sourceFingerprint,transition,retryReceipt}=require('./p2_dispatch_receipt');
 const ROOT='ops/p2-dispatch-receipts';
 const hex=/^[a-f0-9]{40}$/;
 function git(args,cwd){return execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()}
@@ -44,6 +44,20 @@ function reserveNewCandidate(item,{cwd=process.cwd(),now=new Date()}={}){
   const commit=writeReceiptCommit(record,expected,{cwd});
   return {record,reservation_commit:commit,expected_parent:expected};
 }
+// Retry only a confirmed failed Facts receipt, retaining the exact source identity.
+function reserveFailedCandidate(item,{cwd=process.cwd(),now=new Date(),failure}={}){
+ const expected=item.source_commit,decision=inspectCandidate(item,{cwd});
+ if(item.workflow!=='analyze-daily-gainers-margin-flow-2200.yml'||decision.receipt_decision!=='RETRY')throw Error('Receipt not eligible for retry');
+ if(remoteHead(cwd)!==expected)throw Error('Remote main changed; replan required');
+ const record=readReceipt(item.receipt_key,expected,{cwd});
+ const proof=record.validator_result;
+ if(!proof||proof.status!=='FAIL'||proof.validator!=='p2-facts-run-failure-v1'||!['failure','timed_out'].includes(proof.conclusion)||!Number.isInteger(proof.run_attempt)||proof.run_attempt<1||! /^[1-9]\d*$/.test(String(record.dispatch_run_id??''))||String(proof.run_id)!==String(record.dispatch_run_id)||JSON.stringify(proof)!==JSON.stringify(failure))throw Error('Confirmed failure evidence required');
+ const actual=sourceFingerprint(item.sources.map(s=>s.path),expected,{git:args=>git(args,cwd)});
+ if(actual.source_fingerprint!==record.source_fingerprint||JSON.stringify(actual.sources)!==JSON.stringify(record.sources)||JSON.stringify(actual.sources)!==JSON.stringify(item.sources))throw Error('Retry source evidence differs');
+ const next={...retryReceipt(record,now),source_commit:expected};
+ const commit=writeReceiptCommit(next,expected,{cwd});
+ return {record:next,reservation_commit:commit,expected_parent:expected};
+}
 // Internal one-file fast-forward writer; callers validate expected state first.
 function writeReceiptCommit(record,expected,{cwd}){
   const file=receiptPath(record.key);
@@ -80,4 +94,4 @@ function advanceReceipt(key,expected,status,{cwd=process.cwd(),runId,validator,n
   const commit=writeReceiptCommit(next,expected,{cwd});
   return {record:next,ledger_commit:commit,expected_parent:expected};
 }
-module.exports={ROOT,receiptPath,readReceipt,inspectCandidate,remoteHead,reserveNewCandidate,advanceReceipt};
+module.exports={ROOT,receiptPath,readReceipt,inspectCandidate,remoteHead,reserveNewCandidate,reserveFailedCandidate,advanceReceipt};

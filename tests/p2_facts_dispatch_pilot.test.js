@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts,observeReceipt,observeFactsLedger}=require('../scripts/dispatch_p2_facts_pilot');
+const {parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts,observeReceipt,observeFactsLedger,recoverFactsReceipt,failureEvidence}=require('../scripts/dispatch_p2_facts_pilot');
 const workflow='analyze-daily-gainers-margin-flow-2200.yml',repository='owner/repo';
 const item={workflow,field:'date',date:'20261203',receipt_key:'a'.repeat(64),sources:Array(15).fill({})};
 const run={id:123,event:'workflow_dispatch',head_branch:'main',path:'.github/workflows/'+workflow,head_repository:{full_name:repository}};
@@ -79,4 +79,32 @@ test('ledger observation includes receipts absent from current candidate plan',(
  const result=observeFactsLedger({head,list:()=>[key+'.json'],read:(k,h)=>{assert.equal(k,key);assert.equal(h,head);return receipt('PASS')},log:s=>logs.push(JSON.parse(s))});
  assert.equal(result.receipt_count,1);assert.equal(logs[0].ledger_status,'PASS');
  assert.throws(()=>observeFactsLedger({head,list:()=>['invalid.json']}),/Unexpected receipt/);
+});
+
+const recoveryKey='a'.repeat(64), recoveryHead='b'.repeat(40);
+const failedRun={...run,status:'completed',conclusion:'failure',run_attempt:1};
+const recoveryOpts=(r,extra={})=>({repository,refresh:()=>recoveryHead,read:()=>r,api:()=>JSON.stringify(failedRun),advance:()=>{throw Error('unexpected write')},send:()=>{throw Error('unexpected POST')},...extra});
+test('explicit recovery records only exact bound failure with evidence',()=>{
+ const r=receipt('QUEUED');const opts=recoveryOpts(r,{advance:(key,head,status,o)=>{assert.equal(key,recoveryKey);assert.equal(head,recoveryHead);assert.equal(status,'FAIL');assert.equal(o.validator.run_id,'123');return {record:{status}}}});
+ assert.equal(recoverFactsReceipt(recoveryKey,opts).status,'FAIL');
+});
+test('explicit recovery records running but never fabricates PASS',()=>{
+ const r=receipt('QUEUED');
+ assert.equal(recoverFactsReceipt(recoveryKey,recoveryOpts(r,{api:()=>JSON.stringify({...run,status:'in_progress'}),advance:(k,h,s)=>({record:{status:s}})})).status,'RUNNING');
+ assert.equal(recoverFactsReceipt(recoveryKey,recoveryOpts(r,{api:()=>JSON.stringify({...run,status:'completed',conclusion:'success'})})).status,'NO_SAFE_STATE_CHANGE');
+});
+test('unknown and PASS stay blocked even with explicit retry',()=>{
+ for(const state of ['UNKNOWN','PASS'])assert.equal(recoverFactsReceipt(recoveryKey,recoveryOpts(receipt(state),{retry:true})).status,'RECOVERY_BLOCKED');
+});
+test('retry requires unchanged confirmed failure and current candidate',()=>{
+ const r={...receipt('FAIL'),attempt:1};r.validator_result=failureEvidence(r,failedRun);
+ const item={workflow,receipt_key:recoveryKey,source_commit:recoveryHead};
+ assert.equal(recoverFactsReceipt(recoveryKey,recoveryOpts(r,{retry:true,makePlan:()=>[]})).status,'RETRY_NOT_ELIGIBLE');
+ assert.throws(()=>recoverFactsReceipt(recoveryKey,recoveryOpts(r,{retry:true,api:()=>JSON.stringify({...failedRun,run_attempt:2})})),/Failure evidence changed/);
+ assert.throws(()=>recoverFactsReceipt(recoveryKey,recoveryOpts({...r,attempt:3},{retry:true})),/attempt limit/);
+ const res=recoverFactsReceipt(recoveryKey,recoveryOpts(r,{retry:true,makePlan:()=>[item],reserveRetry:(x,o)=>{assert.equal(x,item);assert.deepEqual(o.failure,r.validator_result);return {ok:true}},send:(x,o)=>o.reserve(x)}));
+ assert.equal(res.ok,true);
+});
+test('cancelled and unknown run conclusions are not retryable failure evidence',()=>{
+ for(const conclusion of ['cancelled','neutral',null])assert.throws(()=>failureEvidence(receipt('QUEUED'),{...failedRun,conclusion}),/Confirmed failed run/);
 });

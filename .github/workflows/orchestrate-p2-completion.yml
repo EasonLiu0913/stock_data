@@ -6,6 +6,15 @@ on:
         description: 'Explicitly enable one Receipt-backed Facts dispatch; default PLAN-only'
         type: boolean
         default: false
+      recovery_receipt_key:
+        description: 'Optional exact Facts receipt key for maintenance instead of new dispatch'
+        type: string
+        required: false
+        default: ''
+      retry_failed_receipt:
+        description: 'Explicit retry of confirmed FAIL; requires recovery key and enable_facts_dispatch'
+        type: boolean
+        default: false
   workflow_run:
     workflows: ['[CI] P2 Completion Orchestrator']
     types: [completed]
@@ -83,9 +92,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - name: Replan and dispatch at most one new Facts receipt
+      - name: Replan and dispatch or recover one Facts receipt
         env:
           GH_TOKEN: ${{ github.token }}
+          RECOVERY_KEY: ${{ inputs.recovery_receipt_key }}
+          RETRY_FAILED: ${{ inputs.retry_failed_receipt }}
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
@@ -95,6 +106,8 @@ jobs:
           node --test tests/orchestrate_p2_completion.test.js tests/p2_dispatch_receipt.test.js tests/p2_receipt_ledger.test.js tests/p2_facts_source_guard.test.js tests/p2_facts_dispatch_pilot.test.js tests/p2_facts_result.test.js
           node - <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
           const {plan}=require('./scripts/orchestrate_p2_completion');
-          const {reconcileFacts}=require('./scripts/dispatch_p2_facts_pilot');
-          console.log(JSON.stringify(reconcileFacts(plan(),{enabled:true,repository:process.env.GITHUB_REPOSITORY})));
+          const {reconcileFacts,recoverFactsReceipt}=require('./scripts/dispatch_p2_facts_pilot');
+          const repository=process.env.GITHUB_REPOSITORY,key=process.env.RECOVERY_KEY,retry=process.env.RETRY_FAILED==='true';
+          if(retry&&!key)throw Error('Explicit recovery key required for retry');
+          console.log(JSON.stringify(key?recoverFactsReceipt(key,{repository,retry}):reconcileFacts(plan(),{enabled:true,repository})));
           NODE
