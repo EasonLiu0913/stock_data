@@ -260,3 +260,36 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - b3786511b19f1048b5005b7097c9b88aa72bccbf：Article54-inspired evidence-gated valuation；b98199ccec46f2c7dda974b5a4b890ec618e0a2a：15 tests；f13126f02e69a9ffae7589aa611f88401911f076：正式 workflow 整合測試、日期證據檔、品質 gate；098c09134a600a9197a44030fe13d2c2953c5d77：重新計算請求，Recovery 47682065714 RUNNING。
 - 15 tests 尚未取得實際執行結果；6檔官方替代估值尚未取得。GitHub code search maintenanceRatio / twse_margin_maintenance / marginMaintenance 無結果，不能確認全下游 null 相容性。不得將最後揭示價直接作為法規估值；證據檔需獨立查證。
 - 接續取得子 Run、測試 log、重算資料 commit，驗證下游、SMA、3714、券商交易、risk 與 PIT；保留所有 YouTube 安全鎖。
+
+## 15. 第十二批接續紀錄（20261204）
+
+前批10/21僅供接續，本輪未新增資料 PASS。
+
+| ID | 本輪狀態 | 證據／限制 |
+|---|---|---|
+| P0-01 | UNVERIFIED | 3714 official independent check pending |
+| P0-02 | RUNNING | 47682449298 / 146186425414 checkout; old ratio 142.57595013944768 with 6 missing prices |
+| P0-03 | UNVERIFIED | prior evidence not rechecked |
+| P0-04 | UNVERIFIED | prior evidence not rechecked |
+| P0-05 | UNVERIFIED | prior evidence not rechecked |
+| P0-06 | RUNNING | 47676613495 / 146167780602 |
+| P0-07 | UNVERIFIED | prior evidence not rechecked |
+| P0-08 | UNVERIFIED | prior evidence not rechecked |
+| P0-09 | PARTIAL | 9 unresolved SMA |
+| P0-10 | UNVERIFIED | prior evidence not rechecked |
+| P1-01 | UNVERIFIED | prior evidence not rechecked |
+| P1-02 | UNVERIFIED | source version verification pending |
+| P1-03 | UNVERIFIED | prior evidence not rechecked |
+| P1-04 | UNVERIFIED | prior evidence not rechecked |
+| P2-01 | UNVERIFIED | PIT source evidence incomplete |
+| P2-02 | BLOCKED | prediction_allowed=false from prior PIT |
+| P2-03 | BLOCKED | same |
+| P2-04 | BLOCKED | original evidence incomplete |
+| P2-05 | UNVERIFIED | not rechecked |
+| P2-06 | UNVERIFIED | not rechecked |
+| P2-07 | UNVERIFIED | not rechecked |
+
+- Recovery 47682065714 SUCCESS，正式子 Run 47682449298 / 146186425414 RUNNING，checkout 尚未完成；15 tests、重算及資料 commit 尚無結果。不得重複派送。
+- 20261204 margin JSON blob 1da43f6f7fcc7798d1599332655226e4818607f2 仍為舊版，ratio 142.57595013944768，無 valuationPolicyVersion，缺價 1423/1439/1525/2431/6655/7732，共1942張。不可視為完整估值。
+- 下游初檢 verify_market_environment.js、generate_all_stock_predictions.js、generate_all_stock_predictions_v2.js 未見直接引用 maintenanceRatio；間接依賴及 Dashboard 未驗。官方替代估值證據尚缺，不填零或任意價格。
+- 本輪僅更新稽核紀錄，不修改交易資料、預測或 YouTube workflow，保留所有發布安全鎖。
