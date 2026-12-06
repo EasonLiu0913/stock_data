@@ -228,3 +228,35 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - b39c4a6c7078533676f36dc7395ab9984f553136：缺少納入估值之融資部位價格時，正式 numerator/maintenanceRatio=null，保留 observedNumeratorSubtotal；尚未執行新程式回歸或重算。不得將未驗證價格作正式收盤價。
 - risk blob f4df606c63fa2d5fab847c9a3fbc13d0d5733462，news blob ad7ad0da4a20f8cb1ff0320fe527dca50b4d8d21，external blob 19bd9dffbbac88f480a47bf7fe0702960a81393c；事後快照不得用於開盤前預測。
 - 接續：驗證新程式及下游 null 相容性、正式估值規則、3714官方餘額、SMA上市狀態、券商交易、風險來源版本及PIT。保留全部 YouTube 安全鎖，未觸發上傳。
+
+## 14. 第十一批實作接續紀錄（20261204）
+
+前批10/21僅供接續；本輪不新增資料 PASS。
+
+| ID | 本輪狀態 | 證據／限制 |
+|---|---|---|
+| P0-01 | UNVERIFIED | 3714 repository 9360 lots; independent official check pending |
+| P0-02 | RUNNING | Recovery 47682065714; 6 valuations unresolved; tests pending |
+| P0-03 | UNVERIFIED | prior evidence not rechecked |
+| P0-04 | UNVERIFIED | prior evidence not rechecked |
+| P0-05 | UNVERIFIED | prior evidence not rechecked |
+| P0-06 | RUNNING | 47676613495 |
+| P0-07 | UNVERIFIED | prior evidence not rechecked |
+| P0-08 | UNVERIFIED | prior evidence not rechecked |
+| P0-09 | PARTIAL | 9 failedList securities unresolved |
+| P0-10 | UNVERIFIED | prior evidence not rechecked |
+| P1-01 | UNVERIFIED | prior evidence not rechecked |
+| P1-02 | UNVERIFIED | risk snapshot source revisions not certified |
+| P1-03 | UNVERIFIED | prior evidence not rechecked |
+| P1-04 | UNVERIFIED | prior evidence not rechecked |
+| P2-01 | UNVERIFIED | PIT evidence incomplete |
+| P2-02 | BLOCKED | prediction_allowed=false |
+| P2-03 | BLOCKED | prediction_allowed=false |
+| P2-04 | BLOCKED | original prediction evidence incomplete |
+| P2-05 | UNVERIFIED | not rechecked |
+| P2-06 | UNVERIFIED | not rechecked |
+| P2-07 | UNVERIFIED | not rechecked |
+
+- b3786511b19f1048b5005b7097c9b88aa72bccbf：Article54-inspired evidence-gated valuation；b98199ccec46f2c7dda974b5a4b890ec618e0a2a：15 tests；f13126f02e69a9ffae7589aa611f88401911f076：正式 workflow 整合測試、日期證據檔、品質 gate；098c09134a600a9197a44030fe13d2c2953c5d77：重新計算請求，Recovery 47682065714 RUNNING。
+- 15 tests 尚未取得實際執行結果；6檔官方替代估值尚未取得。GitHub code search maintenanceRatio / twse_margin_maintenance / marginMaintenance 無結果，不能確認全下游 null 相容性。不得將最後揭示價直接作為法規估值；證據檔需獨立查證。
+- 接續取得子 Run、測試 log、重算資料 commit，驗證下游、SMA、3714、券商交易、risk 與 PIT；保留所有 YouTube 安全鎖。
