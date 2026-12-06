@@ -162,3 +162,35 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 未達條件時保留真實進度與原因，不提前宣告全部完成。
 
 收到指定日期後直接依本規範執行檢查及授權範圍內的修復。
+
+## 12. 第九批增量稽核紀錄｜2026-12-07（20261204）
+
+不替代永久規範；前批10/21僅為接續基準，本輪未新增 PASS。未重驗不代表前批失效。
+
+| ID | 本輪狀態 | 證據／限制 |
+|---|---|---|
+| P0-01 | UNVERIFIED | 3714 CSV 9061+784-482-3=9360 張；未獨立核對 TWSE |
+| P0-02 | PARTIAL | 1423,1439,1525,2431,6655,7732 缺價 |
+| P0-03 | UNVERIFIED | 本輪未重驗 |
+| P0-04 | UNVERIFIED | 本輪未重驗 |
+| P0-05 | UNVERIFIED | 本輪未重驗 |
+| P0-06 | RUNNING | 47676613495 / 146167780602；初始化9步 PASS，爬取中 |
+| P0-07 | UNVERIFIED | 本輪未重驗 |
+| P0-08 | UNVERIFIED | 本輪未重驗 |
+| P0-09 | PARTIAL | 0053,00421A,00422A,00423A,00425A,009830,009834,009835,2431 |
+| P0-10 | UNVERIFIED | 本輪未重驗 |
+| P1-01 | UNVERIFIED | 發布時點未重驗 |
+| P1-02 | UNVERIFIED | 94 articles，risk 60，FINAL與來源版本未驗 |
+| P1-03 | UNVERIFIED | 本輪未重驗 |
+| P1-04 | UNVERIFIED | 本輪未重驗 |
+| P2-01 | UNVERIFIED | cutoff 前 environment blob 缺失 |
+| P2-02 | BLOCKED | prediction_allowed=false |
+| P2-03 | BLOCKED | prediction_allowed=false |
+| P2-04 | BLOCKED | 不得冒充原始預測 |
+| P2-05 | UNVERIFIED | 本輪未重驗 |
+| P2-06 | UNVERIFIED | 本輪未重驗 |
+| P2-07 | UNVERIFIED | 本輪未重驗 |
+
+- PIT 47678803460 / 146174758627：forecast=20261204、base=20261203、cutoff=2026-12-04 09:00 Asia/Taipei；UNVERIFIED、prediction_allowed=false；No pre-cutoff news blob；artifact 0。14 candidates: unchanged 4, changed 1, missing 3, unverified 6。anchor 864fa6fb1005eefb7d8453509c62cfa8699d010c。
+- f3abbd3ca12fac774177216f41267d394e8157d1 修正失敗證據保存；e01fdd16031f5602999b518ef5ddf35911577bf3 觸發 Recovery 47680513884 / 146180225942 RUNNING；勿重複派送。
+- 接續查正式子 Run、artifact、官方交易狀態、估值規則、3714 官方餘額、risk FINAL 與來源 SHA。不得填零或偽造歷史快照。本輪未修改交易資料、預測或 YouTube workflow；保留所有上傳安全鎖。
