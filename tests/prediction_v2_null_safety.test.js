@@ -1,0 +1,12 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {optionalNumber,isOverextended,relativeStrengthAdjustment,transformPrediction}=require('../scripts/generate_all_stock_predictions_v2');
+test('missing values never become zero',()=>{for(const v of [null,undefined,'',' ',false,[],{},NaN,Infinity]) assert.equal(optionalNumber(v),null);});
+test('real zero remains valid',()=>{assert.equal(optionalNumber(0),0);assert.equal(optionalNumber('0'),0);});
+test('missing RSI is not oversold',()=>assert.equal(isOverextended({rsi14:null,gap_sma20:null},-1),false));
+test('real zero RSI is oversold',()=>assert.equal(isOverextended({rsi14:0},-1),true));
+test('missing relative strength has missing bucket',()=>assert.equal(relativeStrengthAdjustment({relative_strength:null}).bucket,'missing'));
+test('missing V1 score fails closed',()=>assert.throws(()=>transformPrediction({stock_code:'2330',direction_score:null}),/Missing or invalid V1/));
+test('missing risk withholds final direction',()=>{const p=transformPrediction({stock_code:'2330',forecast_date:'2026-12-04',direction_score:6,combined_risk_score:null,features:{relative_strength:null}});assert.equal(p.final_direction_label,null);assert.equal(p.experimental_v2.relative_strength_bucket,'missing');});
+test('valid low risk preserves label',()=>{const p=transformPrediction({stock_code:'2330',forecast_date:'2026-12-04',direction_score:6,combined_risk_score:0,features:{}});assert.equal(p.final_direction_label,'偏多');});
