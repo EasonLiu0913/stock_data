@@ -45,8 +45,26 @@ jobs:
           node --test tests/sma_suspension_policy.test.js tests/market_environment_null_safety.test.js tests/prediction_v2_null_safety.test.js tests/generate_all_stock_predictions_v2.test.js tests/v2_prediction_contract.test.js tests/generate_prediction_version_ui.test.js | tee regression.log
       - name: Preserve regression logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: data-quality-regression-${{ github.run_id }}
           path: regression.log
           if-no-files-found: warn
+
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
+
