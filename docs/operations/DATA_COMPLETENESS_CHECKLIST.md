@@ -194,3 +194,37 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - PIT 47678803460 / 146174758627：forecast=20261204、base=20261203、cutoff=2026-12-04 09:00 Asia/Taipei；UNVERIFIED、prediction_allowed=false；No pre-cutoff news blob；artifact 0。14 candidates: unchanged 4, changed 1, missing 3, unverified 6。anchor 864fa6fb1005eefb7d8453509c62cfa8699d010c。
 - f3abbd3ca12fac774177216f41267d394e8157d1 修正失敗證據保存；e01fdd16031f5602999b518ef5ddf35911577bf3 觸發 Recovery 47680513884 / 146180225942 RUNNING；勿重複派送。
 - 接續查正式子 Run、artifact、官方交易狀態、估值規則、3714 官方餘額、risk FINAL 與來源 SHA。不得填零或偽造歷史快照。本輪未修改交易資料、預測或 YouTube workflow；保留所有上傳安全鎖。
+
+## 13. 第十批增量稽核｜2026-12-07（20261204）
+
+前批10/21僅為接續基準；本輪無新增正式 PASS。
+
+| ID | 本輪狀態 | 證據／限制 |
+|---|---|---|
+| P0-01 | UNVERIFIED | 3714 CSV 9360 張；TWSE MI_MARGN 原始回應無法取得 |
+| P0-02 | PARTIAL | 官方 MI_INDEX 5 檔收盤 --，2431 無列；修正 b39c4a6，待回歸 |
+| P0-03 | UNVERIFIED | 本輪未重驗 |
+| P0-04 | UNVERIFIED | 本輪未重驗 |
+| P0-05 | UNVERIFIED | 本輪未重驗 |
+| P0-06 | RUNNING | 47676613495，尚無 artifact |
+| P0-07 | UNVERIFIED | 本輪未重驗 |
+| P0-08 | UNVERIFIED | 本輪未重驗 |
+| P0-09 | PARTIAL | 009834=15.30、009835=15.22；其餘7檔官方報表未找到，不推斷停牌 |
+| P0-10 | UNVERIFIED | 本輪未重驗 |
+| P1-01 | UNVERIFIED | 94 articles；歷史回填 |
+| P1-02 | UNVERIFIED | risk 60，94 articles；未驗來源版本 |
+| P1-03 | UNVERIFIED | 12/04 external final 5/5，其他日期未重驗 |
+| P1-04 | UNVERIFIED | 本輪未重驗 |
+| P2-01 | UNVERIFIED | 無 cutoff 前 environment blob |
+| P2-02 | BLOCKED | 正式 artifact prediction_allowed=false |
+| P2-03 | BLOCKED | 同上 |
+| P2-04 | BLOCKED | 不得冒充原始預測 |
+| P2-05 | UNVERIFIED | 本輪未重驗 |
+| P2-06 | UNVERIFIED | 本輪未重驗 |
+| P2-07 | UNVERIFIED | 本輪未重驗 |
+
+- PIT 47680989997 / 146181748832：44/44 tests PASS，job FAILED；artifact 16000368534 已下載解壓且 SHA256 e5ca37652a12012858e3e32e74a90846c8d3ad1ef085b773efb8434826fc8b7b 一致。inventory UNVERIFIED、prediction_allowed=false；error No pre-cutoff news blob。證據保存修復通過，不解除預測 gate。
+- 官方行情：https://www.twse.com.tw/exchangeReport/MI_INDEX?date=20261204&response=html&type=ALLBUT0999 。1423=21股、1525=1股，1439/6655/7732=0股，均無收盤價；2431無列。0053、00421A、00422A、00423A、00425A、009830、2431 未找到行情列，需查正式交易狀態。
+- b39c4a6c7078533676f36dc7395ab9984f553136：缺少納入估值之融資部位價格時，正式 numerator/maintenanceRatio=null，保留 observedNumeratorSubtotal；尚未執行新程式回歸或重算。不得將未驗證價格作正式收盤價。
+- risk blob f4df606c63fa2d5fab847c9a3fbc13d0d5733462，news blob ad7ad0da4a20f8cb1ff0320fe527dca50b4d8d21，external blob 19bd9dffbbac88f480a47bf7fe0702960a81393c；事後快照不得用於開盤前預測。
+- 接續：驗證新程式及下游 null 相容性、正式估值規則、3714官方餘額、SMA上市狀態、券商交易、風險來源版本及PIT。保留全部 YouTube 安全鎖，未觸發上傳。
