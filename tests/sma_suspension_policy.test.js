@@ -13,3 +13,17 @@ test('wrong code remains retryable',()=>assert.equal(classify(item,date,payload(
 test('unverified evidence remains retryable',()=>assert.equal(classify(item,date,payload({...entry,verified:false})),null));
 test('unofficial domain remains retryable',()=>assert.equal(classify(item,date,payload({...entry,source:'https://twse.com.tw.example.org'})),null));
 test('other status remains retryable',()=>assert.equal(classify(item,date,payload({...entry,status:'NO_CLOSE'})),null));
+
+const {classifyListingRetry: listing} = require('../scripts/sma_suspension_policy');
+const newItem={stock:'009834',error:'缺少必要欄位: SMA*'};
+const newEntry={code:'009834',verified:true,market:'TWSE',listingDate:'20261201',source:'https://isin.twse.com.tw/isin/e_single_main.jsp'};
+const listingPayload=(e,d=date)=>({date:d,securities:{'009834':e}});
+test('four calendar days bound SMA5 history',()=>assert.equal(listing(newItem,date,listingPayload(newEntry)).maxSessions,4));
+test('future listing classified separately',()=>assert.equal(listing(newItem,date,listingPayload({...newEntry,listingDate:'20261207'})).status,'NOT_YET_LISTED'));
+test('five calendar days not sufficient evidence to skip',()=>assert.equal(listing(newItem,'20261205',listingPayload(newEntry,'20261205')),null));
+test('missing OHLCV remains retryable',()=>assert.equal(listing({...newItem,error:'缺少必要欄位: Price, SMA*'},date,listingPayload(newEntry)),null));
+test('invalid listing date rejected',()=>assert.equal(listing(newItem,date,listingPayload({...newEntry,listingDate:'20261131'})),null));
+test('unverified listing rejected',()=>assert.equal(listing(newItem,date,listingPayload({...newEntry,verified:false})),null));
+test('wrong market rejected',()=>assert.equal(listing(newItem,date,listingPayload({...newEntry,market:'TPEx'})),null));
+test('wrong evidence date rejected',()=>assert.equal(listing(newItem,date,listingPayload(newEntry,'20261203')),null));
+test('nonofficial listing URL rejected',()=>assert.equal(listing(newItem,date,listingPayload({...newEntry,source:'https://isin.twse.com.tw.example.org'})),null));
