@@ -268,7 +268,7 @@ function main() {
 
   for (const file of files) {
     const source = readJson(path.join(sourceDir, file), null);
-    if (!source?.stock_code) continue;
+    if (!source?.stock_code || String(source.stock_code) !== file.slice(0, -5) || compactDate(source.forecast_date) !== date) throw new Error(`Invalid V1 source identity/date: ${file}`);
     const output = transformPrediction(source);
     output.industry = stockList?.[String(output.stock_code)]?.Industry || stockList?.[String(output.stock_code)]?.industry || null;
     transformed.push(output);
