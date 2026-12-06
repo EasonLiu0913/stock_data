@@ -95,6 +95,12 @@ jobs:
             echo "✅ No failed list found, nothing to retry"
           fi
 
+      - name: Test SMA suspension retry policy
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          node --check scripts/retry_sma_failed.js
+          node --test tests/sma_suspension_policy.test.js
+
       - name: Run SMA retry
         if: steps.check.outputs.exists == 'true'
         run: node scripts/retry_sma_failed.js --date ${{ steps.date.outputs.target }}
