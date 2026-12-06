@@ -113,7 +113,7 @@ jobs:
           echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "output_file=$OUTPUT_FILE" >> "$GITHUB_OUTPUT"
 
-          if [ -f "$OUTPUT_FILE" ] && node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(p.date!==process.argv[2]||!Number.isFinite(p.maintenanceRatio)||!Number.isFinite(p.denominator)||p.denominator<=0||!Array.isArray(p.dataQuality?.missingPrices)||p.dataQuality.missingPrices.length) process.exit(1);' "$OUTPUT_FILE" "$TARGET_DATE"; then
+          if [ -f "$OUTPUT_FILE" ] && node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(p.date!==process.argv[2]||p.valuationPolicyVersion!=="article54-evidence-v1"||p.dataQuality?.valuationStatus!=="COMPLETE"||!Number.isFinite(p.maintenanceRatio)||!Number.isFinite(p.denominator)||p.denominator<=0||!Array.isArray(p.dataQuality?.missingPrices)||p.dataQuality.missingPrices.length) process.exit(1);' "$OUTPUT_FILE" "$TARGET_DATE"; then
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             echo "Result already exists: $OUTPUT_FILE"
             exit 0
@@ -141,10 +141,20 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
+      - name: Test valuation and null safety
+        if: steps.check.outputs.should_run == 'true'
+        run: |
+          node --check scripts/calculate_twse_margin_maintenance.js
+          node --test tests/twse_margin_valuation.test.js
       - name: Calculate TWSE margin maintenance ratio
         if: steps.check.outputs.should_run == 'true'
         run: |
-          node scripts/calculate_twse_margin_maintenance.js --date "${{ steps.check.outputs.target_date }}"
+          set -euo pipefail
+          target="${{ steps.check.outputs.target_date }}"
+          evidence="data_twse_margin_valuation_evidence/${target}.json"
+          args=(--date "$target")
+          if [[ -f "$evidence" ]]; then args+=(--valuation-evidence-file "$evidence"); fi
+          node scripts/calculate_twse_margin_maintenance.js "${args[@]}"
 
       - name: Commit and push result
         if: steps.check.outputs.should_run == 'true'
@@ -161,6 +171,12 @@ jobs:
           git commit -m "chore: calculate TWSE margin maintenance ${{ steps.check.outputs.target_date }}"
           git pull --rebase origin main
           git push origin main
+      - name: Fail closed on incomplete valuation after saving diagnostics
+        if: steps.check.outputs.should_run == 'true'
+        env:
+          OUTPUT_FILE: ${{ steps.check.outputs.output_file }}
+        run: |
+          node -e 'const p=require("./"+process.env.OUTPUT_FILE); if(p.dataQuality?.valuationStatus!=="COMPLETE" || !Number.isFinite(p.maintenanceRatio)) {console.error("PARTIAL: unresolved valuation; see committed diagnostics");process.exit(1)}'
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
