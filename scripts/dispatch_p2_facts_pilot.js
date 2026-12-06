@@ -2,7 +2,7 @@
 const {execFileSync}=require('node:child_process');
 const {plan,blockedByRuns}=require('./orchestrate_p2_completion');
 const {WORKFLOW}=require('./lib/p2_facts_source_guard');
-const {reserveNewCandidate,advanceReceipt,readReceipt,remoteHead,inspectCandidate}=require('./lib/p2_receipt_ledger');
+const {reserveNewCandidate,advanceReceipt,readReceipt,remoteHead,inspectCandidate,ROOT}=require('./lib/p2_receipt_ledger');
 const git=args=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000}).trim();
 const gh=args=>{
  try{return execFileSync('gh',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:8*1024*1024}).trim();}
@@ -70,6 +70,39 @@ function reconcileFacts(items,{enabled=false,repository,inspect=inspectCandidate
  if(!next)return {status:'NO_NEW_FACTS_RECEIPT',candidate_count:candidates.length};
  return send(next.item,{repository,log});
 }
+// Observe committed receipts independently of candidate eligibility. GitHub success
+// alone cannot authorize PASS; only the bound result validator can do so.
+function observeReceipt(record,{repository,api=gh}={}){
+ if(!record||record.workflow!==WORKFLOW||!['RESERVED','QUEUED','RUNNING','UNKNOWN','PASS','FAIL'].includes(record.status))throw Error('Invalid Facts receipt for observation');
+ const base={receipt_key:record.key,date:record.target_date,ledger_status:record.status,run_id:record.dispatch_run_id??null};
+ if(['PASS','FAIL'].includes(record.status))return {...base,observation:'TERMINAL'};
+ if(record.dispatch_run_id==null)return {...base,observation:'UNBOUND_REVIEW_REQUIRED'};
+ const id=String(record.dispatch_run_id);
+ if(!/^[1-9]\d*$/.test(id)||! /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository||''))throw Error('Invalid receipt observation identity');
+ const run=JSON.parse(api(['api','repos/'+repository+'/actions/runs/'+id]));
+ confirmRun(run,id,repository);
+ const observed={...base,github_status:run.status,github_conclusion:run.conclusion??null};
+ if(['queued','waiting','requested','pending'].includes(run.status))return {...observed,observation:'ACTIVE_QUEUED'};
+ if(run.status==='in_progress')return {...observed,observation:'ACTIVE_RUNNING'};
+ if(run.status==='completed'){
+   if(run.conclusion==='success')return {...observed,observation:'RESULT_VALIDATION_REQUIRED'};
+   if(['failure','cancelled','timed_out','action_required','startup_failure','stale','skipped','neutral'].includes(run.conclusion))return {...observed,observation:'TERMINAL_NON_SUCCESS_REVIEW'};
+ }
+ return {...observed,observation:'UNRECOGNIZED_RUN_STATE'};
+}
+function observeFactsLedger({repository,head=git(['rev-parse','HEAD']),list=()=>git(['ls-tree','--name-only',head+':'+ROOT]).split('\n').filter(Boolean),read=readReceipt,api=gh,log=console.log}={}){
+ const observations=[];
+ for(const file of list()){
+   if(!/^[a-f0-9]{64}\.json$/.test(file))throw Error('Unexpected receipt ledger entry');
+   const record=read(file.slice(0,-5),head);
+   if(!record)throw Error('Missing receipt in committed ledger');
+   if(record.workflow!==WORKFLOW)continue;
+   const observed=observeReceipt(record,{repository,api});
+   observations.push(observed);
+   log(JSON.stringify({status:'FACTS_RECEIPT_OBSERVATION',...observed}));
+ }
+ return {status:'RECEIPT_OBSERVATION_COMPLETE',receipt_count:observations.length,observations};
+}
 function main(){
  if(!['workflow_dispatch','push'].includes(process.env.GITHUB_EVENT_NAME)||process.env.GITHUB_REF!=='refs/heads/main')throw Error('Main pilot only');
  if(process.env.P2_ENABLE_DISPATCH==='true'&&process.env.GITHUB_EVENT_NAME!=='workflow_dispatch')throw Error('Actual dispatch requires manual invocation');
@@ -86,4 +119,4 @@ function main(){
  console.log(JSON.stringify(dispatchFacts(item,{repository:process.env.GITHUB_REPOSITORY})));
 }
 if(require.main===module)main();
-module.exports={parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts};
+module.exports={parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts,observeReceipt,observeFactsLedger};

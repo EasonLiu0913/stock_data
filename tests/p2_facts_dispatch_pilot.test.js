@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts}=require('../scripts/dispatch_p2_facts_pilot');
+const {parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts,observeReceipt,observeFactsLedger}=require('../scripts/dispatch_p2_facts_pilot');
 const workflow='analyze-daily-gainers-margin-flow-2200.yml',repository='owner/repo';
 const item={workflow,field:'date',date:'20261203',receipt_key:'a'.repeat(64),sources:Array(15).fill({})};
 const run={id:123,event:'workflow_dispatch',head_branch:'main',path:'.github/workflows/'+workflow,head_repository:{full_name:repository}};
@@ -46,4 +46,37 @@ test('invalid receipt decision or evidence failure prevents all dispatch',()=>{
  const send=()=>{throw Error('unexpected dispatch')};
  assert.throws(()=>reconcileFacts([a,b],{enabled:true,inspect:x=>x===a?decision(x,'NEW'):decision(x,'INVALID'),send,log:()=>{}}),/Invalid receipt decision/);
  assert.throws(()=>reconcileFacts([a],{enabled:true,inspect:()=>{throw Error('ledger unavailable')},send,log:()=>{}}),/ledger unavailable/);
+});
+
+const receipt=(status,id=123)=>({key:'a'.repeat(64),workflow,target_date:'20261203',status,dispatch_run_id:id});
+test('terminal and unbound receipts never query API or infer run identity',()=>{
+ const api=()=>{throw Error('unexpected API')};
+ for(const state of ['PASS','FAIL'])assert.equal(observeReceipt(receipt(state),{api}).observation,'TERMINAL');
+ for(const state of ['RESERVED','UNKNOWN'])assert.equal(observeReceipt(receipt(state,null),{api}).observation,'UNBOUND_REVIEW_REQUIRED');
+});
+test('bound receipt tracks queue and running using exact run identity',()=>{
+ for(const [status,expected] of [['queued','ACTIVE_QUEUED'],['in_progress','ACTIVE_RUNNING']]){
+  const api=args=>{assert.deepEqual(args,['api','repos/'+repository+'/actions/runs/123']);return JSON.stringify({...run,status})};
+  assert.equal(observeReceipt(receipt('QUEUED'),{repository,api}).observation,expected);
+ }
+});
+test('successful GitHub run cannot substitute for validator PASS',()=>{
+ const api=()=>JSON.stringify({...run,status:'completed',conclusion:'success'});
+ assert.equal(observeReceipt(receipt('RUNNING'),{repository,api}).observation,'RESULT_VALIDATION_REQUIRED');
+});
+test('failed or cancelled bound run is review only, no retry or state write',()=>{
+ for(const conclusion of ['failure','cancelled','timed_out']){
+  const api=()=>JSON.stringify({...run,status:'completed',conclusion});
+  assert.equal(observeReceipt(receipt('QUEUED'),{repository,api}).observation,'TERMINAL_NON_SUCCESS_REVIEW');
+ }
+});
+test('mismatched run or API error fails closed',()=>{
+ assert.throws(()=>observeReceipt(receipt('QUEUED'),{repository,api:()=>JSON.stringify({...run,id:999})}),/identity mismatch/);
+ assert.throws(()=>observeReceipt(receipt('UNKNOWN'),{repository,api:()=>{throw Error('API unavailable')}}),/API unavailable/);
+});
+test('ledger observation includes receipts absent from current candidate plan',()=>{
+ const key='a'.repeat(64),head='b'.repeat(40),logs=[];
+ const result=observeFactsLedger({head,list:()=>[key+'.json'],read:(k,h)=>{assert.equal(k,key);assert.equal(h,head);return receipt('PASS')},log:s=>logs.push(JSON.parse(s))});
+ assert.equal(result.receipt_count,1);assert.equal(logs[0].ledger_status,'PASS');
+ assert.throws(()=>observeFactsLedger({head,list:()=>['invalid.json']}),/Unexpected receipt/);
 });
