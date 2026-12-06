@@ -46,12 +46,14 @@ function predictionComplete(d){
   }catch{return false}
 }
 function factsState(d){
+  const diagnostic=(reason,details={})=>console.log(JSON.stringify({status:'FACTS_PLAN_DIAGNOSTIC',date:d,reason,...details}));
   try{
     const raw='data_daily_gain_over_5/'+d+'.json',list=read(raw);
-    if(list.target_date!==d||!Array.isArray(list.stocks)||!/^20\d{6}$/.test(list.previous_date))return null;
+    if(list.target_date!==d||!Array.isArray(list.stocks)||!/^20\d{6}$/.test(list.previous_date)){diagnostic('INVALID_RAW_LIST');return null;}
     const sources=factsPaths(d,list);
-    if(!sources.every(exists))return null;
-    const broker=read(sources[4]);if(broker.complete!==true)return null;
+    const missing=sources.filter(f=>!exists(f));
+    if(missing.length){diagnostic('MISSING_OR_EMPTY_SOURCES',{paths:missing});return null;}
+    const broker=read(sources[4]);if(broker.complete!==true){diagnostic('BROKER_INCOMPLETE');return null;}
     const facts='data_daily_gain_over_5/analysis-facts/'+d+'.json';
     let current=false;
     if(exists(facts)){
@@ -59,8 +61,9 @@ function factsState(d){
       const commit=run('git',['log','-1','--format=%H','--',facts]);
       current=Boolean(commit)&&isLatestFacts(p)&&p.target_date===d&&p.stock_count===list.stocks.length&&REQUIRED_SOURCES.every(k=>p.source_status?.[k]==='available')&&!run('git',['diff','--name-only',commit,'HEAD','--',...sources]);
     }
+    diagnostic(current?'FACTS_CURRENT':'FACTS_REFRESH_REQUIRED');
     return {current,sources};
-  }catch{return null}
+  }catch(error){diagnostic('FACTS_STATE_ERROR',{message:error.message});return null}
 }
 function plan(now=new Date()){
   const result=[], today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
