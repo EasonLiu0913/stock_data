@@ -8,7 +8,14 @@ const ROOT = path.resolve(__dirname, '..');
 const V1_DIR = path.join(ROOT, 'data_predictions');
 const V2_DIR = path.join(ROOT, 'data_predictions_v2');
 const STOCK_LIST = path.join(ROOT, 'data_twse', 'twse_industry_Stock.json');
-const METHOD_VERSION = '2.0.0-experimental';
+const METHOD_VERSION = '2.0.1-experimental';
+
+function optionalNumber(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
 
 function readJson(file, fallback = null) {
   try {
@@ -62,8 +69,8 @@ function directionSide(label) {
 }
 
 function isOverextended(features, side) {
-  const rsi = Number(features?.rsi14);
-  const gap = Number(features?.gap_sma20);
+  const rsi = optionalNumber(features?.rsi14);
+  const gap = optionalNumber(features?.gap_sma20);
   if (side > 0) return (Number.isFinite(rsi) && rsi >= 70) || (Number.isFinite(gap) && gap >= 15);
   if (side < 0) return (Number.isFinite(rsi) && rsi <= 30) || (Number.isFinite(gap) && gap <= -15);
   return false;
@@ -79,7 +86,7 @@ function relativeStrengthBucket(value) {
 }
 
 function relativeStrengthAdjustment(features) {
-  const value = Number(features?.relative_strength);
+  const value = optionalNumber(features?.relative_strength);
   const bucket = relativeStrengthBucket(value);
   if (!Number.isFinite(value) || bucket === 'neutral') return { score: 0, bucket, rule: 'no_relative_strength_adjustment' };
 
@@ -101,8 +108,8 @@ function relativeStrengthAdjustment(features) {
 
 function sumScoreItems(payload, names) {
   return (payload?.view?.scores || [])
-    .filter((item) => names.includes(item.item) && Number.isFinite(Number(item.score)))
-    .reduce((sum, item) => sum + Number(item.score), 0);
+    .filter((item) => names.includes(item.item) && Number.isFinite(optionalNumber(item.score)))
+    .reduce((sum, item) => sum + optionalNumber(item.score), 0);
 }
 
 function technicalSignal(payload) {
@@ -110,8 +117,8 @@ function technicalSignal(payload) {
 }
 
 function chipSignal(payload) {
-  const institutional = Number(payload?.features?.institutional_ratio);
-  const main = Number(payload?.features?.main_net_ratio);
+  const institutional = optionalNumber(payload?.features?.institutional_ratio);
+  const main = optionalNumber(payload?.features?.main_net_ratio);
   let score = 0;
   if (Number.isFinite(institutional)) score += institutional >= 3 ? 1 : institutional <= -3 ? -1 : 0;
   if (Number.isFinite(main)) score += main >= 2 ? 1 : main <= -2 ? -1 : 0;
@@ -140,18 +147,21 @@ function chipTechnicalInteraction(payload) {
 function removeLegacyRelativeStrengthScore(payload) {
   return (payload?.view?.scores || [])
     .filter((item) => item.item === '相對強弱')
-    .reduce((sum, item) => sum + (Number(item.score) || 0), 0);
+    .reduce((sum, item) => sum + (optionalNumber(item.score) ?? 0), 0);
 }
 
 function downgradeForRisk(label, combinedRisk) {
-  if (!Number.isFinite(Number(combinedRisk)) || Number(combinedRisk) < 4) return label;
+  const risk = optionalNumber(combinedRisk);
+  if (risk === null) return null;
+  if (risk < 4) return label;
   if (label === '偏多') return '中性偏多';
   if (label === '偏空') return '中性偏空';
   return label;
 }
 
 function transformPrediction(source) {
-  const sourceScore = Number(source.direction_score) || 0;
+  const sourceScore = optionalNumber(source.direction_score);
+  if (sourceScore === null) throw new Error(`Missing or invalid V1 direction score: ${source.stock_code || 'unknown'}`);
   const legacyRelative = removeLegacyRelativeStrengthScore(source);
   const relative = relativeStrengthAdjustment(source.features || {});
   const interaction = chipTechnicalInteraction(source);
@@ -180,7 +190,7 @@ function transformPrediction(source) {
     ...(source?.view?.scores || []).filter((item) => item.item !== '相對強弱'),
     {
       item: 'V2 相對強勢校準',
-      value: `${round(Number(source?.features?.relative_strength)) ?? 'NA'}% / ${relative.bucket}`,
+      value: `${round(optionalNumber(source?.features?.relative_strength)) ?? 'NA'}% / ${relative.bucket}`,
       rule: relative.rule,
       score: relative.score,
     },
@@ -251,8 +261,7 @@ function main() {
     throw new Error('V1 manifest forecast date mismatch');
   }
   const outputDir = path.join(V2_DIR, date);
-  fs.rmSync(outputDir, { recursive: true, force: true });
-  fs.mkdirSync(outputDir, { recursive: true });
+
   const stockList = readJson(STOCK_LIST, {});
   const files = fs.readdirSync(sourceDir).filter((file) => /^\d{4,6}\.json$/.test(file)).sort();
   const transformed = [];
@@ -262,9 +271,14 @@ function main() {
     if (!source?.stock_code) continue;
     const output = transformPrediction(source);
     output.industry = stockList?.[String(output.stock_code)]?.Industry || stockList?.[String(output.stock_code)]?.industry || null;
-    writeJson(path.join(outputDir, file), output);
     transformed.push(output);
   }
+
+  if (!transformed.length) throw new Error(`No valid V1 predictions for ${date}`);
+  // Validate all source scores before replacing any existing output.
+  fs.rmSync(outputDir, { recursive: true, force: true });
+  fs.mkdirSync(outputDir, { recursive: true });
+  for (const output of transformed) writeJson(path.join(outputDir, `${output.stock_code}.json`), output);
 
   for (const supporting of ['market-snapshot.json', 'missing-data-stocks.json', 'input-validation.json', 'generation-status.txt', 'generation.log']) {
     const source = path.join(sourceDir, supporting);
@@ -338,6 +352,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  optionalNumber,
   chipSignal,
   chipTechnicalInteraction,
   directionSide,
