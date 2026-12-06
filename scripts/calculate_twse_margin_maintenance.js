@@ -90,7 +90,31 @@ function loadClosingPrices(date) {
     ]));
 }
 
-function getStockMarginRecords(payload, prices) {
+
+// Article 54-inspired valuation for this aggregate indicator, not actual closing prices.
+// Evidence is explicitly supplied; a missing quote row never proves suspension.
+function resolveValuationPrice(close, evidence, date, code) {
+    const positive = v => v !== null && v !== undefined && String(v).trim() !== '' && Number.isFinite(Number(v)) && Number(v) > 0;
+    const result = (price, method, sourceDate, source) => ({ valuationPrice: price, valuationMethod: method, valuationSourceDate: sourceDate, valuationSource: source });
+    const unknown = () => result(null, 'UNVERIFIED', null, null);
+    if (positive(close)) return result(Number(close), 'OFFICIAL_CLOSE', date, 'data_twse_mi_index/' + date + '_twse_mi_index.json');
+    if (!evidence || evidence.code !== code || evidence.targetDate !== date || evidence.sourceDate !== date || evidence.verified !== true) return unknown();
+    const official = url => { try { const u = new URL(url); return u.protocol === 'https:' && (u.hostname === 'twse.com.tw' || u.hostname.endsWith('.twse.com.tw')); } catch { return false; } };
+    if (!official(evidence.source)) return unknown();
+    if (evidence.status === 'SUSPENDED') {
+        if (!positive(evidence.referencePrice) || !/^\d{8}$/.test(evidence.referenceDate || '') || evidence.referenceDate >= date || !official(evidence.referenceSource) || evidence.referenceVerified !== true) return unknown();
+        return {...result(Number(evidence.referencePrice), 'SUSPENDED_REFERENCE', evidence.referenceDate, evidence.referenceSource), statusEvidence: evidence.source};
+    }
+    if (evidence.status !== 'NO_CLOSE' || !positive(evidence.openingReference) || evidence.orderBookVerified !== true) return unknown();
+    const validSide = v => v === null || positive(v);
+    if (!validSide(evidence.closingBid) || !validSide(evidence.closingAsk)) return unknown();
+    const base = Number(evidence.openingReference);
+    if (positive(evidence.closingBid) && Number(evidence.closingBid) > base) return result(Number(evidence.closingBid), 'ARTICLE54_BID', date, evidence.source);
+    if (positive(evidence.closingAsk) && Number(evidence.closingAsk) < base) return result(Number(evidence.closingAsk), 'ARTICLE54_ASK', date, evidence.source);
+    return result(base, 'ARTICLE54_REFERENCE', date, evidence.source);
+}
+
+function getStockMarginRecords(payload, prices, date, evidenceByCode = {}) {
     const table = (payload.tables || []).find(item => {
         const fields = item?.fields || [];
         return fields.includes('代號') && fields.includes('名稱') && fields.includes('今日餘額');
@@ -107,13 +131,15 @@ function getStockMarginRecords(payload, prices) {
         .map(row => {
         const code = String(row[codeIndex] || '').trim();
         const marginBalanceLots = parseNumber(row[balanceIndex]);
-        const close = prices.get(code) || 0;
+        const close = prices.get(code) > 0 ? prices.get(code) : null;
+        const valuation = resolveValuationPrice(close, evidenceByCode[code], date, code);
         return {
             code,
             name: String(row[nameIndex] || '').trim(),
             marginBalanceLots,
             close,
-            marketValue: marginBalanceLots * 1000 * close,
+            ...valuation,
+            marketValue: valuation.valuationPrice === null ? null : marginBalanceLots * 1000 * valuation.valuationPrice,
             note: String(row[noteIndex] || '').trim()
         };
         });
@@ -163,7 +189,7 @@ function summarizeExcluded(records, codes, alreadyExcluded = new Set()) {
     return {
         codes: matched.map(record => record.code),
         count: matched.length,
-        marketValue: matched.reduce((sum, record) => sum + record.marketValue, 0),
+        marketValue: matched.reduce((sum, record) => sum + (record.marketValue ?? 0), 0),
         securities: matched.map(record => ({
             code: record.code,
             name: record.name,
@@ -196,13 +222,15 @@ async function main() {
     ]);
 
     const financingAmount = getFinancingAmount(marginSummary);
-    const records = getStockMarginRecords(stockMarginPayload, prices);
+    const evidence = loadJsonOverride('--valuation-evidence-file');
+    if (evidence && (evidence.date !== date || !evidence.securities || typeof evidence.securities !== 'object')) throw Error('Invalid valuation evidence date/schema');
+    const records = getStockMarginRecords(stockMarginPayload, prices, date, evidence?.securities || {});
     const punishCodes = getCodes(punishPayload, '證券代號');
     const kyCodes = new Set(records
         .filter(record => record.name.includes('-KY'))
         .map(record => record.code));
 
-    const baselineMarketValue = records.reduce((sum, record) => sum + record.marketValue, 0);
+    const baselineMarketValue = records.reduce((sum, record) => sum + (record.marketValue ?? 0), 0);
     const excludedCodes = new Set();
     const punish = summarizeExcluded(records, punishCodes, excludedCodes);
     punish.codes.forEach(code => excludedCodes.add(code));
@@ -212,15 +240,16 @@ async function main() {
     const numerator = baselineMarketValue - punish.marketValue - ky.marketValue;
     // A missing price on an included financed position makes the full ratio unknown.
     // Keep the observed subtotal for diagnostics, never publish it as a full valuation.
-    const unresolvedIncludedPrices = records.filter(record => record.marginBalanceLots > 0 && !record.close && !excludedCodes.has(record.code));
+    const unresolvedIncludedPrices = records.filter(record => record.marginBalanceLots > 0 && record.valuationPrice === null && !excludedCodes.has(record.code));
     const maintenanceRatio = financingAmount > 0 && unresolvedIncludedPrices.length === 0 ? numerator / financingAmount * 100 : null;
     const missingPrices = records
-        .filter(record => record.marginBalanceLots > 0 && !record.close)
+        .filter(record => record.marginBalanceLots > 0 && record.valuationPrice === null)
         .map(record => ({ code: record.code, name: record.name, marginBalanceLots: record.marginBalanceLots }));
 
     const output = {
         date,
         formulaVersion: FORMULA_VERSION,
+        valuationPolicyVersion: 'article54-evidence-v1',
         formula: '(TWSE STOCK 融資股票市值－當日處置股融資市值－KY 股票融資市值)／證交所融資金額今日餘額',
         maintenanceRatio,
         numerator: unresolvedIncludedPrices.length ? null : numerator,
@@ -234,6 +263,7 @@ async function main() {
             punish,
             ky
         },
+        valuationEvidence: records.filter(record => record.close === null && record.marginBalanceLots > 0).map(({code, close, valuationPrice, valuationMethod, valuationSourceDate, valuationSource, statusEvidence}) => ({code, close, valuationPrice, valuationMethod, valuationSourceDate, valuationSource, statusEvidence})),
         dataQuality: { missingPrices, unresolvedIncludedPriceCount: unresolvedIncludedPrices.length, valuationStatus: maintenanceRatio === null ? 'PARTIAL' : 'COMPLETE' },
         sources: {
             marginSummary: marginSummaryUrl,
@@ -259,7 +289,9 @@ async function main() {
     console.log(`Margin maintenance ratio: ${maintenanceRatio === null ? 'UNAVAILABLE (incomplete valuation)' : maintenanceRatio.toFixed(4) + '%'}`);
 }
 
-main().catch(error => {
+if (require.main === module) main().catch(error => {
     console.error(`Failed to calculate TWSE margin maintenance: ${error.message}`);
     process.exit(1);
 });
+
+module.exports = { resolveValuationPrice, getStockMarginRecords };
