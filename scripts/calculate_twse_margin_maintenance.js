@@ -210,7 +210,10 @@ async function main() {
     ky.codes.forEach(code => excludedCodes.add(code));
 
     const numerator = baselineMarketValue - punish.marketValue - ky.marketValue;
-    const maintenanceRatio = financingAmount ? numerator / financingAmount * 100 : null;
+    // A missing price on an included financed position makes the full ratio unknown.
+    // Keep the observed subtotal for diagnostics, never publish it as a full valuation.
+    const unresolvedIncludedPrices = records.filter(record => record.marginBalanceLots > 0 && !record.close && !excludedCodes.has(record.code));
+    const maintenanceRatio = financingAmount > 0 && unresolvedIncludedPrices.length === 0 ? numerator / financingAmount * 100 : null;
     const missingPrices = records
         .filter(record => record.marginBalanceLots > 0 && !record.close)
         .map(record => ({ code: record.code, name: record.name, marginBalanceLots: record.marginBalanceLots }));
@@ -220,7 +223,8 @@ async function main() {
         formulaVersion: FORMULA_VERSION,
         formula: '(TWSE STOCK 融資股票市值－當日處置股融資市值－KY 股票融資市值)／證交所融資金額今日餘額',
         maintenanceRatio,
-        numerator,
+        numerator: unresolvedIncludedPrices.length ? null : numerator,
+        observedNumeratorSubtotal: numerator,
         denominator: financingAmount,
         baseline: {
             stockMarketValue: baselineMarketValue,
@@ -230,7 +234,7 @@ async function main() {
             punish,
             ky
         },
-        dataQuality: { missingPrices },
+        dataQuality: { missingPrices, unresolvedIncludedPriceCount: unresolvedIncludedPrices.length, valuationStatus: maintenanceRatio === null ? 'PARTIAL' : 'COMPLETE' },
         sources: {
             marginSummary: marginSummaryUrl,
             stockMargin: stockMarginUrl,
@@ -252,7 +256,7 @@ async function main() {
 
     console.log(`Saved ${outputFile}`);
     console.log(`Path: ${outputPath}`);
-    console.log(`Margin maintenance ratio: ${maintenanceRatio.toFixed(4)}%`);
+    console.log(`Margin maintenance ratio: ${maintenanceRatio === null ? 'UNAVAILABLE (incomplete valuation)' : maintenanceRatio.toFixed(4) + '%'}`);
 }
 
 main().catch(error => {
