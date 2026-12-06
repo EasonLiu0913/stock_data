@@ -41,7 +41,7 @@ test('V2 preserves source identity while publishing explicit V2 methodology meta
   assert.equal(result.stock_code, source.stock_code);
   assert.equal(result.stock_name, source.stock_name);
   assert.equal(result.forecast_date, source.forecast_date);
-  assert.equal(result.methodology_version, '2.0.0-experimental');
+  assert.equal(result.methodology_version, '2.0.1-experimental');
   assert.equal(result.source_methodology_version, '1.1.0');
   assert.equal(result.source_prediction_path, 'data_predictions/20261005/2330.json');
   assert.equal(result.experimental_v2.status, 'shadow_only_do_not_replace_v1');
