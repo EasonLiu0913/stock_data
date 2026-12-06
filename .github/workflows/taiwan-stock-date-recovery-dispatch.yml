@@ -37,6 +37,8 @@ jobs:
             data_twse_institutional_investors
             data_tpex_daily_quotes
             data_tpex_margin_balance
+            data_taifex_major_institutional_traders_futures_contracts
+            data_taifex_major_institutional_traders_futures_options
             data_twse_foreign_investors
             data_twse_investment_trust
             data_twse_dealers
@@ -123,6 +125,7 @@ jobs:
               crawl-twse-institutional-investors.yml) cutoff=1830 ;;
               crawl-twse-margin-balance.yml|crawl-tpex-daily-market-data.yml) cutoff=2130 ;;
               crawl-fubon-broker-details.yml) cutoff=1700 ;;
+              crawl-taifex-major-institutional-traders-futures-contracts.yml|crawl-taifex-major-institutional-traders-futures-options.yml) cutoff=1830 ;;
             esac
             if [[ "$TARGET" == "$today" ]] && (( 10#$hhmm < cutoff )); then
               echo "WAITING_PUBLICATION $workflow date=$TARGET" >> "$GITHUB_STEP_SUMMARY"
@@ -175,6 +178,8 @@ jobs:
           dispatch_missing "data_fubon_broker_details/fubon_${TARGET}_券商分點進出明細.json" "crawl-fubon-broker-details.yml"
           dispatch_missing "data_tpex_daily_quotes/${TARGET}_tpex_daily_quotes.json" "crawl-tpex-daily-market-data.yml"
           dispatch_missing "data_tpex_margin_balance/${TARGET}_tpex_margin_balance.json" "crawl-tpex-daily-market-data.yml"
+          dispatch_missing "data_taifex_major_institutional_traders_futures_contracts/${TARGET}_taifex_major_institutional_traders_futures_contracts.json" "crawl-taifex-major-institutional-traders-futures-contracts.yml"
+          dispatch_missing "data_taifex_major_institutional_traders_futures_options/${TARGET}_taifex_major_institutional_traders_futures_options.csv" "crawl-taifex-major-institutional-traders-futures-options.yml"
           # Official numeric evidence is a date-level audit, not a missing source crawl.
           # Only dispatch after required stored inputs exist; never treat file existence as PASS.
           receipt="data_daily_gain_over_5/verification/official-numeric/$TARGET.json"
