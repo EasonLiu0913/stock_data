@@ -106,8 +106,8 @@ jobs:
           }
           # Never start a second instance of the same source workflow while another one runs.
           dispatch_missing() {
-            local file="$1" workflow="$2"
-            if [[ -s "$file" ]]; then
+            local file="$1" workflow="$2" mode="${3:-missing}"
+            if [[ "$mode" == missing && -s "$file" ]]; then
               echo "PRESENT $file" >> "$GITHUB_STEP_SUMMARY"
               return 0
             fi
@@ -121,6 +121,7 @@ jobs:
             hhmm="$(TZ=Asia/Taipei date +%H%M)"
             case "$workflow" in
               crawl-sma.yml) cutoff=1600 ;;
+              retry-sma.yml) cutoff=2100 ;;
               crawl-twse-mi-index.yml) cutoff=1430 ;;
               crawl-twse-institutional-summaries.yml) cutoff=1730 ;;
               crawl-twse-institutional-investors.yml) cutoff=1830 ;;
@@ -162,6 +163,38 @@ jobs:
             dispatched=$((dispatched+1))
             echo "DISPATCHED $workflow date=$TARGET for missing $file" >> "$GITHUB_STEP_SUMMARY"
           }
+          # Opt-in maintenance: exact closed date, separate from generic missing-source scan.
+          if [[ "$EVENT_NAME" == push ]]; then
+            maintenance="$(jq -r '.maintenance_batch // ""' "$request")"
+            if [[ "$maintenance" == "broker_sma" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              if [[ ! -d "data_fubon_brokers_trade/$TARGET" ]]; then
+                dispatch_missing "data_fubon_brokers_trade/$TARGET/.recovery-placeholder" "crawl-fubon-brokers-trade.yml"
+              else
+                echo "REVIEW_BROKER_CHECKPOINT $TARGET" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              failed="data_fubon/fubon_${TARGET}_sma_failedList.json"
+              if [[ -s "$failed" ]] && jq -e 'type=="array" and length>0' "$failed" >/dev/null; then
+                sma_active="$(gh api "repos/$repo/actions/workflows/crawl-sma.yml/runs?per_page=30" | jq '[.workflow_runs[] | select(.status!="completed")] | length')"
+                if (( sma_active == 0 )); then
+                  dispatch_missing "$failed" "retry-sma.yml" explicit
+                else
+                  echo "RUNNING crawl-sma.yml; defer retry" >> "$GITHUB_STEP_SUMMARY"
+                fi
+              fi
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            elif [[ "$maintenance" == "tpex_regression" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              test -s "data_tpex_daily_quotes/${TARGET}_tpex_daily_quotes.json"
+              test -s "data_tpex_margin_balance/${TARGET}_tpex_margin_balance.json"
+              dispatch_missing "data_tpex_daily_quotes/${TARGET}_tpex_daily_quotes.json" "crawl-tpex-daily-market-data.yml" explicit
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            elif [[ -n "$maintenance" ]]; then
+              exit 1
+            fi
+          fi
           # The target date is valid only if there is a date-scoped market file
           # or the agent explicitly chose it as a known historical trading date.
           # Never invent raw stocks for nonexistent market dates.
