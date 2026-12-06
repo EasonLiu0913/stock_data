@@ -134,13 +134,21 @@ const MAX_CONCURRENCY = 3;
  let successCount = 0;
  let failCount = 0;
  const stillFailedList = [];
- const { classifySuspendedRetry } = require('./sma_suspension_policy');
+ const { classifySuspendedRetry, classifyListingRetry } = require('./sma_suspension_policy');
  const evidencePath = path.join(__dirname, '../data_twse_suspension_evidence', targetDateStr + '.json');
  const evidence = fs.existsSync(evidencePath) ? JSON.parse(fs.readFileSync(evidencePath, 'utf8')) : null;
+ const listingPath = path.join(__dirname, '../data_fubon/sma_listing_evidence', targetDateStr + '.json');
+ const listingEvidence = fs.existsSync(listingPath) ? JSON.parse(fs.readFileSync(listingPath, 'utf8')) : null;
  const candidates = [...new Map(failedList.filter(item => !validRow(smaData[item.stock]?.[targetDateKey])).map(item => [String(item.stock),item])).values()];
  const queue = candidates.filter(item => {
   const suspension = classifySuspendedRetry(item, targetDateStr, evidence);
-  if (!suspension) return true;
+  if (!suspension) {
+   const listing = classifyListingRetry(item, targetDateStr, listingEvidence);
+   if (!listing) return true;
+   stillFailedList.push({...item, retryStatus: listing.status, listing});
+   console.log('Verified listing applicability; retaining missing record without crawl: ' + item.stock + ' ' + listing.status);
+   return false;
+  }
   stillFailedList.push({...item, retryStatus: 'SUSPENDED_NO_RETRY', suspension});
   console.log('Verified suspension; retaining missing record without crawl: ' + item.stock);
   return false;
