@@ -35,6 +35,7 @@ function compactDatesIn(value) {
 }
 
 function assertFiniteNumber(value, label) {
+  if (value === null || value === undefined || (typeof value !== 'number' && typeof value !== 'string') || (typeof value === 'string' && value.trim() === '')) throw new Error(`${label} must be a finite number; got ${value}`);
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) throw new Error(`${label} must be a finite number; got ${value}`);
   return numeric;
@@ -184,8 +185,11 @@ function validateStockUniverse(baseDate) {
   for (const code of stockCodes) {
     const row = sma[code]?.[dateKey];
     if (!row) continue;
-    const values = ['Price', 'Open', 'High', 'Low', 'Volume'].map((key) => Number(row[key]));
-    if (values.every(Number.isFinite)) validBaseDateRows += 1;
+    const fields = ['Price', 'Open', 'High', 'Low', 'Volume'];
+    try {
+      const values = fields.map((key) => assertFiniteNumber(row[key], `price_sma ${code}.${key}`));
+      if (values.slice(0, 4).every(v => v > 0) && values[4] >= 0) validBaseDateRows += 1;
+    } catch { /* Missing or invalid rows do not count toward coverage. */ }
   }
   if (validBaseDateRows < 900) throw new Error(`price_sma valid base-date rows are too few: ${validBaseDateRows} < 900`);
 
