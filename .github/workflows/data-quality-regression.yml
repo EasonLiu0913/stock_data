@@ -1,0 +1,52 @@
+name: "[06 回填修復] Data Quality Read-only Regression"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/data-quality-regression.yml"
+      - "scripts/sma_suspension_policy.js"
+      - "scripts/retry_sma_failed.js"
+      - "scripts/verify_market_environment.js"
+      - "scripts/generate_all_stock_predictions_v2.js"
+      - "tests/sma_suspension_policy.test.js"
+      - "tests/market_environment_null_safety.test.js"
+      - "tests/prediction_v2_null_safety.test.js"
+      - "tests/generate_all_stock_predictions_v2.test.js"
+      - "tests/v2_prediction_contract.test.js"
+      - "tests/generate_prediction_version_ui.test.js"
+permissions:
+  contents: read
+concurrency:
+  group: data-quality-regression-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            tests
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Check syntax without executing production entrypoints
+        run: |
+          node --check scripts/retry_sma_failed.js
+          node --check scripts/verify_market_environment.js
+          node --check scripts/generate_all_stock_predictions_v2.js
+      - name: Run read-only regression suites
+        run: |
+          set -euo pipefail
+          node --test tests/sma_suspension_policy.test.js tests/market_environment_null_safety.test.js tests/prediction_v2_null_safety.test.js tests/generate_all_stock_predictions_v2.test.js tests/v2_prediction_contract.test.js tests/generate_prediction_version_ui.test.js | tee regression.log
+      - name: Preserve regression logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: data-quality-regression-${{ github.run_id }}
+          path: regression.log
+          if-no-files-found: warn
