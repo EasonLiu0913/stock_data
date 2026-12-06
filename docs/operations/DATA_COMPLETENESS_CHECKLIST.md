@@ -342,3 +342,34 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - Recovery 47683751867 SUCCESS；子 Run 47684155921 / Job 146191795196：15/15 PASS、重算及 push PASS，品質 gate 因剩餘五檔未估值按設計 FAILED。
 - 遠端資料 commit a167385f7a2d98f1b4cb194b07fc00a32d9021b6；blob 2ad261bfa2505076290c3fabaf59f320af351661。2431 close=null、valuationPrice=7.91、SUSPENDED_REFERENCE、sourceDate=20261202；已知市值小計623035449580，增加5465810；未估值6→5檔（1251張），maintenanceRatio=null，PARTIAL。
 - 剩餘1423/1439/1525/6655/7732官方競價基準及申報證據未齊；P0-02仍PARTIAL。其餘21項沿用前節，未新增正式資料PASS。未修改YouTube安全鎖。
+
+## 18. 第十五批 SMA 分類與券商正式驗收（20261204）
+
+| ID | 本輪狀態 | 證據／限制 |
+|---|---|---|
+| P0-01 | UNVERIFIED | 3714 independent official check pending |
+| P0-02 | PARTIAL | 5 missing valuations; TWT49U 20261204 missing (404) |
+| P0-03 | CARRIED | previous acceptance |
+| P0-04 | CARRIED | previous acceptance |
+| P0-05 | CARRIED | previous acceptance |
+| P0-06 | PASS | 20261204 run 47676613495, 820/820 valid, 6 validNoData, 0 pending, remote 820 CSV no zero-byte files |
+| P0-07 | CARRIED | previous acceptance |
+| P0-08 | CARRIED | previous acceptance |
+| P0-09 | PARTIAL | suspension classification implemented; 9 tests not yet executed; 7 other missing |
+| P0-10 | CARRIED | previous acceptance |
+| P1-01 | CARRIED | previous acceptance |
+| P1-02 | UNVERIFIED | risk source revisions pending |
+| P1-03 | CARRIED | previous acceptance |
+| P1-04 | CARRIED | previous acceptance |
+| P2-01 | UNVERIFIED | PIT evidence incomplete |
+| P2-02 | BLOCKED | prediction_allowed=false |
+| P2-03 | BLOCKED | prediction_allowed=false |
+| P2-04 | BLOCKED | original evidence incomplete |
+| P2-05 | UNVERIFIED | not rechecked |
+| P2-06 | UNVERIFIED | not rechecked |
+| P2-07 | UNVERIFIED | not rechecked |
+
+- SMA classifier 200cdcc, retry integration beb5f62, suspension evidence b8e122b, 9 tests c0ffc8b, workflow 0976c8b. Tests and production retry not yet executed; failedList retained; no fake SMA. 2431 announcement index/corroboration limitation remains.
+- TWT49U expected path data_twse_twt49u/20261204_twt49u.json returns 404; corporate action script only covers 0052 prior split. No verified five-price evidence or recalculation yet.
+- Broker remote data commit b11f329479a6470e7d987a2ecce0822c1fcd841d (local pre-rebase SHA 7a1d9d62e1 unavailable); job 146167780602 SUCCESS, 820 valid including 6 confirmed no-trade, remote 820 nonzero CSV. P0-06 20261204 PASS.
+- Historical 10/21 baseline plus P0-06 yields provisional 11/21; excluding P0-01 pending independent 3714 check yields 10/21 (9 carried + 1 newly verified); no new other PASS. PIT and YouTube locks unchanged.
