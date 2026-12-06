@@ -1,0 +1,15 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {classifySuspendedRetry: classify} = require('../scripts/sma_suspension_policy');
+const date='20261204', item={stock:'0053'};
+const entry={code:'0053',verified:true,status:'SUSPENDED',startDate:'20261202',endDate:'20261207',source:'https://www.twse.com.tw/official',reason:'split'};
+const payload=e=>({date,securities:{'0053':e}});
+test('verified active suspension',()=>assert.equal(classify(item,date,payload(entry)).reason,'split'));
+test('no evidence remains retryable',()=>assert.equal(classify(item,date,null),null));
+test('wrong target date remains retryable',()=>assert.equal(classify(item,'20261205',payload(entry)),null));
+test('expired suspension remains retryable',()=>assert.equal(classify(item,date,payload({...entry,endDate:'20261203'})),null));
+test('future suspension remains retryable',()=>assert.equal(classify(item,date,payload({...entry,startDate:'20261205'})),null));
+test('wrong code remains retryable',()=>assert.equal(classify(item,date,payload({...entry,code:'2431'})),null));
+test('unverified evidence remains retryable',()=>assert.equal(classify(item,date,payload({...entry,verified:false})),null));
+test('unofficial domain remains retryable',()=>assert.equal(classify(item,date,payload({...entry,source:'https://twse.com.tw.example.org'})),null));
+test('other status remains retryable',()=>assert.equal(classify(item,date,payload({...entry,status:'NO_CLOSE'})),null));
