@@ -46,6 +46,8 @@ jobs:
             data_twse_margin_balance
             data_fubon_broker_details
             data_fubon_brokers_trade
+            data_market_news
+            data_twse_margin_maintenance
             data_fubon
             research_pending/daily-gainers-ai
             recovery-requests/daily-gainers
@@ -186,6 +188,16 @@ jobs:
                 else
                   echo "RUNNING crawl-sma.yml; defer retry" >> "$GITHUB_STEP_SUMMARY"
                 fi
+              fi
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            elif [[ "$maintenance" == "news_margin" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              dispatch_missing "data_market_news/$TARGET/market_news.json" "crawl-market-news.yml"
+              # Recalculate only if all original inputs exist; do not fabricate missing prices.
+              margin="data_twse_margin_maintenance/${TARGET}_twse_margin_maintenance.json"
+              if [[ -s "data_twse_margin_balance/${TARGET}_twse_margin_balance.csv" && -s "data_twse_mi_index/${TARGET}_twse_mi_index.json" && -s "$margin" ]] && jq -e '.dataQuality.missingPrices|length>0' "$margin" >/dev/null; then
+                dispatch_missing "$margin" "calculate-twse-margin-maintenance.yml" explicit
               fi
               echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
               exit 0
