@@ -323,3 +323,10 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - Run 47682449298 / job 146186425414：15/15 tests PASS，重算及 push PASS，最後品質 gate 如預期 FAILED（PARTIAL: unresolved valuation）。
 - 正式資料 commit cb6bc141afff73ab00c11b23381ecdc6200957fc，blob 663c5476199e52cd3f8102fa5c220107c6add05d；maintenanceRatio=null，numerator=null，observedNumeratorSubtotal=623029983770，denominator=436981120000，valuationPolicyVersion=article54-evidence-v1，六檔共1942張未估值。
 - 前批10/21為歷史接續基準，非本輪重新驗收；表內九項 CARRIED 不含仍待3714複核的P0-01。本輪不新增資料 PASS。保持 PIT false 及所有 YouTube 安全鎖。
+
+### 第十三批增量證據及重新計算
+
+- 2431 聯昌減資停止買賣 20261203–20261211；最後交易日 20261202 官方收盤 7.91，691 張對應 5,465,810 元。來源 TWSE 公告 1150023254 索引、公告轉載及官方 MI_INDEX 20261202；官方公告全文未能直接讀取，已保存交叉佐證。估值證據 commit d4d75286181580f63a69975d33b613b7a5d63e91，原始 close 不變。
+- 0053 ETF 分割 20261202 停止交易，預定 20261208 復牌，TWSE ETF 公告 https://www.twse.com.tw/zh/ETFortune/announcement?company=A00005&date=20261203&fund=0053&seq=1&type=all 。P0-09 的 0053/2431 原因已辨識，未更改 failedList 或驗證程式。
+- 另五檔尚無完整開盤競價基準與申報證據；官方歷史漲跌幅度表檔為 https://eshop.twse.com.tw/zh/product/detail/75ce5fd1ad574df49ad9ff82209ca837 ，尚未取得實際檔案。
+- 重新計算請求 b9db9aec0e47b7f37a24884151389c825589a91e；預期未估值六減一，尚待正式子 run 及資料 commit。下游 null、3714、risk、PIT 未完成。本輪無新增正式資料 PASS；未修改 YouTube 或解除發布鎖。
