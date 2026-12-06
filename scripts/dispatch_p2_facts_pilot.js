@@ -2,7 +2,7 @@
 const {execFileSync}=require('node:child_process');
 const {plan,blockedByRuns}=require('./orchestrate_p2_completion');
 const {WORKFLOW}=require('./lib/p2_facts_source_guard');
-const {reserveNewCandidate,advanceReceipt,readReceipt,remoteHead}=require('./lib/p2_receipt_ledger');
+const {reserveNewCandidate,advanceReceipt,readReceipt,remoteHead,inspectCandidate}=require('./lib/p2_receipt_ledger');
 const git=args=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:120000}).trim();
 const gh=args=>{
  try{return execFileSync('gh',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:8*1024*1024}).trim();}
@@ -53,6 +53,23 @@ function dispatchFacts(item,{repository,api=gh,reserve=reserveNewCandidate,advan
  }
  throw Error('Confirmed Run ID '+id+' not bound; reconcile without redispatch');
 }
+// Production caller reuses the proven single-POST primitive. Existing receipts
+// (including FAIL) are not retried here; reconciliation/retry authorization is separate.
+function reconcileFacts(items,{enabled=false,repository,inspect=inspectCandidate,send=dispatchFacts,log=console.log}={}){
+ if(!Array.isArray(items))throw Error('Invalid P2 plan');
+ const candidates=items.filter(x=>x?.workflow===WORKFLOW).sort((a,b)=>a.date.localeCompare(b.date));
+ const decisions=candidates.map(item=>{
+   if(item.field!=='date'||!/^20\d{6}$/.test(item.date)||! /^[a-f0-9]{64}$/.test(item.receipt_key||'')||item.sources?.length!==15)throw Error('Invalid Facts reconciliation candidate');
+   const evidence=inspect(item);
+   if(evidence.receipt_key!==item.receipt_key||!['NEW','BLOCK','RETRY'].includes(evidence.receipt_decision))throw Error('Invalid receipt decision');
+   log(JSON.stringify({status:'FACTS_RECEIPT_DECISION',date:item.date,...evidence}));
+   return {item,evidence};
+ });
+ const next=decisions.find(x=>x.evidence.receipt_decision==='NEW');
+ if(!enabled)return {status:'PLAN_ONLY',candidate_count:candidates.length,new_count:decisions.filter(x=>x.evidence.receipt_decision==='NEW').length};
+ if(!next)return {status:'NO_NEW_FACTS_RECEIPT',candidate_count:candidates.length};
+ return send(next.item,{repository,log});
+}
 function main(){
  if(!['workflow_dispatch','push'].includes(process.env.GITHUB_EVENT_NAME)||process.env.GITHUB_REF!=='refs/heads/main')throw Error('Main pilot only');
  if(process.env.P2_ENABLE_DISPATCH==='true'&&process.env.GITHUB_EVENT_NAME!=='workflow_dispatch')throw Error('Actual dispatch requires manual invocation');
@@ -69,4 +86,4 @@ function main(){
  console.log(JSON.stringify(dispatchFacts(item,{repository:process.env.GITHUB_REPOSITORY})));
 }
 if(require.main===module)main();
-module.exports={parseDispatchResponse,confirmRun,dispatchFacts};
+module.exports={parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts};

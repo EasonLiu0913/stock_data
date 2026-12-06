@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs');
 const {sourceFingerprint,receiptKey}=require('./lib/p2_dispatch_receipt');
-const {factsPaths}=require('./lib/p2_facts_source_guard');
+const {factsPaths,WORKFLOW:FACTS_WORKFLOW}=require('./lib/p2_facts_source_guard');
 const {execFileSync}=require('node:child_process');
 const dates=require('./resolve_forecast_dates');
 const lib=require('./market_environment_lib');
@@ -97,6 +97,7 @@ function blockedByRuns(runs,now=Date.now()){if(!Array.isArray(runs))throw Error(
 function canDispatchAt(item,now){return !['prepare-market-environment.yml','daily-stock-prediction.yml'].includes(item.workflow)||liveWindow(now,item.date);}
 function dispatch(items,dry,{execute=run,now=()=>new Date(),log=console.log}={}){
   items.forEach(validateItem);
+  if(!dry&&items.some(item=>item.workflow===FACTS_WORKFLOW))throw Error('Facts dispatch requires Receipt reconciler');
   const done=new Set();
   for(const item of items){
     log(JSON.stringify({decision:dry?'PLAN':'CANDIDATE',...item}));

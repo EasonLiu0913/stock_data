@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {parseDispatchResponse,confirmRun,dispatchFacts}=require('../scripts/dispatch_p2_facts_pilot');
+const {parseDispatchResponse,confirmRun,dispatchFacts,reconcileFacts}=require('../scripts/dispatch_p2_facts_pilot');
 const workflow='analyze-daily-gainers-margin-flow-2200.yml',repository='owner/repo';
 const item={workflow,field:'date',date:'20261203',receipt_key:'a'.repeat(64),sources:Array(15).fill({})};
 const run={id:123,event:'workflow_dispatch',head_branch:'main',path:'.github/workflows/'+workflow,head_repository:{full_name:repository}};
@@ -21,3 +21,29 @@ test('documented 2026 API request uses one POST and no obsolete flag',()=>{let r
 
 test('compact inventory projection preserves safety and rejects incomplete page',()=>{let request;const f=fixture({api:args=>{request=args;return '{"total_count":2,"workflow_runs":[]}';}});assert.throws(()=>dispatchFacts(item,f.opts),/Incomplete run inventory/);assert.ok(request.includes('--jq'));assert.equal(f.reservations,0);});
 test('older active runs beyond first hundred block dispatch',()=>{const rows=Array.from({length:100},()=>({status:'completed',created_at:'2026-01-01T00:00:00Z'}));const f=fixture({api:args=>args.at(-1).includes('status=queued')?'{"total_count":1}':JSON.stringify({total_count:279,workflow_runs:rows})});assert.equal(dispatchFacts(item,f.opts).status,'SKIP_ACTIVE_OR_COOLDOWN');assert.equal(f.reservations,0);});
+
+const candidate=(date,key)=>({...item,date,receipt_key:key.repeat(64)});
+const decision=(item,d)=>({receipt_key:item.receipt_key,receipt_decision:d});
+test('production plan-only inspects but never dispatches',()=>{
+ const a=candidate('20261203','a');
+ const result=reconcileFacts([a],{inspect:x=>decision(x,'NEW'),send:()=>{throw Error('unexpected dispatch')},log:()=>{}});
+ assert.equal(result.status,'PLAN_ONLY');assert.equal(result.new_count,1);
+});
+test('production reconciler dispatches only oldest new Facts candidate',()=>{
+ const a=candidate('20261203','a'),b=candidate('20261204','b');let calls=[];
+ const result=reconcileFacts([b,{workflow:'daily-stock-prediction.yml'},a],{enabled:true,inspect:x=>decision(x,'NEW'),send:x=>{calls.push(x);return {status:'QUEUED'}},log:()=>{}});
+ assert.equal(result.status,'QUEUED');assert.deepEqual(calls,[a]);
+});
+test('existing receipt including FAIL never automatically redispatches',()=>{
+ const a=candidate('20261203','a');
+ for(const state of ['PASS','RESERVED','QUEUED','RUNNING','UNKNOWN','FAIL']){
+  const result=reconcileFacts([a],{enabled:true,inspect:x=>({...decision(x,state==='FAIL'?'RETRY':'BLOCK'),receipt_status:state}),send:()=>{throw Error('unexpected dispatch')},log:()=>{}});
+  assert.equal(result.status,'NO_NEW_FACTS_RECEIPT');
+ }
+});
+test('invalid receipt decision or evidence failure prevents all dispatch',()=>{
+ const a=candidate('20261203','a'),b=candidate('20261204','b');
+ const send=()=>{throw Error('unexpected dispatch')};
+ assert.throws(()=>reconcileFacts([a,b],{enabled:true,inspect:x=>x===a?decision(x,'NEW'):decision(x,'INVALID'),send,log:()=>{}}),/Invalid receipt decision/);
+ assert.throws(()=>reconcileFacts([a],{enabled:true,inspect:()=>{throw Error('ledger unavailable')},send,log:()=>{}}),/ledger unavailable/);
+});

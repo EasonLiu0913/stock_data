@@ -37,3 +37,9 @@ test('cutoff rechecked after inventory request',()=>{
   let n=0,calls=0;dispatch([item],false,opts(()=>{calls++;return JSON.stringify({workflow_runs:[]})},()=>new Date(n++<2?'2026-12-07T08:59:59+08:00':'2026-12-07T09:00:00+08:00')));
   assert.equal(calls,1);
 });
+
+test('generic dispatch cannot bypass Facts receipt even after another candidate',()=>{
+ const facts={workflow:'analyze-daily-gainers-margin-flow-2200.yml',field:'date',date:'20261204'};
+ assert.throws(()=>dispatch([item,facts],false,opts(()=>{throw Error('unexpected network')})),/Facts dispatch requires Receipt reconciler/);
+ dispatch([facts],true,opts(()=>{throw Error('unexpected network')}));
+});

@@ -1,6 +1,11 @@
 name: "[03 市場環境] P2 Completion Orchestrator"
 on:
   workflow_dispatch:
+    inputs:
+      enable_facts_dispatch:
+        description: 'Explicitly enable one Receipt-backed Facts dispatch; default PLAN-only'
+        type: boolean
+        default: false
   workflow_run:
     workflows: ['[CI] P2 Completion Orchestrator']
     types: [completed]
@@ -41,7 +46,7 @@ jobs:
           set -euo pipefail
           echo "PLAN_ONLY: no dispatch permission" | tee -a "$GITHUB_STEP_SUMMARY"
           git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
-          node --test tests/orchestrate_p2_completion.test.js
+          node --test tests/orchestrate_p2_completion.test.js tests/p2_facts_dispatch_pilot.test.js
           node - <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
           const {plan,dispatch}=require('./scripts/orchestrate_p2_completion');
           const items=plan();
@@ -52,4 +57,37 @@ jobs:
             console.log(JSON.stringify({decision:'RECEIPT_PLAN',workflow:item.workflow,date:item.date,...inspectCandidate(item)}));
           }
           dispatch(items,true);
+          const {reconcileFacts}=require('./scripts/dispatch_p2_facts_pilot');
+          console.log(JSON.stringify(reconcileFacts(items)));
+          NODE
+  dispatch-facts:
+    needs: reconcile
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.enable_facts_dispatch == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Replan and dispatch at most one new Facts receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          node --test tests/orchestrate_p2_completion.test.js tests/p2_dispatch_receipt.test.js tests/p2_receipt_ledger.test.js tests/p2_facts_source_guard.test.js tests/p2_facts_dispatch_pilot.test.js tests/p2_facts_result.test.js
+          node - <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
+          const {plan}=require('./scripts/orchestrate_p2_completion');
+          const {reconcileFacts}=require('./scripts/dispatch_p2_facts_pilot');
+          console.log(JSON.stringify(reconcileFacts(plan(),{enabled:true,repository:process.env.GITHUB_REPOSITORY})));
           NODE
