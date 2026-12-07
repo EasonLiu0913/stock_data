@@ -17,6 +17,8 @@ on:
       - "tests/generate_prediction_version_ui.test.js"
       - "scripts/crawl_wantgoo_margin_observation.js"
       - "tests/crawl_wantgoo_margin_observation.test.js"
+      - "scripts/crawl_wantgoo_margin_html.js"
+      - "tests/crawl_wantgoo_margin_html.test.js"
 permissions:
   contents: read
 concurrency:
@@ -42,10 +44,11 @@ jobs:
           node --check scripts/verify_market_environment.js
           node --check scripts/generate_all_stock_predictions_v2.js
           node --check scripts/crawl_wantgoo_margin_observation.js
+          node --check scripts/crawl_wantgoo_margin_html.js
       - name: Run read-only regression suites
         run: |
           set -euo pipefail
-          node --test tests/sma_suspension_policy.test.js tests/market_environment_null_safety.test.js tests/prediction_v2_null_safety.test.js tests/generate_all_stock_predictions_v2.test.js tests/v2_prediction_contract.test.js tests/generate_prediction_version_ui.test.js tests/crawl_wantgoo_margin_observation.test.js | tee regression.log
+          node --test tests/sma_suspension_policy.test.js tests/market_environment_null_safety.test.js tests/prediction_v2_null_safety.test.js tests/generate_all_stock_predictions_v2.test.js tests/v2_prediction_contract.test.js tests/generate_prediction_version_ui.test.js tests/crawl_wantgoo_margin_observation.test.js tests/crawl_wantgoo_margin_html.test.js | tee regression.log
       - name: Preserve regression logs
         if: always()
         uses: actions/upload-artifact@v7
