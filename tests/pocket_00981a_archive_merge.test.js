@@ -74,3 +74,23 @@ test('workflow retry retains fresh remote and never replaces archive directory',
   assert.doesNotMatch(workflow,/rm -rf data_pocket/);
   assert.match(workflow,/git push origin HEAD:main/);
 });
+
+test('only successful durable data push enables Pages handoff',()=>{
+  assert.match(workflow,/outputs:\s+archive_changed: \$\{\{ steps\.commit_archive\.outputs\.changed \}\}/);
+  assert.match(workflow,/if git diff --staged --quiet; then\s+echo "Validated data already present"\s+echo "changed=false" >> "\$GITHUB_OUTPUT"\s+exit 0/);
+  assert.match(workflow,/if git push origin HEAD:main; then\s+echo "changed=true" >> "\$GITHUB_OUTPUT"\s+exit 0/);
+  assert.equal((workflow.match(/echo "changed=true"/g)||[]).length,1);
+});
+test('Pages handoff requires successful changed archive and separate Pocket date',()=>{
+  const job=workflow.slice(workflow.indexOf('  deploy_pocket_pages:'));
+  assert.match(job,/needs: crawl-pocket-00981a/);
+  assert.match(job,/needs\.crawl-pocket-00981a\.result == 'success' && needs\.crawl-pocket-00981a\.outputs\.archive_changed == 'true'/);
+  assert.match(job,/uses: \.\/\.github\/workflows\/deploy-pages\.yml/);
+  assert.match(job,/pocket_expected_date: \$\{\{ needs\.crawl-pocket-00981a\.outputs\.target_date \}\}/);
+  assert.doesNotMatch(job,/\n\s+target_date:/);
+});
+test('only downstream publication receives Pages permissions',()=>{
+  const job=workflow.slice(workflow.indexOf('  deploy_pocket_pages:'));
+  assert.match(job,/permissions:\s+contents: read\s+pages: write\s+id-token: write/);
+  assert.doesNotMatch(workflow.slice(0,workflow.indexOf('  deploy_pocket_pages:')),/pages: write|id-token: write/);
+});
