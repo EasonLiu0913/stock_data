@@ -1,0 +1,55 @@
+name: "[TEST] Pocket 00981A Historical Archive Audit"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/audit_pocket_00981a_history.js'
+      - '.github/workflows/audit-pocket-00981a-history.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/audit_pocket_00981a_history.js
+            /scripts/lib/twse_trading_day.js
+            /config/twse_non_trading_days.json
+            /data_pocket/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Audit existing historical snapshots without network
+        run: |
+          set -euo pipefail
+          node --check scripts/audit_pocket_00981a_history.js
+          node scripts/audit_pocket_00981a_history.js | tee "$RUNNER_TEMP/pocket-history-audit.json"
+          {
+            echo '## 00981A historical archive audit (report only)'
+            echo 'Known historical gaps are reported, not filled.'
+            echo '```json'
+            cat "$RUNNER_TEMP/pocket-history-audit.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          git diff --exit-code -- data_pocket
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
