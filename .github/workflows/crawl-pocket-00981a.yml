@@ -1,4 +1,4 @@
-name: "[01 台股資料] Crawl Pocket 00981A Data"
+name: "[01 台股資料] Crawl Wantgoo 00981A Data"
 
 on:
   schedule:
@@ -16,6 +16,10 @@ on:
     - cron: '0 11 * * 1,2,3,4,5' # advance 0 min
   workflow_dispatch:
     inputs:
+      force_source_check:
+        description: "Validate Wantgoo even if target holdings already exist"
+        type: boolean
+        default: false
       expected_holdings_date:
         description: "Verified target trading date YYYYMMDD (for holidays/manual recovery); blank uses latest closed trading date"
         required: false
@@ -49,6 +53,7 @@ jobs:
           POCKET_EXPECTED_HOLDINGS_DATE: ${{ inputs.expected_holdings_date || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           POCKET_SCHEDULE: ${{ github.event.schedule || '' }}
+          FORCE_SOURCE_CHECK: ${{ inputs.force_source_check || false }}
         id: check_holdings
         run: |
           set -euo pipefail
@@ -96,7 +101,7 @@ jobs:
           if [[ "$HOLDINGS_DATE" > "$EXPECTED" ]]; then
             echo "Newer holdings already present; refusing historical latest overwrite."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-          elif [ "$HOLDINGS_DATE" = "$EXPECTED" ]; then
+          elif [ "$HOLDINGS_DATE" = "$EXPECTED" ] && [ "$FORCE_SOURCE_CHECK" != true ]; then
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             echo "Latest holdings data date matches expected (${EXPECTED}). Crawler will not run."
           else
@@ -104,11 +109,16 @@ jobs:
             echo "Latest holdings data date is ${HOLDINGS_DATE:-empty}, not expected (${EXPECTED}). Crawler will run."
           fi
 
-      - name: Run Pocket 00981A crawler
-        env:
-          POCKET_EXPECTED_HOLDINGS_DATE: ${{ steps.check_holdings.outputs.expected }}
+      - name: Install Wantgoo browser dependencies
         if: steps.check_holdings.outputs.should_run == 'true'
-        run: node scripts/crawl_pocket_00981A_holdings.js
+        run: |
+          npm ci
+          npx playwright install chromium
+      - name: Run Wantgoo 00981A crawler
+        env:
+          WANTGOO_EXPECTED_HOLDINGS_DATE: ${{ steps.check_holdings.outputs.expected }}
+        if: steps.check_holdings.outputs.should_run == 'true'
+        run: node scripts/crawl_wantgoo_00981A_holdings.js
 
       - name: Commit and push changes
         if: steps.check_holdings.outputs.should_run == 'true'
@@ -121,7 +131,7 @@ jobs:
           TMP_DIR=$(mktemp -d)
           trap 'rm -rf "$TMP_DIR"' EXIT
 
-          # Preserve this runner's validated Pocket outputs before rebasing onto
+          # Preserve this runner's validated Wantgoo outputs before rebasing onto
           # a newer remote main. Only data_pocket is replayed.
           cp -a data_pocket "$TMP_DIR/data_pocket"
 
@@ -139,8 +149,8 @@ jobs:
           for i in 1 2 3; do
             git fetch origin main
 
-            if pocket_remote_equivalent; then
-              echo "Remote main already contains equivalent Pocket 00981A data; treating this run as successfully superseded."
+            if [[ "${{ inputs.force_source_check || false }}" != true ]] && pocket_remote_equivalent; then
+              echo "Remote main already contains equivalent Wantgoo 00981A data; treating this run as successfully superseded."
               exit 0
             fi
 
@@ -159,15 +169,15 @@ jobs:
             git add data_pocket/
 
             if git diff --staged --quiet; then
-              echo "No Pocket 00981A changes remain after refreshing main"
+              echo "No Wantgoo 00981A changes remain after refreshing main"
               exit 0
             fi
 
             CURRENT_DATE=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
-            git commit -m "chore: update Pocket 00981A data ${CURRENT_DATE}"
+            git commit -m "chore: update Wantgoo 00981A data ${CURRENT_DATE}"
 
             if git push origin HEAD:main; then
-              echo "Pocket 00981A changes pushed successfully"
+              echo "Wantgoo 00981A changes pushed successfully"
               exit 0
             fi
 
@@ -177,11 +187,11 @@ jobs:
 
           git fetch origin main
           if pocket_remote_equivalent; then
-            echo "Remote main received equivalent Pocket 00981A data during retries; treating as success."
+            echo "Remote main received equivalent Wantgoo 00981A data during retries; treating as success."
             exit 0
           fi
 
-          echo "Failed to push Pocket 00981A changes after race-safe retries"
+          echo "Failed to push Wantgoo 00981A changes after race-safe retries"
           exit 1
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
