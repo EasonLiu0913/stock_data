@@ -1,0 +1,71 @@
+name: "[TEST] Pocket 00981A Pages Handoff"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-pocket-00981a-pages-handoff.yml'
+permissions:
+  contents: read
+jobs:
+  archive-gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.verify.outputs.ready }}
+      target_date: ${{ steps.verify.outputs.target_date }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /data_pocket/
+            /scripts/build_pocket_00981a_snapshot_index.js
+            /scripts/lib/twse_trading_day.js
+            /config/twse_non_trading_days.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify existing durable snapshot without crawling
+        id: verify
+        run: |
+          node - <<'NODE'
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const {build}=require('./scripts/build_pocket_00981a_snapshot_index');
+          const index=build('data_pocket');
+          const target='20261207';
+          assert.ok(index.count>=103);
+          assert.equal(index.entries[target]?.rows,55);
+          console.log('HANDOFF_EXISTING_ARCHIVE_VERIFIED',JSON.stringify({target,count:index.count,sha256:index.entries[target].sha256}));
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'ready=true\ntarget_date='+target+'\n');
+          NODE
+          git diff --exit-code
+  deploy:
+    name: Test reusable Pages call with verified existing Pocket snapshot
+    needs: archive-gate
+    if: ${{ needs.archive-gate.result == 'success' && needs.archive-gate.outputs.ready == 'true' }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
+    with:
+      pocket_expected_date: ${{ needs.archive-gate.outputs.target_date }}
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
