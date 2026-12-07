@@ -12,6 +12,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/crawl_pocket_00981A_holdings.js
+            /scripts/pocket_00981a_freshness.js
+            /scripts/lib/twse_trading_day.js
+            /config/twse_non_trading_days.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
       - name: Inventory December 7 collection runs (read only)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,6 +55,32 @@ jobs:
                   print("DAILY_JOB",json.dumps({"run_id":rid,"id":j["id"],"name":j["name"],"conclusion":j.get("conclusion"),"started_taipei":local(j.get("started_at")),"steps":[{"name":s["name"],"conclusion":s.get("conclusion")} for s in j.get("steps",[])]}))
           print("DAILY_AUDIT_READ_ONLY")
           PY
+      - name: Probe latest Pocket holdings without writing archive
+        env:
+          POCKET_EXPECTED_HOLDINGS_DATE: '20261207'
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const path = require('node:path');
+          const {createRequire} = require('node:module');
+          const filename=path.resolve('scripts/crawl_pocket_00981A_holdings.js');
+          const source=fs.readFileSync(filename,'utf8');
+          const entry=source.indexOf('(async () => {');
+          if(entry<0 || source.indexOf('(async () => {',entry+1)>=0)throw Error('Crawler entry boundary changed');
+          const context=vm.createContext({require:createRequire(filename),__dirname:path.dirname(filename),console,fetch,URLSearchParams,AbortSignal,Buffer,setTimeout,clearTimeout});
+          vm.runInContext(source.slice(0,entry),context,{filename});
+          vm.runInContext(`(async()=>{
+            const token=await fetchAnonymousToken();
+            const payload=await fetchPocketData(HOLDINGS_API_URL,'holdings',token);
+            const rows=payload.Data.map(normalizeHolding);
+            const summary=summarize(rows);
+            console.log('POCKET_LATEST_PROBE',JSON.stringify({summary,dates:[...new Set(rows.map(r=>r.date))],expected:'20261207'}));
+            try {assertFreshHoldings(summary,rows,'20261207');console.log('POCKET_TARGET_READY');}
+            catch(e){if(summary.date<'20261207'&&/^STALE_HOLDINGS/.test(e.message)){console.log('POCKET_TARGET_NOT_READY');return;}throw e;}
+          })()`,context).catch(e=>{console.error(e.message);process.exitCode=1});
+          NODE
+          git diff --exit-code
   schedule-timing-summary:
     # schedule-timing-summary:v1
     name: 排程時間摘要
