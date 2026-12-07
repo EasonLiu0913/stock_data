@@ -1,4 +1,4 @@
-name: "[01 台股資料] Crawl Wantgoo 00981A Data"
+name: "[01 台股資料] Crawl Pocket 00981A Data"
 
 on:
   schedule:
@@ -16,10 +16,6 @@ on:
     - cron: '0 11 * * 1,2,3,4,5' # advance 0 min
   workflow_dispatch:
     inputs:
-      force_source_check:
-        description: "Validate Wantgoo even if target holdings already exist"
-        type: boolean
-        default: false
       expected_holdings_date:
         description: "Verified target trading date YYYYMMDD (for holidays/manual recovery); blank uses latest closed trading date"
         required: false
@@ -36,13 +32,7 @@ concurrency:
 jobs:
   crawl-pocket-00981a:
     runs-on: ubuntu-24.04
-    container: mcr.microsoft.com/playwright:v1.57.0-noble
-    defaults:
-      run:
-        shell: bash
     steps:
-      - name: Trust runner workspace for Git
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -59,7 +49,6 @@ jobs:
           POCKET_EXPECTED_HOLDINGS_DATE: ${{ inputs.expected_holdings_date || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           POCKET_SCHEDULE: ${{ github.event.schedule || '' }}
-          FORCE_SOURCE_CHECK: ${{ inputs.force_source_check || false }}
         id: check_holdings
         run: |
           set -euo pipefail
@@ -107,7 +96,7 @@ jobs:
           if [[ "$HOLDINGS_DATE" > "$EXPECTED" ]]; then
             echo "Newer holdings already present; refusing historical latest overwrite."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-          elif [ "$HOLDINGS_DATE" = "$EXPECTED" ] && [ "$FORCE_SOURCE_CHECK" != true ]; then
+          elif [ "$HOLDINGS_DATE" = "$EXPECTED" ]; then
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             echo "Latest holdings data date matches expected (${EXPECTED}). Crawler will not run."
           else
@@ -115,16 +104,11 @@ jobs:
             echo "Latest holdings data date is ${HOLDINGS_DATE:-empty}, not expected (${EXPECTED}). Crawler will run."
           fi
 
-      - name: Install Wantgoo browser dependencies
-        if: steps.check_holdings.outputs.should_run == 'true'
-        run: |
-          npm ci
-          node -e 'const {chromium}=require("playwright");const fs=require("node:fs");const p=chromium.executablePath();if(!fs.existsSync(p))throw Error("Container Chromium missing: "+p);console.log(p)'
-      - name: Run Wantgoo 00981A crawler
+      - name: Run Pocket 00981A crawler
         env:
-          WANTGOO_EXPECTED_HOLDINGS_DATE: ${{ steps.check_holdings.outputs.expected }}
+          POCKET_EXPECTED_HOLDINGS_DATE: ${{ steps.check_holdings.outputs.expected }}
         if: steps.check_holdings.outputs.should_run == 'true'
-        run: node scripts/crawl_wantgoo_00981A_holdings.js
+        run: node scripts/crawl_pocket_00981A_holdings.js
 
       - name: Commit and push changes
         if: steps.check_holdings.outputs.should_run == 'true'
@@ -137,67 +121,67 @@ jobs:
           TMP_DIR=$(mktemp -d)
           trap 'rm -rf "$TMP_DIR"' EXIT
 
-          # Preserve this runner's validated Wantgoo outputs before rebasing onto
-          # a newer remote main. Only data_pocket is replayed.
-          cp -a data_pocket "$TMP_DIR/data_pocket"
-
-          pocket_remote_equivalent() {
-            git show origin/main:data_pocket/00981A_holdings_latest.json > "$TMP_DIR/remote_holdings.json" 2>/dev/null || return 1
-            git show origin/main:data_pocket/00981A_industry_distribution_latest.json > "$TMP_DIR/remote_industry.json" 2>/dev/null || return 1
-
-            node -e 'const fs=require("fs"); const read=f=>JSON.parse(fs.readFileSync(f,"utf8")); const eq=(a,b)=>{a=read(a);b=read(b);return a.summary?.date===b.summary?.date&&JSON.stringify(a.fields)===JSON.stringify(b.fields)&&JSON.stringify(a.rawData)===JSON.stringify(b.rawData)}; process.exit(eq(process.argv[1],process.argv[2])&&eq(process.argv[3],process.argv[4])?0:1)' \
-              "$TMP_DIR/data_pocket/00981A_holdings_latest.json" \
-              "$TMP_DIR/remote_holdings.json" \
-              "$TMP_DIR/data_pocket/00981A_industry_distribution_latest.json" \
-              "$TMP_DIR/remote_industry.json"
-          }
+          # Save only this run's validated output files, not the archive.
+          export TARGET="${{ steps.check_holdings.outputs.expected }}"
+          node - "$TMP_DIR" <<'NODE'
+          const fs=require('node:fs'),p=require('node:path');
+          const dir='data_pocket', out=process.argv[2], target=process.env.TARGET;
+          const read=n=>JSON.parse(fs.readFileSync(p.join(dir,n)));
+          const h=read('00981A_holdings_latest.json'), i=read('00981A_industry_distribution_latest.json');
+          const d=i.summary.date;
+          if(!/^\d{8}$/.test(target)||!/^\d{8}$/.test(d)||h.summary.date!==target||d>target)throw Error('Invalid snapshot dates');
+          const names=['00981A_holdings_'+target+'.json','00981A_industry_distribution_'+d+'.json','00981A_update_'+target+'.json'];
+          for(const n of names)fs.copyFileSync(p.join(dir,n),p.join(out,n));
+          fs.writeFileSync(p.join(out,'manifest.json'),JSON.stringify({target,d,names}));
+          NODE
 
           for i in 1 2 3; do
             git fetch origin main
-
-            if [[ "${{ inputs.force_source_check || false }}" != true ]] && pocket_remote_equivalent; then
-              echo "Remote main already contains equivalent Wantgoo 00981A data; treating this run as successfully superseded."
-              exit 0
-            fi
-
-            if git show origin/main:data_pocket/00981A_holdings_latest.json > "$TMP_DIR/remote_holdings.json" 2>/dev/null; then
-              if node -e 'const fs=require("fs");const a=JSON.parse(fs.readFileSync(process.argv[1]));const b=JSON.parse(fs.readFileSync(process.argv[2]));process.exit(a.summary.date>b.summary.date?0:1)' "$TMP_DIR/remote_holdings.json" "$TMP_DIR/data_pocket/00981A_holdings_latest.json"; then
-                echo "Remote already has newer holdings; refusing rollback."
-                exit 0
-              fi
-            fi
-
-            # Start each retry from a clean current origin/main. This avoids
-            # leaving the runner stuck in an unresolved rebase after a race.
             git reset --hard origin/main
-            rm -rf data_pocket
-            cp -a "$TMP_DIR/data_pocket" data_pocket
+            node - "$TMP_DIR" <<'NODE'
+          const fs=require('node:fs'),p=require('node:path'),assert=require('node:assert/strict');
+          const src=process.argv[2],dir='data_pocket',m=JSON.parse(fs.readFileSync(p.join(src,'manifest.json')));
+          const read=(base,n)=>JSON.parse(fs.readFileSync(p.join(base,n)));
+          const put=(n,v)=>fs.writeFileSync(p.join(dir,n),JSON.stringify(v,null,2),'utf8');
+          const same=(a,b)=>JSON.stringify(a.rawData)===JSON.stringify(b.rawData)&&JSON.stringify(a.fields)===JSON.stringify(b.fields)&&a.summary.date===b.summary.date;
+          const plan=[];
+          for(const n of m.names.slice(0,2)){
+            const v=read(src,n), dest=p.join(dir,n);
+            if(fs.existsSync(dest)){if(!same(read(dir,n),v))throw Error('Conflicting existing snapshot: '+n);}
+            else plan.push([n,v]);
+          }
+          const marker=m.names[2], u=read(src,marker);
+          assert.equal(u.holdings.file,m.names[0]);assert.equal(u.industryDistribution.file,m.names[1]);
+          assert.equal(u.holdings.dataDate,m.target);assert.equal(u.industryDistribution.dataDate,m.d);
+          if(fs.existsSync(p.join(dir,marker))){
+            const prior=read(dir,marker);
+            if(prior.holdings.file!==u.holdings.file||prior.industryDistribution.file!==u.industryDistribution.file)throw Error('Conflicting existing update marker');
+          }else plan.push([marker,u]);
+          for(const [n,v] of plan)put(n,v);
+          for(const [kind,date,n] of [['holdings',m.target,m.names[0]],['industry_distribution',m.d,m.names[1]]]){
+            const latest='00981A_'+kind+'_latest.json';
+            const prior=fs.existsSync(p.join(dir,latest))?read(dir,latest):null;
+            if(prior&&!/^\d{8}$/.test(prior.summary?.date))throw Error('Invalid existing latest date');
+            if(!prior||prior.summary.date<date)put(latest,read(dir,n));
+            else if(prior.summary.date===date&&!same(prior,read(dir,n)))throw Error('Conflicting latest: '+latest);
+          }
+          const all=fs.readdirSync(dir).sort();
+          const index=read(dir,'files.json');
+          const next={...index,holdings:all.filter(n=>/^00981A_holdings_\d{8}\.json$/.test(n)),industryDistribution:all.filter(n=>/^00981A_industry_distribution_\d{8}\.json$/.test(n)),updates:all.filter(n=>/^00981A_update_\d{8}\.json$/.test(n)),latest:{holdings:'00981A_holdings_latest.json',industryDistribution:'00981A_industry_distribution_latest.json'}};
+          if(JSON.stringify(index)!==JSON.stringify(next))put('files.json',next);
+          console.log('Incremental archive merge complete; existing dated snapshots preserved');
+          NODE
             git add data_pocket/
-
             if git diff --staged --quiet; then
-              echo "No Wantgoo 00981A changes remain after refreshing main"
+              echo "Validated data already present"
               exit 0
             fi
-
             CURRENT_DATE=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
-            git commit -m "chore: update Wantgoo 00981A data ${CURRENT_DATE}"
-
-            if git push origin HEAD:main; then
-              echo "Wantgoo 00981A changes pushed successfully"
-              exit 0
-            fi
-
-            echo "Push race detected, refreshing latest main before retry $i..."
+            git commit -m "chore: update Pocket 00981A data $CURRENT_DATE"
+            if git push origin HEAD:main; then exit 0; fi
             sleep 5
           done
-
-          git fetch origin main
-          if pocket_remote_equivalent; then
-            echo "Remote main received equivalent Wantgoo 00981A data during retries; treating as success."
-            exit 0
-          fi
-
-          echo "Failed to push Wantgoo 00981A changes after race-safe retries"
+          echo "Failed to push Pocket data after three attempts"
           exit 1
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
