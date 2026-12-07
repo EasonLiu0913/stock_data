@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'scripts/audit_pocket_00981a_history.js'
+      - 'scripts/build_pocket_00981a_snapshot_index.js'
       - 'config/twse_non_trading_days.json'
       - 'scripts/lib/twse_trading_day.js'
       - '.github/workflows/audit-pocket-00981a-history.yml'
@@ -19,6 +20,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/audit_pocket_00981a_history.js
+            /scripts/build_pocket_00981a_snapshot_index.js
             /scripts/lib/twse_trading_day.js
             /config/twse_non_trading_days.json
             /data_pocket/
@@ -38,6 +40,9 @@ jobs:
             cat "$RUNNER_TEMP/pocket-history-audit.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          node --check scripts/build_pocket_00981a_snapshot_index.js
+          node scripts/build_pocket_00981a_snapshot_index.js > "$RUNNER_TEMP/pocket-snapshot-index.json"
+          node -e 'const fs=require("node:fs"),a=JSON.parse(fs.readFileSync(process.argv[1])),b=JSON.parse(fs.readFileSync(process.argv[2]));if(a.validDays!==b.count)throw Error("Index and archive count mismatch");for(const d of a.missing)if(b.entries[d])throw Error("Missing date incorrectly indexed");const resolved=a.markerIssues.filter(m=>b.entries[m.date]);console.log(JSON.stringify({indexed:b.count,resolvedLegacyMarkerIssues:resolved.map(m=>m.date),unresolvedMarkerIssues:a.markerIssues.filter(m=>!b.entries[m.date]),latest:b.end},null,2));' "$RUNNER_TEMP/pocket-history-audit.json" "$RUNNER_TEMP/pocket-snapshot-index.json"
           git diff --exit-code -- data_pocket
   schedule-timing-summary:
     # schedule-timing-summary:v1
