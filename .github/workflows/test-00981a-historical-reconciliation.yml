@@ -14,20 +14,27 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        date: ['2026-12-02','2026-12-04','2026-12-03','2026-07-10']
+        date: ['2026-12-03']
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
             /data_pocket/
+            /scripts/validate_pocket_00981a_history_candidate.js
+            /scripts/lib/twse_trading_day.js
+            /config/twse_non_trading_days.json
           sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
       - name: Inspect historical public snapshot and compare existing archive
         env:
           TARGET: ${{ matrix.date }}
         run: |
           python3 - <<'PY'
-          import os, re, json, hashlib, urllib.request, urllib.error, urllib.robotparser
+          import os, re, json, hashlib, urllib.request, urllib.error, urllib.robotparser, tempfile, subprocess
+          from datetime import datetime, timezone
           from urllib.parse import urlsplit
           from html.parser import HTMLParser
           from decimal import Decimal
@@ -45,16 +52,16 @@ jobs:
                   raw=r.read(8*1024*1024+1)
                   if len(raw)>8*1024*1024: raise SystemExit("Oversized response")
                   print("HTTP",r.status,urlsplit(u).path,"bytes",len(raw),"sha256",hashlib.sha256(raw).hexdigest())
-                  return raw.decode(r.headers.get_content_charset() or "utf-8"),r.headers.get("Content-Type","")
+                  return raw.decode(r.headers.get_content_charset() or "utf-8"),r.headers.get("Content-Type",""),hashlib.sha256(raw).hexdigest()
           try:
-              policy,ct=get(origin+"/robots.txt")
+              policy,ct,_=get(origin+"/robots.txt")
               if "html" in ct.lower() or re.search(r"<\s*(?:html|!doctype)",policy,re.I): raise SystemExit("ACCESS_STOP invalid robots")
           except urllib.error.HTTPError as e:
               if e.code!=404: raise SystemExit("ACCESS_STOP robots HTTP "+str(e.code))
               policy=""
           rp=urllib.robotparser.RobotFileParser(); rp.parse(policy.splitlines())
           if not rp.can_fetch(agent,url): raise SystemExit("ACCESS_STOP robots disallows page")
-          try: html,ct=get(url)
+          try: html,ct,digest=get(url)
           except urllib.error.HTTPError as e: raise SystemExit("PAGE_HTTP "+str(e.code)+"; no retry")
           if re.search(r"<title[^>]*>\s*(?:just a moment|access denied|attention required)|verify you are human",html,re.I): raise SystemExit("ACCESS_STOP challenge")
           class Parse(HTMLParser):
@@ -110,6 +117,33 @@ jobs:
           print("future schema matches",len(futures))
           if len(futures)!=1 or futures[0][0]!=target: raise SystemExit("Futures date or schema unverified")
           fd,fq,fw,fm=futures[0]
+          retrieved_at=datetime.now(timezone.utc).isoformat()
+          compact=target.replace("-","")
+          future_qty=decimal(fq)
+          if not future_qty.is_finite() or future_qty!=future_qty.to_integral_value():
+              raise SystemExit("Invalid futures quantity")
+          candidate={
+              "schemaVersion":1,"etfId":"00981A","dataDate":compact,
+              "source":{"name":"zdsetf","url":url,"retrievedAt":retrieved_at,
+                        "responseSha256":digest,"reuseStatus":"UNVERIFIED"},
+              "declaredEquityCount":int(declared[0]),
+              "equities":[{"date":compact,"symbol":code,"quantity":int(q),"weightPercent":float(w)} for code,(q,w) in rows.items()],
+              "futuresCoverage":"VERIFIED",
+              "futures":[{"date":compact,"symbol":fm.replace("/","")+"TX","quantity":int(future_qty),"weightPercent":float(decimal(fw))}],
+              "otherAssets":{"C_NTD":None,"M_NTD":None,"RDI_NTD":None,"RP_NTD":None}
+          }
+          # Temporary candidate only: no artifact upload, no raw rows in logs.
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
+              candidate_file=Path(tmp)/"candidate.json"
+              candidate_file.write_text(json.dumps(candidate),encoding="utf-8")
+              result=subprocess.run(["node","scripts/validate_pocket_00981a_history_candidate.js",str(candidate_file),compact],capture_output=True,text=True)
+              if result.returncode:
+                  raise SystemExit("CANDIDATE_CONTRACT_REJECTED")
+              report=json.loads(result.stdout)
+              if report.get("productionImportAllowed") is not False or report.get("coverage")!="EQUITY_FUTURES_ONLY" or report.get("reuseEvidenceDeclared") is not False:
+                  raise SystemExit("CANDIDATE_GATE_MISMATCH")
+              print("CANDIDATE_VALIDATION",json.dumps(report))
+          print("candidate temporary directory removed; no artifact upload")
           file=Path("data_pocket/00981A_holdings_"+target.replace("-","")+".json")
           if file.exists():
               d=json.loads(file.read_text())
@@ -129,6 +163,9 @@ jobs:
           else: print("HISTORICAL_CANDIDATE_ONLY; no archive to compare")
           print("Other assets and reuse authorization not verified; no data writes")
           PY
+      - name: Confirm tracked archive unchanged
+        if: always()
+        run: git diff --exit-code -- data_pocket
   schedule-timing-summary:
     # schedule-timing-summary:v1
     name: 排程時間摘要
