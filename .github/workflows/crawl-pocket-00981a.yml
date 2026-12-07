@@ -36,7 +36,13 @@ concurrency:
 jobs:
   crawl-pocket-00981a:
     runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.57.0-noble
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Trust runner workspace for Git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -113,7 +119,7 @@ jobs:
         if: steps.check_holdings.outputs.should_run == 'true'
         run: |
           npm ci
-          npx playwright install chromium
+          node -e 'const {chromium}=require("playwright");const fs=require("node:fs");const p=chromium.executablePath();if(!fs.existsSync(p))throw Error("Container Chromium missing: "+p);console.log(p)'
       - name: Run Wantgoo 00981A crawler
         env:
           WANTGOO_EXPECTED_HOLDINGS_DATE: ${{ steps.check_holdings.outputs.expected }}
