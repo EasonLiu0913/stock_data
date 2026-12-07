@@ -48,6 +48,9 @@ jobs:
             data_fubon_brokers_trade
             data_market_news
             data_twse_margin_maintenance
+            data_pocket
+            data_wantgoo_margin
+            data_tdcc_shareholding/latest.json
             data_fubon
             research_pending/daily-gainers-ai
             recovery-requests/daily-gainers
@@ -166,7 +169,11 @@ jobs:
                 return 0
               fi
             fi
-            gh workflow run "$workflow" --ref main -f date="$TARGET"
+            case "$workflow" in
+              crawl-pocket-00981a.yml) gh workflow run "$workflow" --ref main -f expected_holdings_date="$TARGET" ;;
+              crawl-tdcc-shareholding-snapshot.yml) gh workflow run "$workflow" --ref main ;;
+              *) gh workflow run "$workflow" --ref main -f date="$TARGET" ;;
+            esac
             dispatched=$((dispatched+1))
             echo "DISPATCHED $workflow date=$TARGET for missing $file" >> "$GITHUB_STEP_SUMMARY"
           }
@@ -188,6 +195,23 @@ jobs:
                 else
                   echo "RUNNING crawl-sma.yml; defer retry" >> "$GITHUB_STEP_SUMMARY"
                 fi
+              fi
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            elif [[ "$maintenance" == "time_sensitive_sources" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              # Only collect prior closed-session data; source-specific date gates remain authoritative.
+              if ! jq -e --arg d "$TARGET" '.summary.date >= $d' data_pocket/00981A_holdings_latest.json >/dev/null 2>&1; then
+                dispatch_missing "data_pocket/00981A_holdings_latest.json" "crawl-pocket-00981a.yml" explicit
+              fi
+              dispatch_missing "data_wantgoo_margin/normalized/${TARGET}_wantgoo_margin.json" "crawl-wantgoo-margin-observation.yml"
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            elif [[ "$maintenance" == "tdcc_weekly" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              # TDCC archives the actual official observed date, never backdates availability.
+              if ! jq -e --arg d "$TARGET" '(.observed_date|gsub("-";"")) >= $d' data_tdcc_shareholding/latest.json >/dev/null 2>&1; then
+                dispatch_missing "data_tdcc_shareholding/latest.json" "crawl-tdcc-shareholding-snapshot.yml" explicit
               fi
               echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
               exit 0
