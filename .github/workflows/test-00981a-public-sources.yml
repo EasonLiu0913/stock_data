@@ -84,5 +84,70 @@ jobs:
           print("table row/cell counts",p.tables[:30])
           print("date candidates",sorted(set(re.findall(r"20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}",visible)))[:30])
           if not (markers["00981A"] and markers["持股"]): raise SystemExit("HTML evidence insufficient")
+          if os.environ["SOURCE"]=="super168":
+              from decimal import Decimal
+              class Detail(HTMLParser):
+                  def __init__(self):
+                      super().__init__(); self.tables=[]; self.table=None; self.row=None; self.cell=None; self.attrs=set(); self.json_count=0
+                  def handle_starttag(self,t,a):
+                      a=dict(a)
+                      self.attrs.update(k for k in a if k.startswith("data-"))
+                      if t=="script" and ("json" in a.get("type","").lower() or a.get("id")=="__NEXT_DATA__"): self.json_count+=1
+                      if t=="table":
+                          if self.table is not None: raise ValueError("Nested table unsupported")
+                          self.table=[]
+                      elif t=="tr" and self.table is not None: self.row=[]
+                      elif t in ("td","th") and self.row is not None: self.cell=[]
+                  def handle_data(self,d):
+                      if self.cell is not None: self.cell.append(d)
+                  def handle_endtag(self,t):
+                      if t in ("td","th") and self.cell is not None:
+                          self.row.append(" ".join("".join(self.cell).split())); self.cell=None
+                      elif t=="tr" and self.row is not None:
+                          self.table.append(self.row); self.row=None
+                      elif t=="table" and self.table is not None:
+                          self.tables.append(self.table); self.table=None
+              q=Detail(); q.feed(html)
+              print("data attribute names",sorted(q.attrs),"JSON script count",q.json_count)
+              candidates=[]
+              for i,t in enumerate(q.tables):
+                  if not t: continue
+                  header=t[0]
+                  print("table",i,"header",repr(header),"data rows",len(t)-1)
+                  if any("權重" in x for x in header) and any("股數" in x or "張數" in x for x in header) and any("代號" in x or "股票" in x for x in header):
+                      candidates.append(t)
+              if len(candidates)!=1: raise SystemExit("Holdings schema ambiguous or missing")
+              t=candidates[0]; h=t[0]
+              wi=[i for i,x in enumerate(h) if "權重" in x and "變" not in x and "增減" not in x]
+              qi=[i for i,x in enumerate(h) if ("股數" in x or "張數" in x) and "變" not in x and "增減" not in x]
+              if len(wi)!=1 or len(qi)!=1: raise SystemExit("Weight/quantity columns ambiguous")
+              rows=t[1:]
+              if not rows or any(len(r)!=len(h) for r in rows): raise SystemExit("Row width mismatch")
+              def num(s): return Decimal(s.replace(",","").replace("%","").strip())
+              weights=[num(r[wi[0]]) for r in rows]
+              qty=[num(r[qi[0]]) for r in rows]
+              total=sum(weights)
+              if any(w<0 or w>100 for w in weights) or not 0<total<=Decimal("100.5") or any(n<0 for n in qty): raise SystemExit("Numeric validation failure")
+              print("holdings data rows",len(rows),"weight sum",total,"zero weights",sum(w==0 for w in weights))
+              print("quantity label",h[qi[0]],"fractional quantities",sum(n!=n.to_integral_value() for n in qty))
+              print("Exact share precision and holdings-specific date still require independent reconciliation; no production write")
           print("CANDIDATE_HTML_OK; not a verified holdings snapshot; terms and redistribution permission pending")
           PY
+
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
+
