@@ -19,7 +19,7 @@ jobs:
           - source: super168
             url: https://super168.work/etf/00981A
           - source: etfinfo
-            url: https://www.etfinfo.tw/etf/00981A/active
+            url: https://www.etfinfo.tw/etf/00981A/holdings
           - source: moneydj
             url: 'https://www.moneydj.com/ETF/X/Basic/Basic0007.xdjhtm?etfid=00981a.tw&topc='
     env:
@@ -164,6 +164,37 @@ jobs:
               if seen!=set(counts) or errors: raise SystemExit("Industry reconciliation failed: "+str(errors))
               print("INDUSTRY_RECONCILED",len(seen),"equity codes unique",len(codes))
               print("Exact share precision and holdings-specific date still require independent reconciliation; no production write")
+          if os.environ["SOURCE"] in ("etfinfo","zhuang","moneydj"):
+              class Schema(HTMLParser):
+                  def __init__(self):
+                      super().__init__(); self.tables=[]; self.stack=[]; self.cell=None
+                  def handle_starttag(self,t,a):
+                      if t=="table": self.stack.append({"rows":[],"row":None,"cell":None})
+                      elif self.stack:
+                          v=self.stack[-1]
+                          if t=="tr": v["row"]=[]
+                          elif t in ("td","th") and v["row"] is not None: v["cell"]=[]
+                  def handle_data(self,d):
+                      if self.stack and self.stack[-1]["cell"] is not None: self.stack[-1]["cell"].append(d)
+                  def handle_endtag(self,t):
+                      if not self.stack: return
+                      v=self.stack[-1]
+                      if t in ("td","th") and v["cell"] is not None:
+                          v["row"].append(" ".join("".join(v["cell"]).split())); v["cell"]=None
+                      elif t=="tr" and v["row"] is not None:
+                          v["rows"].append(v["row"]); v["row"]=None
+                      elif t=="table":
+                          self.tables.append(v["rows"]); self.stack.pop()
+              schema=Schema(); schema.feed(html)
+              for i,t in enumerate(schema.tables[:30]):
+                  if not t: continue
+                  print("schema table",i,"header",repr(t[0]),"rows",len(t)-1)
+                  for j,h in enumerate(t[0]):
+                      if not re.search(r"股數|張數|權重|持有",h): continue
+                      values=[r[j].replace(",","").replace("%","").strip() for r in t[1:] if len(r)==len(t[0])]
+                      numbers=[v for v in values if re.fullmatch(r"[+-]?\d+(?:\.\d+)?",v)]
+                      print("numeric column",h,"numeric rows",len(numbers),"fractional rows",sum("." in v and any(x!="0" for x in v.split(".")[1]) for v in numbers))
+              print("Public visible fields only; precision and asset coverage not certified")
           print("CANDIDATE_HTML_OK; not a verified holdings snapshot; terms and redistribution permission pending")
           PY
 
