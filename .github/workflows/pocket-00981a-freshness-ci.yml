@@ -5,6 +5,8 @@ on:
       - 'scripts/pocket_00981a_freshness.js'
       - 'scripts/crawl_pocket_00981A_holdings.js'
       - 'tests/pocket_00981a_archive_merge.test.js'
+      - 'scripts/validate_pocket_00981a_history_candidate.js'
+      - 'tests/pocket_00981a_history_candidate.test.js'
       - 'scripts/lib/twse_trading_day.js'
       - 'config/twse_non_trading_days.json'
       - 'scripts/crawl_wantgoo_00981A_holdings.js'
@@ -25,6 +27,8 @@ jobs:
             /scripts/pocket_00981a_freshness.js
             /scripts/crawl_pocket_00981A_holdings.js
             /tests/pocket_00981a_archive_merge.test.js
+            /scripts/validate_pocket_00981a_history_candidate.js
+            /tests/pocket_00981a_history_candidate.test.js
             /.github/workflows/crawl-pocket-00981a.yml
             /scripts/lib/twse_trading_day.js
             /config/twse_non_trading_days.json
@@ -40,7 +44,8 @@ jobs:
           node --check scripts/crawl_pocket_00981A_holdings.js
           node --check scripts/crawl_wantgoo_00981A_holdings.js
           node --check scripts/pocket_00981a_freshness.js
-          node --test tests/pocket_00981a_freshness.test.js tests/crawl_wantgoo_00981A_holdings.test.js tests/pocket_00981a_archive_merge.test.js
+          node --check scripts/validate_pocket_00981a_history_candidate.js
+          node --test tests/pocket_00981a_freshness.test.js tests/crawl_wantgoo_00981A_holdings.test.js tests/pocket_00981a_archive_merge.test.js tests/pocket_00981a_history_candidate.test.js
 
   schedule-timing-summary:
     # schedule-timing-summary:v1
