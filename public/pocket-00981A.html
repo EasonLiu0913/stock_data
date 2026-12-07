@@ -144,6 +144,8 @@
         <div class="header">
             <h1 id="pageTitle">00981A ETF 持股內容</h1>
             <div class="meta" id="pageMeta"></div>
+            <div class="meta" id="historyCoverage" role="status"></div>
+            <div id="comparisonWarning" role="status" style="color:#b45309;margin-top:.5rem"></div>
         </div>
 
         <div class="controls">
@@ -184,7 +186,7 @@
                         <th data-key="weightPercent">權重(%)</th>
                         <th data-key="quantityLots">持有數</th>
                         <th data-key="displayUnit">單位</th>
-                        <th data-key="quantityChangeLots">較前期增減張數</th>
+                        <th data-key="quantityChangeLots">較前一交易日增減</th>
                         <th data-key="date">日期</th>
                     </tr>
                 </thead>
@@ -200,6 +202,8 @@
         const INDUSTRY_LATEST_FILE = '00981A_industry_distribution_latest.json';
 
         let filesIndex = null;
+        let historyCoverage = null;
+        let comparisonGap = [];
         let currentHoldingsFile = HOLDINGS_LATEST_FILE;
         let currentIndustryFile = INDUSTRY_LATEST_FILE;
         let payload = null;
@@ -269,8 +273,12 @@
                 const basePath = getBasePath();
                 filesIndex = await fetchJson(`${basePath}/${FILES_DATA_FILE}`);
                 normalizeFilesIndex();
+                const calendar = await fetchJson(`${basePath}/config/twse_non_trading_days.json`);
+                historyCoverage = computeHistoryCoverage(filesIndex.holdings, calendar);
+                document.getElementById("historyCoverage").textContent = `歷史持股：${historyCoverage.available.length}/${historyCoverage.expected.length} 個交易日；缺漏：${historyCoverage.missing.map(formatDate).join("、") || "無"}`;
 
                 const params = new URLSearchParams(window.location.search);
+                if (historyCoverage.missing.includes(getDateFromFile(params.get('holdings')))) throw new Error('指定持股日期缺漏：'+formatDate(getDateFromFile(params.get('holdings'))));
                 currentHoldingsFile = pickInitialFile(filesIndex.holdings, params.get('holdings'), HOLDINGS_LATEST_FILE);
                 currentIndustryFile = pickInitialFile(filesIndex.industryDistribution, params.get('industry'), INDUSTRY_LATEST_FILE);
 
@@ -310,6 +318,27 @@
             return match ? match[1] : '';
         }
 
+        function computeHistoryCoverage(files, calendar) {
+            const available = [...new Set(files.map(getDateFromFile))].sort();
+            if (!available.length || available.some(d => !/^20\d{6}$/.test(d))) throw new Error('歷史持股索引無效');
+            const parse = d => new Date(Date.UTC(+d.slice(0,4), +d.slice(4,6)-1, +d.slice(6,8)));
+            if (available.some(d => parse(d).toISOString().slice(0,10).replaceAll('-','') !== d)) throw new Error('持股日期無效');
+            const expected = [];
+            for (const date = parse(available[0]); date <= parse(available.at(-1)); date.setUTCDate(date.getUTCDate()+1)) {
+                const key = date.toISOString().slice(0,10).replaceAll('-','');
+                const closures = calendar?.years?.[key.slice(0,4)];
+                if (!Array.isArray(closures)) throw new Error('交易日曆未覆蓋 '+key.slice(0,4));
+                if (date.getUTCDay() !== 0 && date.getUTCDay() !== 6 && !closures.includes(key)) expected.push(key);
+            }
+            if (available.some(d => !expected.includes(d))) throw new Error('持股索引含非交易日');
+            return {available, expected, missing:expected.filter(d => !available.includes(d))};
+        }
+
+        function missingBetween(previous, current, coverage) {
+            if (!previous || !current || !coverage) return [];
+            return coverage.missing.filter(d => d > previous && d < current);
+        }
+
         function getPreviousHoldingsFile(file) {
             const files = filesIndex?.holdings || [];
             const normalizedFile = file === HOLDINGS_LATEST_FILE ? files[0] : file;
@@ -347,7 +376,13 @@
             document.getElementById('error').style.display = 'none';
 
             const basePath = getBasePath();
-            const previousHoldingsFile = getPreviousHoldingsFile(currentHoldingsFile);
+            const priorFile = getPreviousHoldingsFile(currentHoldingsFile);
+            const currentDate = getDateFromFile(currentHoldingsFile) || historyCoverage.available.at(-1);
+            comparisonGap = missingBetween(getDateFromFile(priorFile), currentDate, historyCoverage);
+            const previousHoldingsFile = comparisonGap.length ? null : priorFile;
+            document.getElementById('comparisonWarning').textContent = comparisonGap.length
+                ? '缺少交易日 '+comparisonGap.map(formatDate).join('、')+' 的持股資料；暫停單日增減及新增標記。'
+                : '';
             [payload, industryPayload] = await Promise.all([
                 fetchJson(`${basePath}/${DATA_DIR}/${currentHoldingsFile}`),
                 fetchJson(`${basePath}/${DATA_DIR}/${currentIndustryFile}`)
@@ -386,8 +421,11 @@
         function enrichHoldingRow(row) {
             const hasPreviousPeriod = Boolean(previousHoldingsPayload);
             const previousRow = previousHoldingsBySymbol.get(String(row.symbol));
-            const quantityLots = toLots(row.quantity);
-            const previousQuantityLots = toLots(previousRow?.quantity);
+            const displayUnit = row.unit === '股' ? '張' : String(row.unit || '');
+            const quantityLots = displayUnit === '張' ? toLots(row.quantity) : toNumber(row.quantity);
+            const previousQuantityLots = previousRow?.unit === row.unit && previousRow
+                ? (displayUnit === '張' ? toLots(previousRow.quantity) : toNumber(previousRow.quantity))
+                : null;
             const hasComparableQuantity = Boolean(previousRow)
                 && quantityLots != null
                 && previousQuantityLots != null;
@@ -404,7 +442,7 @@
                     : status === 'new'
                         ? quantityLots
                         : null,
-                displayUnit: '張'
+                displayUnit
             };
         }
 
@@ -451,24 +489,24 @@
             if (row.quantityComparisonStatus === 'new') {
                 const addedLots = row.quantityChangeLots == null
                     ? ''
-                    : ` <span class="change-cell positive">+${formatFlexibleNumber(row.quantityChangeLots)} 張</span>`;
+                    : ` <span class="change-cell positive">+${formatFlexibleNumber(row.quantityChangeLots)} ${escapeHtml(row.displayUnit)}</span>`;
                 return `${statusBadge('new')}${addedLots}`;
             }
             if (row.quantityComparisonStatus !== 'comparable') {
                 return statusBadge(row.quantityComparisonStatus);
             }
             const value = row.quantityChangeLots;
-            if (Math.abs(value) < .0005) return '<span class="change-cell neutral">0 張</span>';
+            if (Math.abs(value) < .0005) return `<span class="change-cell neutral">0 ${escapeHtml(row.displayUnit)}</span>`;
             const sign = value > 0 ? '+' : '';
             const className = value > 0 ? 'positive' : 'negative';
-            return `<span class="change-cell ${className}">${sign}${formatFlexibleNumber(value)} 張</span>`;
+            return `<span class="change-cell ${className}">${sign}${formatFlexibleNumber(value)} ${escapeHtml(row.displayUnit)}</span>`;
         }
 
         function renderTable() {
             const tbody = document.getElementById('tableBody');
             const rows = [...displayedRows].sort(compareRows);
             const newCount = rows.filter(row => row.comparisonStatus === 'new').length;
-            const newSummary = previousHoldingsPayload ? `；新增 ${newCount.toLocaleString()} 檔` : '；無前期可比較';
+            const newSummary = comparisonGap.length ? '；缺漏交易日，暫停單日比較' : previousHoldingsPayload ? `；新增 ${newCount.toLocaleString()} 筆` : '；無前期可比較';
             document.getElementById('summaryText').textContent =
                 `顯示 ${rows.length.toLocaleString()} / ${(payload?.summary?.totalRows || 0).toLocaleString()} 筆；股票權重合計 ${formatNumber(payload?.summary?.totalWeightPercent, 2)}%${newSummary}`;
 
