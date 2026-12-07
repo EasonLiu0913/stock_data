@@ -1,0 +1,60 @@
+name: "[TEST] Uni-President 00981A Official PCF Probe"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-unipresident-00981a.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect official public entry
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, urllib.robotparser, hashlib, re
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          base="https://www.ezmoney.com.tw"
+          url=base+"/ETF/Transaction/PCF"
+          agent="stock-data-public-probe/1.0"
+          def get(u):
+              with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":agent}),timeout=30) as r:
+                  data=r.read(8*1024*1024+1)
+                  if len(data)>8*1024*1024: raise SystemExit("Oversized response")
+                  print("HTTP",r.status,"URL",r.geturl(),"bytes",len(data),"sha256",hashlib.sha256(data).hexdigest(),flush=True)
+                  if urlsplit(r.geturl()).hostname!="www.ezmoney.com.tw": raise SystemExit("Unexpected redirect")
+                  return data.decode("utf-8",errors="replace")
+          try:
+              robots=get(base+"/robots.txt")
+          except urllib.error.HTTPError as e:
+              if e.code!=404: raise SystemExit("ACCESS_STOP robots HTTP "+str(e.code))
+              robots=""
+          rp=urllib.robotparser.RobotFileParser()
+          rp.parse(robots.splitlines())
+          if not rp.can_fetch(agent,url): raise SystemExit("ACCESS_STOP robots disallows PCF")
+          try:
+              html=get(url)
+          except urllib.error.HTTPError as e:
+              raise SystemExit("PCF HTTP "+str(e.code)+"; stop without retry")
+          if re.search(r"<title[^>]*>\s*(?:just a moment|access denied|attention required)|verify you are human",html,re.I): raise SystemExit("ACCESS_STOP challenge")
+          class Inspect(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.forms=[]; self.scripts=[]; self.fields=[]; self.text=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=="form": self.forms.append((a.get("method"),a.get("action")))
+                  if tag=="script" and a.get("src"): self.scripts.append(a["src"].split("?")[0])
+                  if tag in ("select","input"): self.fields.append((tag,a.get("name"),a.get("id"),a.get("type")))
+              def handle_data(self,data): self.text.append(data)
+          p=Inspect(); p.feed(html)
+          print("forms:",p.forms[:20])
+          print("field names (no values):",p.fields[:50])
+          print("script paths:",p.scripts[:40])
+          for marker in ("00981A","申購買回","投資組合","GetPCF","DataFundList","TranDate"):
+              print("marker",marker,marker in html)
+          if not any(x in html for x in ("申購買回","投資組合","GetPCF")): raise SystemExit("PCF page not identified")
+          print("ENTRY_PROBE_OK; no API POST, no holdings publication, no production write")
+          PY
