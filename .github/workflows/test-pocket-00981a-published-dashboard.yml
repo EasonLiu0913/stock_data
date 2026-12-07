@@ -30,6 +30,29 @@ jobs:
               const page=await browser.newPage();
               const errors=[];
               page.on('pageerror',e=>errors.push(e.message));
+              const indexResponse=await page.request.get(base+'/data_pocket/snapshot-index.json',{headers:{'Cache-Control':'no-cache'}});
+              assert.equal(indexResponse.status(),200);
+              const index=await indexResponse.json();
+              assert.ok(index.count>=103);
+              assert.ok(index.entries['20261207']);
+              assert.equal(index.entries['20261207'].rows,55);
+              const latestResponse=await page.goto(base+'/public/pocket-00981A.html',{waitUntil:'domcontentloaded'});
+              assert.equal(latestResponse.status(),200);
+              await page.locator('#dataTable').waitFor({state:'visible',timeout:30000});
+              assert.match(await page.locator('#pageMeta').innerText(),/持股 SHA256 已驗證/);
+              assert.ok((await page.locator('#holdingsDateSelect').inputValue())===filename(index.end));
+              await page.selectOption('#holdingsDateSelect',filename('20261207'));
+              await page.waitForFunction(()=>document.querySelector('#pageMeta').textContent.includes('持股日期：2026/12/07')&&document.querySelector('#dataTable').style.display==='table');
+              assert.match(await page.locator('#pageMeta').innerText(),/比較前期：2026\/12\/04/);
+              assert.equal(await page.locator('#comparisonWarning').innerText(),'');
+              const dec7=page.locator('#tableBody tr');
+              assert.equal(await dec7.count(),55);
+              for(const [symbol,quantity,unit] of [['202612TX','1,533','口'],['C_NTD','4,945,694,532','元'],['M_NTD','7,360,232,354','元'],['RDI_NTD','-818,532,478','元'],['RP_NTD','6,764,093,653','元']]){
+                const row=dec7.filter({has:page.locator('td.code-cell',{hasText:symbol})});
+                assert.equal(await row.locator('td').nth(4).innerText(),quantity);
+                assert.equal(await row.locator('td').nth(5).innerText(),unit);
+              }
+              console.log('PASS December 7 published snapshot, 55 rows, 5 exact non-equity assets and prior trading day');
               const response=await page.goto(base+'/public/pocket-00981A.html?holdings='+filename('20261204'),{waitUntil:'domcontentloaded'});
               assert.equal(response.status(),200);
               await page.locator('#dataTable').waitFor({state:'visible',timeout:30000});
