@@ -1,0 +1,60 @@
+name: "[TEST] Pocket 00981A Daily Run Audit"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-pocket-00981a-daily-run-audit.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Inventory December 7 collection runs (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.parse
+          from datetime import datetime,timezone,timedelta
+          tz=timezone(timedelta(hours=8))
+          def get(route,params):
+              u="https://api.github.com/repos/"+os.environ["REPO"]+route+"?"+urllib.parse.urlencode(params)
+              req=urllib.request.Request(u,headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"})
+              with urllib.request.urlopen(req,timeout=30) as r: return json.load(r)
+          def pages(route,key,params={}):
+              for n in range(1,11):
+                  rows=get(route,{**params,"per_page":100,"page":n})[key]
+                  yield from rows
+                  if len(rows)<100:return
+              raise RuntimeError("Inventory pagination limit reached")
+          def local(s):
+              return datetime.fromisoformat(s.replace("Z","+00:00")).astimezone(tz).isoformat() if s else None
+          runs=list(pages("/actions/workflows/crawl-pocket-00981a.yml/runs","workflow_runs",{"created":"2026-12-06T10:00:00Z..2026-12-07T15:59:59Z"}))
+          print("DAILY_RUN_COUNT",len(runs))
+          for r in sorted(runs,key=lambda r:r["created_at"]):
+              rid=r["id"]
+              print("DAILY_RUN",json.dumps({**{k:r.get(k) for k in ("id","event","status","conclusion","head_sha","run_attempt")},"created_taipei":local(r.get("created_at")),"started_taipei":local(r.get("run_started_at"))}))
+              for j in pages("/actions/runs/"+str(rid)+"/jobs","jobs"):
+                  print("DAILY_JOB",json.dumps({"run_id":rid,"id":j["id"],"name":j["name"],"conclusion":j.get("conclusion"),"started_taipei":local(j.get("started_at")),"steps":[{"name":s["name"],"conclusion":s.get("conclusion")} for s in j.get("steps",[])]}))
+          print("DAILY_AUDIT_READ_ONLY")
+          PY
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
