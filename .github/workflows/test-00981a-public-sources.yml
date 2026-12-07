@@ -130,6 +130,39 @@ jobs:
               if any(w<0 or w>100 for w in weights) or not 0<total<=Decimal("100.5") or any(n<0 for n in qty): raise SystemExit("Numeric validation failure")
               print("holdings data rows",len(rows),"weight sum",total,"zero weights",sum(w==0 for w in weights))
               print("quantity label",h[qi[0]],"fractional quantities",sum(n!=n.to_integral_value() for n in qty))
+              import json
+              blocks=re.findall(r'<script\b([^>]*)>(.*?)</script\s*>',html,re.I|re.S)
+              for attrs,body in blocks:
+                  if not re.search(r'type\s*=\s*["\x27][^"\x27]*json|id\s*=\s*["\x27]__NEXT_DATA__',attrs,re.I): continue
+                  try: obj=json.loads(body)
+                  except (ValueError,TypeError): 
+                      print("embedded JSON parse failure"); continue
+                  keys=set(); arrays=[]
+                  def walk(v,depth=0):
+                      if depth>20: return
+                      if isinstance(v,dict):
+                          keys.update(str(k) for k in v)
+                          for x in v.values(): walk(x,depth+1)
+                      elif isinstance(v,list):
+                          if v and isinstance(v[0],dict): arrays.append((len(v),sorted(v[0].keys())[:30]))
+                          for x in v[:2000]: walk(x,depth+1)
+                  walk(obj)
+                  print("embedded JSON schema keys",sorted(keys)[:100],"object arrays",arrays[:20])
+              codes=[r[h.index("代號")] for r in rows]
+              if len(set(codes))!=len(codes) or any(not re.fullmatch(r"\d{4,6}[A-Z]?",x) for x in codes): raise SystemExit("Duplicate or invalid equity codes")
+              industry=[t for t in q.tables if t and t[0]==["產業","合計權重","檔數"]]
+              if len(industry)!=1: raise SystemExit("Industry table missing or ambiguous")
+              from collections import Counter,defaultdict
+              counts=Counter(r[h.index("產業")] for r in rows)
+              sums=defaultdict(Decimal)
+              for row,w in zip(rows,weights): sums[row[h.index("產業")]]+=w
+              seen=set(); errors=[]
+              for name,weight,count in industry[0][1:]:
+                  if name in seen: raise SystemExit("Duplicate industry")
+                  seen.add(name)
+                  if counts[name]!=int(count) or abs(sums[name]-num(weight))>Decimal("0.005")*(counts[name]+1): errors.append(name)
+              if seen!=set(counts) or errors: raise SystemExit("Industry reconciliation failed: "+str(errors))
+              print("INDUSTRY_RECONCILED",len(seen),"equity codes unique",len(codes))
               print("Exact share precision and holdings-specific date still require independent reconciliation; no production write")
           print("CANDIDATE_HTML_OK; not a verified holdings snapshot; terms and redistribution permission pending")
           PY
