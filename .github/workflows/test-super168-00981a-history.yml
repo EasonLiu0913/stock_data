@@ -60,17 +60,27 @@ jobs:
               assert.equal(etfs.length,1,'Unique ETF selector');
               const {s,i}=etfs[0],choice=s.options.find(o=>o.value==='00981A'||/^00981A\b/.test(o.text));
               if(s.value!==choice.value)await selects.nth(i).selectOption(choice.value);
-              await page.waitForFunction(t=>Array.from(document.querySelectorAll('select')).filter(e=>Array.from(e.options).some(o=>o.value===t||o.textContent.trim()===t)).length>=2,targets[1],{timeout:15000});
-              data=await inspect();
-              const dateControls=data.map((s,i)=>({s,i})).filter(({s})=>s.options.some(o=>targets.includes(o.value)||targets.includes(o.text)));
-              console.log('date controls',JSON.stringify(dateControls.map(({s,i})=>({index:i,name:s.name,id:s.id,count:s.options.length,targets:targets.map(t=>({date:t,available:s.options.some(o=>o.value===t||o.text===t)}))}))));
-              assert.equal(dateControls.length,2,'Unique start and end selectors');
+              // Inspect visible controls before making any assumptions about date formats.
+              await page.waitForTimeout(1200);
               if(denied)throw Error('ACCESS_STOP');
+              data=await inspect();
+              const normalize=v=>{const m=String(v).match(/^(20\d{2})[-\/]?(\d{2})[-\/]?(\d{2})$/);return m?m.slice(1).join('-'):null;};
+              console.log('select schema',JSON.stringify(data.map((s,i)=>({index:i,name:s.name,id:s.id,count:s.options.length,first:s.options.slice(0,3),last:s.options.slice(-3),targets:targets.map(t=>({date:t,available:s.options.some(o=>normalize(o.value)===t||normalize(o.text)===t)}))}))));
+              const inputs=await page.locator('input:visible').evaluateAll(es=>es.map(e=>({type:e.type,name:e.name,id:e.id,min:e.min,max:e.max,placeholder:e.placeholder,value:e.type==='date'?e.value:undefined})));
+              console.log('visible input schema',JSON.stringify(inputs));
+              console.log('visible buttons',JSON.stringify(await page.getByRole('button').allTextContents()));
+              const dateControls=data.map((s,i)=>({s,i})).filter(({s})=>s.options.some(o=>targets.includes(normalize(o.value))||targets.includes(normalize(o.text))));
+              if(dateControls.length!==2){
+                console.log('DATE_CONTROL_UNRESOLVED; no submission');
+                throw Error('Date controls not confirmed; inspect diagnostic schema');
+              }
               const [start,end]=dateControls;
-              function option(s,date){const o=s.options.find(o=>o.value===date||o.text===date);assert.ok(o,'Missing date '+date);return o.value;}
+              function option(s,date){const o=s.options.find(o=>normalize(o.value)===date||normalize(o.text)===date);assert.ok(o,'Missing date '+date);return o.value;}
               await selects.nth(start.i).selectOption(option(start.s,targets[0]));
+              if(denied)throw Error('ACCESS_STOP');
               data=await inspect();
               await selects.nth(end.i).selectOption(option(data[end.i],targets[1]));
+              if(denied)throw Error('ACCESS_STOP');
               const button=page.getByRole('button',{name:'比對',exact:true});
               assert.equal(await button.count(),1,'Unique compare button');
               await button.click();
@@ -80,8 +90,6 @@ jobs:
               if(/just a moment|access denied|verify you are human/i.test(await page.title()))throw Error('ACCESS_STOP challenge');
               const result=await page.locator('table').evaluateAll(tables=>tables.map(t=>({headers:Array.from(t.querySelectorAll('tr:first-child th')).map(c=>c.innerText.trim()),rows:t.querySelectorAll('tr').length-1})));
               console.log('comparison table schema',JSON.stringify(result));
-              const body=await page.locator('body').innerText();
-              console.log('visible target date mentions',targets.map(t=>({date:t,visible:body.includes(t)})));
               console.log('UI_PROBE_ONLY; result date provenance and exact share precision not certified; no data writes');
             }finally{await browser.close();}
           })().catch(e=>{console.error(e.message);process.exitCode=1});
