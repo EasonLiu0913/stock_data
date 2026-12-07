@@ -121,3 +121,35 @@ test('refuses to silently repair an incomplete stored pair', () => {
     );
   });
 });
+
+test('selects exact target date even when latest and array order differ', () => {
+  const raw=rawObservation();
+  for(const rows of Object.values(raw)) rows.unshift({...rows[0],date:DATE_TIMESTAMP+86400000});
+  const result=normalizeObservation(raw,'20260728');
+  assert.equal(result.date,'20260728');
+  assert.equal(result.metrics.financingBalanceLots,6517617);
+  withTemporaryDirectory(directory => {
+    const saved=saveObservation(raw,result,{outputDir:directory});
+    assert.equal(saved.status,'saved');
+  });
+});
+test('rejects target date missing from any source',()=>{
+  const raw=rawObservation();
+  raw.shortLots[0].date=DATE_TIMESTAMP+86400000;
+  assert.throws(()=>normalizeObservation(raw,'20260728'),/expected exactly one row/);
+});
+test('rejects duplicate target dates',()=>{
+  const raw=rawObservation();
+  raw.financingLots.push({...raw.financingLots[0]});
+  assert.throws(()=>normalizeObservation(raw,'20260728'),/expected exactly one row/);
+});
+test('rejects null, whitespace and boolean metrics, preserves zero',()=>{
+  for(const value of [null,' ',false]){
+    const raw=rawObservation();
+    raw.financingAmount[0].marginRatio=value;
+    assert.throws(()=>normalizeObservation(raw,'20260728'),/invalid marginRatio/);
+  }
+  const raw=rawObservation();
+  raw.financingAmount[0].marginRatio=0;
+  assert.equal(normalizeObservation(raw,'20260728').metrics.marginMaintenanceRatePercent,0);
+});
