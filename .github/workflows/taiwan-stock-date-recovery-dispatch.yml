@@ -207,6 +207,13 @@ jobs:
               dispatch_missing "data_wantgoo_margin/normalized/${TARGET}_wantgoo_margin.json" "crawl-wantgoo-margin-observation.yml"
               echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
               exit 0
+            elif [[ "$maintenance" == "pocket_only" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              if ! jq -e --arg d "$TARGET" '.summary.date >= $d' data_pocket/00981A_holdings_latest.json >/dev/null 2>&1; then
+                dispatch_missing "data_pocket/00981A_holdings_latest.json" "crawl-pocket-00981a.yml" explicit
+              fi
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             elif [[ "$maintenance" == "tdcc_weekly" ]]; then
               [[ "$TARGET" < "$today" ]] || exit 1
               # TDCC archives the actual official observed date, never backdates availability.
