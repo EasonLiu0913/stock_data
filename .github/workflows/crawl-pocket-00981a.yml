@@ -32,6 +32,9 @@ concurrency:
 jobs:
   crawl-pocket-00981a:
     runs-on: ubuntu-24.04
+    outputs:
+      archive_changed: ${{ steps.commit_archive.outputs.changed }}
+      target_date: ${{ steps.check_holdings.outputs.expected }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -111,6 +114,7 @@ jobs:
         run: node scripts/crawl_pocket_00981A_holdings.js
 
       - name: Commit and push changes
+        id: commit_archive
         if: steps.check_holdings.outputs.should_run == 'true'
         run: |
           set -euo pipefail
@@ -174,11 +178,15 @@ jobs:
             git add data_pocket/
             if git diff --staged --quiet; then
               echo "Validated data already present"
+              echo "changed=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             CURRENT_DATE=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
             git commit -m "chore: update Pocket 00981A data $CURRENT_DATE"
-            if git push origin HEAD:main; then exit 0; fi
+            if git push origin HEAD:main; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             sleep 5
           done
           echo "Failed to push Pocket data after three attempts"
@@ -190,3 +198,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/write_workflow_schedule_summary.js
+
+  deploy_pocket_pages:
+    name: Deploy newly committed Pocket holdings to Pages
+    needs: crawl-pocket-00981a
+    if: ${{ needs.crawl-pocket-00981a.result == 'success' && needs.crawl-pocket-00981a.outputs.archive_changed == 'true' }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
+    with:
+      pocket_expected_date: ${{ needs.crawl-pocket-00981a.outputs.target_date }}
