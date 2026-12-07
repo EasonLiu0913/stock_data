@@ -32,9 +32,16 @@ function normalize(snapshot,target){
   const base={source:'Wantgoo 玩股網',sourceUrl:URL,etfId:'00981A',fetchedAt:new Date().toISOString()};
   return {holdings:{...base,title:'00981A ETF 持股內容',fields,summary,rawData:holdings.map(h=>[h.date,h.symbol,h.name,h.weightPercent===null?'':String(h.weightPercent),String(h.quantity),h.unit]),holdings,sourceNotes:['Future symbol uses disclosed root when expiry absent; no inferred expiry.','Other assets date inherited from same-page constituent snapshot.']},industry:{...base,title:'00981A ETF 產業分布比重',fields:['日期',...distribution.map(d=>d.industry)],summary:{date:target,totalRows:distribution.length,positiveRows:distribution.filter(d=>d.weightPercent>0).length,totalWeightPercent:Number(industryTotal.toFixed(2))},rawData:[[target,...distribution.map(d=>String(d.weightPercent))]],distribution}};
 }
+function assertPublicPage(status,title,body,actualUrl){
+ if(status===403||status===429)throw Error('ACCESS_STOP: HTTP '+status+'; no retry or data write');
+ if(!Number.isInteger(status)||status<200||status>=300)throw Error('HTTP '+status);
+ if(actualUrl!==URL||/just a moment|attention required|checking your browser|verify you are human|請確認您是人類|正在驗證您的瀏覽器/i.test(title+' '+body))throw Error('ACCESS_STOP: verification or redirect; no retry or data write');
+}
 async function capture(){
  const {chromium}=require('playwright');const browser=await chromium.launch();
- try{const page=await browser.newPage({locale:'zh-TW',timezoneId:'Asia/Taipei'});const response=await page.goto(URL,{waitUntil:'domcontentloaded',timeout:30000});if(!response?.ok())throw Error('HTTP '+response?.status());
+ try{const page=await browser.newPage({locale:'zh-TW',timezoneId:'Asia/Taipei'});const response=await page.goto(URL,{waitUntil:'domcontentloaded',timeout:30000});
+ const status=response?.status();if(status===403||status===429||!response?.ok())assertPublicPage(status,'','',URL);
+ assertPublicPage(status,await page.title(),await page.locator('body').innerText({timeout:5000}),page.url());
  const snapshot=await page.evaluate(()=>{
  const headings=[...document.querySelectorAll('h2')];function section(label){const h=headings.find(e=>e.innerText.trim()===label);if(!h)throw Error('Missing section '+label);const range=document.createRange();range.setStartAfter(h);const next=headings[headings.indexOf(h)+1];if(next)range.setEndBefore(next);else range.setEndAfter(document.body.lastChild);const frag=range.cloneContents();const txt=frag.textContent;const dates=[...new Set((txt.match(/20\d{2}\/\d{2}\/\d{2}/g)||[]))];const table=frag.querySelector('table');return {heading:label,date:dates.length===1?dates[0].replace(/\//g,''):null,rows:table?[...table.querySelectorAll('tr')].map(tr=>[...tr.querySelectorAll('td')].map(td=>td.textContent.trim().replace(/\s+/g,' '))).filter(r=>r.length):[],text:txt};}
  const industry=section('產業類股比重');industry.rows=industry.text.match(/(?:上市|上櫃)[^\s%]+[\s]*[\d.]+%/g)||[];
@@ -53,4 +60,4 @@ function save(result,target,html,dir=path.resolve(__dirname,'../data_pocket')){
 }
 async function main(){const target=assertDate(process.env.WANTGOO_EXPECTED_HOLDINGS_DATE);const {snapshot,html}=await capture();const result=normalize(snapshot,target);save(result,target,html);console.log('Accepted Wantgoo '+target, result.holdings.summary,result.industry.summary);}
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={normalize,save,URL};
+module.exports={normalize,save,assertPublicPage,URL};
