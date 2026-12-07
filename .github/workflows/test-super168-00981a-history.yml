@@ -1,0 +1,104 @@
+name: "[TEST] 00981A Super168 Historical UI Probe"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-super168-00981a-history.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.57.0-noble
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /package.json
+            /package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install pinned browser client
+        run: |
+          npm ci
+          node -e 'const fs=require("node:fs");const {chromium}=require("playwright");if(!fs.existsSync(chromium.executablePath()))throw Error("Container browser missing");'
+      - name: Inspect public historical comparison controls
+        run: |
+          node <<'NODE'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const origin='https://super168.work',url=origin+'/diff?code=00981A&ds=active';
+          const targets=['2026-07-09','2026-07-10','2026-07-13'];
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            try{
+              const ctx=await browser.newContext({serviceWorkers:'block'});
+              const page=await ctx.newPage();
+              let denied=false;
+              page.on('response',r=>{if(new URL(r.url()).origin===origin&&[401,403,429].includes(r.status())){denied=true;console.log('ACCESS_STOP',r.status(),new URL(r.url()).pathname);}});
+              const policy=await ctx.request.get(origin+'/robots.txt',{maxRedirects:0,timeout:20000});
+              if(policy.status()!==200&&policy.status()!==404)throw Error('ACCESS_STOP robots '+policy.status());
+              const rules=policy.status()===200?await policy.text():'';
+              if(/<\s*(?:html|!doctype)/i.test(rules))throw Error('ACCESS_STOP invalid robots');
+              // Conservative gate: refuse when any nonempty Disallow might cover this route or an unknown comparison endpoint.
+              if(rules.split(/\r?\n/).some(l=>/^\s*Disallow\s*:\s*[^\s#]/i.test(l)))throw Error('ACCESS_STOP robots requires route review');
+              const response=await page.goto(url,{waitUntil:'domcontentloaded',timeout:30000});
+              if(!response||response.status()!==200||denied||new URL(page.url()).origin!==origin)throw Error('ACCESS_STOP page');
+              if(/just a moment|access denied|verify you are human/i.test(await page.title()))throw Error('ACCESS_STOP challenge');
+              const selects=page.locator('select');
+              await selects.first().waitFor({timeout:15000});
+              const inspect=()=>selects.evaluateAll(es=>es.map(e=>({name:e.name,id:e.id,value:e.value,options:Array.from(e.options).map(o=>({value:o.value,text:o.textContent.trim()}))})));
+              let data=await inspect();
+              const etfs=data.map((s,i)=>({s,i})).filter(({s})=>s.options.some(o=>o.value==='00981A'||/^00981A\b/.test(o.text)));
+              assert.equal(etfs.length,1,'Unique ETF selector');
+              const {s,i}=etfs[0],choice=s.options.find(o=>o.value==='00981A'||/^00981A\b/.test(o.text));
+              if(s.value!==choice.value)await selects.nth(i).selectOption(choice.value);
+              await page.waitForFunction(t=>Array.from(document.querySelectorAll('select')).filter(e=>Array.from(e.options).some(o=>o.value===t||o.textContent.trim()===t)).length>=2,targets[1],{timeout:15000});
+              data=await inspect();
+              const dateControls=data.map((s,i)=>({s,i})).filter(({s})=>s.options.some(o=>targets.includes(o.value)||targets.includes(o.text)));
+              console.log('date controls',JSON.stringify(dateControls.map(({s,i})=>({index:i,name:s.name,id:s.id,count:s.options.length,targets:targets.map(t=>({date:t,available:s.options.some(o=>o.value===t||o.text===t)}))}))));
+              assert.equal(dateControls.length,2,'Unique start and end selectors');
+              if(denied)throw Error('ACCESS_STOP');
+              const [start,end]=dateControls;
+              function option(s,date){const o=s.options.find(o=>o.value===date||o.text===date);assert.ok(o,'Missing date '+date);return o.value;}
+              await selects.nth(start.i).selectOption(option(start.s,targets[0]));
+              data=await inspect();
+              await selects.nth(end.i).selectOption(option(data[end.i],targets[1]));
+              const button=page.getByRole('button',{name:'比對',exact:true});
+              assert.equal(await button.count(),1,'Unique compare button');
+              await button.click();
+              await page.waitForLoadState('domcontentloaded');
+              await page.waitForTimeout(1500);
+              if(denied||new URL(page.url()).origin!==origin)throw Error('ACCESS_STOP');
+              if(/just a moment|access denied|verify you are human/i.test(await page.title()))throw Error('ACCESS_STOP challenge');
+              const result=await page.locator('table').evaluateAll(tables=>tables.map(t=>({headers:Array.from(t.querySelectorAll('tr:first-child th')).map(c=>c.innerText.trim()),rows:t.querySelectorAll('tr').length-1})));
+              console.log('comparison table schema',JSON.stringify(result));
+              const body=await page.locator('body').innerText();
+              console.log('visible target date mentions',targets.map(t=>({date:t,visible:body.includes(t)})));
+              console.log('UI_PROBE_ONLY; result date provenance and exact share precision not certified; no data writes');
+            }finally{await browser.close();}
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          NODE
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
