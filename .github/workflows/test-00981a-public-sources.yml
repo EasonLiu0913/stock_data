@@ -1,0 +1,88 @@
+name: "[TEST] 00981A Public Source Matrix"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-00981a-public-sources.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: zhuang
+            url: https://zhuang.tw/etf/00981A
+          - source: super168
+            url: https://super168.work/etf/00981A
+          - source: etfinfo
+            url: https://www.etfinfo.tw/etf/00981A/active
+          - source: moneydj
+            url: 'https://www.moneydj.com/ETF/X/Basic/Basic0007.xdjhtm?etfid=00981a.tw&topc='
+    env:
+      SOURCE: ${{ matrix.source }}
+      SOURCE_URL: ${{ matrix.url }}
+    steps:
+      - name: Read public policy and inspect candidate HTML
+        run: |
+          python3 - <<'PY'
+          import os, re, hashlib, urllib.request, urllib.error, urllib.robotparser
+          from urllib.parse import urlsplit
+          from html.parser import HTMLParser
+          url=os.environ["SOURCE_URL"]
+          origin=urlsplit(url)
+          agent="stock-data-public-probe/1.0"
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              max_redirections=3
+              max_repeats=1
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  p=urlsplit(newurl)
+                  print("REDIRECT",code,p.hostname,p.path,flush=True)
+                  if p.scheme!="https" or p.netloc!=origin.netloc or re.search(r"login|captcha|challenge|verify|blocked|denied|auth",p.path,re.I):
+                      raise SystemExit("ACCESS_STOP redirect")
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          opener=urllib.request.build_opener(Redirect())
+          def get(u):
+              with opener.open(urllib.request.Request(u,headers={"User-Agent":agent}),timeout=30) as r:
+                  raw=r.read(8*1024*1024+1)
+                  if len(raw)>8*1024*1024: raise SystemExit("Oversized response")
+                  ct=r.headers.get("Content-Type","")
+                  print("HTTP",r.status,urlsplit(r.geturl()).path,ct,"bytes",len(raw),"sha256",hashlib.sha256(raw).hexdigest(),flush=True)
+                  return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace"),ct
+          try:
+              policy,ct=get(origin.scheme+"://"+origin.netloc+"/robots.txt")
+              if "text/html" in ct.lower() or re.search(r"<\s*(?:html|!doctype)",policy,re.I): raise SystemExit("ACCESS_STOP invalid robots response")
+          except urllib.error.HTTPError as e:
+              if e.code!=404: raise SystemExit("ACCESS_STOP robots HTTP "+str(e.code))
+              policy=""
+          rp=urllib.robotparser.RobotFileParser(); rp.parse(policy.splitlines())
+          if not rp.can_fetch(agent,url): raise SystemExit("ACCESS_STOP robots disallows page")
+          try:
+              html,ct=get(url)
+          except urllib.error.HTTPError as e:
+              raise SystemExit("PAGE_HTTP "+str(e.code)+"; no retry")
+          if re.search(r"<title[^>]*>\s*(?:just a moment|access denied|attention required)|verify you are human",html,re.I): raise SystemExit("ACCESS_STOP challenge")
+          class Inspect(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.text=[]; self.tables=[]; self.stack=[]; self.skip=0
+              def handle_starttag(self,t,a):
+                  if t in ("script","style"): self.skip+=1
+                  if t=="table": self.stack.append([0,0])
+                  if self.stack and t=="tr": self.stack[-1][0]+=1
+                  if self.stack and t in ("td","th"): self.stack[-1][1]+=1
+              def handle_endtag(self,t):
+                  if t in ("script","style"): self.skip=max(0,self.skip-1)
+                  if t=="table" and self.stack: self.tables.append(self.stack.pop())
+              def handle_data(self,d):
+                  if not self.skip: self.text.append(d)
+          p=Inspect(); p.feed(html); visible=" ".join(p.text)
+          markers={k:k in visible for k in ("00981A","持股","權重","股數","張數","產業","歷史")}
+          print("source",os.environ["SOURCE"],"markers",markers)
+          print("table row/cell counts",p.tables[:30])
+          print("date candidates",sorted(set(re.findall(r"20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}",visible)))[:30])
+          if not (markers["00981A"] and markers["持股"]): raise SystemExit("HTML evidence insufficient")
+          print("CANDIDATE_HTML_OK; not a verified holdings snapshot; terms and redistribution permission pending")
+          PY
