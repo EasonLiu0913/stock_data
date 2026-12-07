@@ -1,0 +1,72 @@
+name: "[TEST] ToAlpha 00981A HTTP Probe"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-toalpha-00981a.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Inspect public HTML without credentials
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, urllib.robotparser, time, hashlib, re
+          from html.parser import HTMLParser
+          base = "https://toalpha.tw"
+          agent = "stock-data-public-probe/1.0"
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":agent}), timeout=30) as r:
+                  return r.status, r.geturl(), r.read(8*1024*1024+1)
+          class Tables(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.tables=[]; self.table=None; self.row=None; self.cell=None; self.text=[]
+              def handle_starttag(self, tag, attrs):
+                  if tag=="table": self.table=[]
+                  elif tag=="tr" and self.table is not None: self.row=[]
+                  elif tag in ("td","th") and self.row is not None: self.cell=[]
+              def handle_data(self, data):
+                  self.text.append(data)
+                  if self.cell is not None: self.cell.append(data)
+              def handle_endtag(self, tag):
+                  if tag in ("td","th") and self.cell is not None:
+                      self.row.append(" ".join("".join(self.cell).split())); self.cell=None
+                  elif tag=="tr" and self.row is not None:
+                      self.table.append(self.row); self.row=None
+                  elif tag=="table" and self.table is not None:
+                      self.tables.append(self.table); self.table=None
+          try:
+              status, url, raw = get(base+"/robots.txt")
+              robots=urllib.robotparser.RobotFileParser()
+              robots.parse(raw.decode("utf-8",errors="replace").splitlines())
+          except urllib.error.HTTPError as e:
+              if e.code != 404: raise SystemExit("Robots unavailable; stop: HTTP "+str(e.code))
+              robots=urllib.robotparser.RobotFileParser(); robots.parse([])
+          failed=False
+          for date in ("2026-12-04","2026-12-03","2026-12-02","2026-12-05"):
+              url=base+"/etf/00981A?d="+date
+              if not robots.can_fetch(agent,url): raise SystemExit("Robots disallows probe")
+              try:
+                  status, actual, raw=get(url)
+              except urllib.error.HTTPError as e:
+                  print(date,"HTTP",e.code,flush=True)
+                  if e.code in (401,403,429): raise SystemExit("ACCESS_STOP")
+                  failed=True; break
+              if actual!=url or len(raw)>8*1024*1024: raise SystemExit("Unexpected redirect or oversized HTML")
+              parser=Tables(); parser.feed(raw.decode("utf-8",errors="replace"))
+              page=" ".join(parser.text)
+              if re.search(r"just a moment|verify you are human|checking your browser",page,re.I): raise SystemExit("ACCESS_STOP challenge")
+              print(date,"HTTP",status,"bytes",len(raw),"sha256",hashlib.sha256(raw).hexdigest(),flush=True)
+              print("holdings heading:", "持股明細" in page, "tables:",len(parser.tables))
+              for i,table in enumerate(parser.tables):
+                  print("table",i,"rows",len(table),"first rows",repr(table[:3])[:800])
+              print("visible date tokens:",sorted(set(re.findall(r"20\d{2}[-/]\d{2}[-/]\d{2}",page)))[:30])
+              if date!="2026-12-05" and ("持股明細" not in page or not any(len(t)>10 for t in parser.tables)): failed=True
+              time.sleep(5)
+          if failed: raise SystemExit("HTTP/HTML probe incomplete")
+          print("Probe complete; date, schema and official reconciliation still require validation.")
+          PY
