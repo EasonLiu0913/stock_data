@@ -62,18 +62,21 @@ function timestampToTaipeiDate(value) {
 }
 
 function requireFiniteNumber(record, field, sourceName) {
-  const value = Number(record?.[field]);
-  if (!Number.isFinite(value)) {
+  const input = record?.[field];
+  const value = Number(input);
+  if ((typeof input !== 'number' && typeof input !== 'string') || (typeof input === 'string' && !input.trim()) || !Number.isFinite(value)) {
     throw new Error(`${sourceName} latest record has invalid ${field}`);
   }
   return value;
 }
 
-function validateHistory(payload, sourceName, requiredFields) {
+function validateHistory(payload, sourceName, requiredFields, expectedDate = '') {
   if (!Array.isArray(payload) || payload.length === 0) {
     throw new Error(`${sourceName} response must be a non-empty array`);
   }
-  const latest = payload[0];
+  const matches = expectedDate ? payload.filter(row => row && typeof row === 'object' && !Array.isArray(row) && timestampToTaipeiDate(row.date) === expectedDate) : [payload[0]];
+  if (matches.length !== 1) throw new Error(`${sourceName}: expected exactly one row for ${expectedDate}; got ${matches.length}`);
+  const latest = matches[0];
   if (!latest || typeof latest !== 'object' || Array.isArray(latest)) {
     throw new Error(`${sourceName} latest record is not an object`);
   }
@@ -82,21 +85,21 @@ function validateHistory(payload, sourceName, requiredFields) {
   return latest;
 }
 
-function normalizeObservation(raw) {
+function normalizeObservation(raw, expectedDate = '') {
   const financingAmount = validateHistory(
     raw.financingAmount,
     'financingAmount',
-    ['date', 'lendingBalance', 'lastLendingBalance', 'marginRatio'],
+    ['date', 'lendingBalance', 'lastLendingBalance', 'marginRatio'], expectedDate,
   );
   const financingLots = validateHistory(
     raw.financingLots,
     'financingLots',
-    ['date', 'lendingBalance', 'lastLendingBalance'],
+    ['date', 'lendingBalance', 'lastLendingBalance'], expectedDate,
   );
   const shortLots = validateHistory(
     raw.shortLots,
     'shortLots',
-    ['date', 'borrowingBalance', 'lastBorrowingBalance'],
+    ['date', 'borrowingBalance', 'lastBorrowingBalance'], expectedDate,
   );
 
   const dates = {
@@ -367,7 +370,7 @@ function writeAtomic(file, value) {
 function validateStoredPair(rawFile, normalizedFile, expectedDate) {
   const raw = JSON.parse(fs.readFileSync(rawFile, 'utf8'));
   const stored = JSON.parse(fs.readFileSync(normalizedFile, 'utf8'));
-  const recalculated = normalizeObservation(raw);
+  const recalculated = normalizeObservation(raw, expectedDate);
   if (stored.date !== expectedDate || recalculated.date !== expectedDate) {
     throw new Error(`Stored observation date does not match ${expectedDate}`);
   }
@@ -416,7 +419,7 @@ async function main(args = process.argv.slice(2)) {
   const force = args.includes('--force');
   const headed = args.includes('--headed');
   const raw = await fetchObservation({ headed });
-  const normalized = normalizeObservation(raw);
+  const normalized = normalizeObservation(raw, expectedDate);
 
   if (normalized.date !== expectedDate) {
     console.log(`⏳ Wantgoo latest date is ${normalized.date}; expected ${expectedDate}. No file written.`);
