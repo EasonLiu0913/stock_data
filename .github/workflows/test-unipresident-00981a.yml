@@ -16,20 +16,37 @@ jobs:
           python3 - <<'PY'
           import urllib.request, urllib.error, urllib.robotparser, hashlib, re
           from html.parser import HTMLParser
-          from urllib.parse import urlsplit
+          from urllib.parse import urlsplit, urljoin
+          def safe_url(u):
+              p=urlsplit(u)
+              return p.scheme+"://"+str(p.hostname or "")+p.path
+          class TraceRedirect(urllib.request.HTTPRedirectHandler):
+              max_redirections=4
+              max_repeats=1
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  dest=urljoin(req.full_url,newurl)
+                  print("REDIRECT",code,safe_url(req.full_url),"->",safe_url(dest),"type",headers.get("Content-Type"),flush=True)
+                  p=urlsplit(dest)
+                  if p.scheme!="https" or p.hostname!="www.ezmoney.com.tw" or p.username or p.password or p.query or p.fragment or re.search(r"login|captcha|challenge|verify|denied|blocked|auth",p.path,re.I):
+                      raise SystemExit("ACCESS_STOP unexpected or verification redirect")
+                  return super().redirect_request(req,fp,code,msg,headers,dest)
+          opener=urllib.request.build_opener(TraceRedirect())
           base="https://www.ezmoney.com.tw"
           url=base+"/ETF/Transaction/PCF"
           agent="stock-data-public-probe/1.0"
           def get(u):
-              with urllib.request.urlopen(urllib.request.Request(u,headers={"User-Agent":agent}),timeout=30) as r:
+              with opener.open(urllib.request.Request(u,headers={"User-Agent":agent}),timeout=30) as r:
                   data=r.read(8*1024*1024+1)
                   if len(data)>8*1024*1024: raise SystemExit("Oversized response")
-                  print("HTTP",r.status,"URL",r.geturl(),"bytes",len(data),"sha256",hashlib.sha256(data).hexdigest(),flush=True)
+                  print("HTTP",r.status,"URL",safe_url(r.geturl()),"type",r.headers.get("Content-Type"),"bytes",len(data),"sha256",hashlib.sha256(data).hexdigest(),flush=True)
                   if urlsplit(r.geturl()).hostname!="www.ezmoney.com.tw": raise SystemExit("Unexpected redirect")
+                  if u.endswith("/robots.txt") and ("text/html" in r.headers.get("Content-Type","").lower() or re.search(rb"<\s*(?:!doctype|html)",data,re.I)):
+                      raise SystemExit("ACCESS_STOP robots returned HTML instead of policy")
                   return data.decode("utf-8",errors="replace")
           try:
               robots=get(base+"/robots.txt")
           except urllib.error.HTTPError as e:
+              print("robots final HTTP",e.code,"reason",str(e.reason),"location",safe_url(urljoin(base,e.headers.get("Location",""))) if e.headers.get("Location") else "-",flush=True)
               if e.code!=404: raise SystemExit("ACCESS_STOP robots HTTP "+str(e.code))
               robots=""
           rp=urllib.robotparser.RobotFileParser()
