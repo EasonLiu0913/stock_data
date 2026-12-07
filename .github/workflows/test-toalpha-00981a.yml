@@ -1,9 +1,6 @@
 name: "[TEST] ToAlpha 00981A HTTP Probe"
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/test-toalpha-00981a.yml'
 permissions:
   contents: read
 jobs:
@@ -70,3 +67,21 @@ jobs:
           if failed: raise SystemExit("HTTP/HTML probe incomplete")
           print("Probe complete; date, schema and official reconciliation still require validation.")
           PY
+
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
+
