@@ -1,0 +1,147 @@
+name: "[TEST] 00981A Historical External Reconciliation"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-00981a-historical-reconciliation.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        date: ['2026-12-02','2026-12-04','2026-12-03','2026-07-10']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /data_pocket/
+          sparse-checkout-cone-mode: false
+      - name: Inspect historical public snapshot and compare existing archive
+        env:
+          TARGET: ${{ matrix.date }}
+        run: |
+          python3 - <<'PY'
+          import os, re, json, hashlib, urllib.request, urllib.error, urllib.robotparser
+          from urllib.parse import urlsplit
+          from html.parser import HTMLParser
+          from decimal import Decimal
+          from pathlib import Path
+          target=os.environ["TARGET"]
+          origin="https://zdsetf.com"
+          url=origin+"/etf/00981A?on="+target
+          agent="stock-data-public-probe/1.0"
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  raise SystemExit("ACCESS_STOP redirect; no retry")
+          opener=urllib.request.build_opener(Redirect())
+          def get(u):
+              with opener.open(urllib.request.Request(u,headers={"User-Agent":agent}),timeout=25) as r:
+                  raw=r.read(8*1024*1024+1)
+                  if len(raw)>8*1024*1024: raise SystemExit("Oversized response")
+                  print("HTTP",r.status,urlsplit(u).path,"bytes",len(raw),"sha256",hashlib.sha256(raw).hexdigest())
+                  return raw.decode(r.headers.get_content_charset() or "utf-8"),r.headers.get("Content-Type","")
+          try:
+              policy,ct=get(origin+"/robots.txt")
+              if "html" in ct.lower() or re.search(r"<\s*(?:html|!doctype)",policy,re.I): raise SystemExit("ACCESS_STOP invalid robots")
+          except urllib.error.HTTPError as e:
+              if e.code!=404: raise SystemExit("ACCESS_STOP robots HTTP "+str(e.code))
+              policy=""
+          rp=urllib.robotparser.RobotFileParser(); rp.parse(policy.splitlines())
+          if not rp.can_fetch(agent,url): raise SystemExit("ACCESS_STOP robots disallows page")
+          try: html,ct=get(url)
+          except urllib.error.HTTPError as e: raise SystemExit("PAGE_HTTP "+str(e.code)+"; no retry")
+          if re.search(r"<title[^>]*>\s*(?:just a moment|access denied|attention required)|verify you are human",html,re.I): raise SystemExit("ACCESS_STOP challenge")
+          class Parse(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.tables=[]; self.stack=[]; self.visible=[]; self.skip=0
+              def handle_starttag(self,t,a):
+                  if t in ("script","style"): self.skip+=1
+                  if t=="table": self.stack.append({"rows":[],"row":None,"cell":None})
+                  elif self.stack:
+                      v=self.stack[-1]
+                      if t=="tr": v["row"]=[]
+                      elif t in ("td","th") and v["row"] is not None: v["cell"]=[]
+              def handle_data(self,d):
+                  if self.skip: return
+                  self.visible.append(d)
+                  if self.stack and self.stack[-1]["cell"] is not None: self.stack[-1]["cell"].append(d)
+              def handle_endtag(self,t):
+                  if t in ("script","style"): self.skip=max(0,self.skip-1)
+                  if not self.stack: return
+                  v=self.stack[-1]
+                  if t in ("td","th") and v["cell"] is not None:
+                      v["row"].append(" ".join("".join(v["cell"]).split()));v["cell"]=None
+                  elif t=="tr" and v["row"] is not None:
+                      v["rows"].append(v["row"]);v["row"]=None
+                  elif t=="table": self.tables.append(v["rows"]);self.stack.pop()
+          p=Parse();p.feed(html)
+          visible=" ".join(" ".join(p.visible).split())
+          dates=re.findall(r"持股變化\s*(20\d{2}-\d{2}-\d{2})",visible)
+          print("holdings section dates",dates)
+          if dates!=[target]: raise SystemExit("HISTORICAL_DATE_UNVERIFIED")
+          declared=re.findall(r"全部持股\s*(\d+)",visible)
+          candidates=[]
+          for t in p.tables:
+              if not t: continue
+              h=t[0]
+              if "代號" in h and "股數" in h and any("權重" in v for v in h): candidates.append(t)
+          if len(candidates)!=1: raise SystemExit("Holdings table missing or ambiguous")
+          t=candidates[0];h=t[0];ci=h.index("代號");qi=h.index("股數");wi=next(i for i,x in enumerate(h) if "權重" in x)
+          def decimal(v): return Decimal(v.replace(",","").replace("%","").strip())
+          rows={}
+          for r in t[1:]:
+              if len(r)!=len(h): raise SystemExit("Row shape mismatch")
+              code=r[ci]
+              if not re.fullmatch(r"\d{4,6}[A-Z]?",code) or code in rows: raise SystemExit("Invalid or duplicate code")
+              q,w=decimal(r[qi]),decimal(r[wi])
+              if not q.is_finite() or not w.is_finite() or q<0 or q!=q.to_integral_value() or not 0<=w<=100: raise SystemExit("Invalid holding numeric data")
+              rows[code]=(q,w)
+          if not rows or declared!=[str(len(rows))]: raise SystemExit("Declared count mismatch")
+          total=sum(w for q,w in rows.values())
+          if not 0<total<=100: raise SystemExit("Invalid total equity weight")
+          print("equity rows",len(rows),"weight sum",total)
+          futures=re.findall(r"期貨部位\s*(20\d{2}-\d{2}-\d{2}).{0,300}?口數\s*([\d,]+).{0,150}?佔淨值\s*([\d.]+)%\s*契約月份\s*(20\d{2}/\d{2})",visible)
+          print("future schema matches",len(futures))
+          if len(futures)!=1 or futures[0][0]!=target: raise SystemExit("Futures date or schema unverified")
+          fd,fq,fw,fm=futures[0]
+          file=Path("data_pocket/00981A_holdings_"+target.replace("-","")+".json")
+          if file.exists():
+              d=json.loads(file.read_text())
+              if d["summary"]["date"]!=target.replace("-",""): raise SystemExit("Archive date mismatch")
+              equities=[r for r in d["holdings"] if r["unit"]=="股"]
+              old={r["symbol"]:(Decimal(str(r["quantity"])),Decimal(str(r["weightPercent"]))) for r in equities}
+              if len(old)!=len(equities): raise SystemExit("Archive duplicate code")
+              common=rows.keys()&old.keys()
+              qok=sum(rows[k][0]==old[k][0] for k in common)
+              wok=sum(rows[k][1]==old[k][1] for k in common)
+              print("comparison",json.dumps({"archive":len(old),"external":len(rows),"common":len(common),"quantity_matches":qok,"weight_matches":wok,"external_only":len(rows.keys()-old.keys()),"archive_only":len(old.keys()-rows.keys())}))
+              f=[r for r in d["holdings"] if r["unit"]=="口"]
+              future_ok=len(f)==1 and f[0]["symbol"]==fm.replace("/","")+"TX" and Decimal(str(f[0]["quantity"]))==decimal(fq) and Decimal(str(f[0]["weightPercent"]))==decimal(fw)
+              print("future comparison",future_ok)
+              if not (len(rows)==len(old)==len(common)==qok==wok and future_ok): raise SystemExit("RECONCILIATION_MISMATCH")
+              print("EQUITY_FUTURES_RECONCILED")
+          else: print("HISTORICAL_CANDIDATE_ONLY; no archive to compare")
+          print("Other assets and reuse authorization not verified; no data writes")
+          PY
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
