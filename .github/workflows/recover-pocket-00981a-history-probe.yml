@@ -86,6 +86,16 @@ jobs:
           for rid in (47744676075,47755295870):
               for a in pages("/actions/runs/"+str(rid)+"/artifacts","artifacts"):
                   print("RECOVERY_ARTIFACT",json.dumps({"run_id":rid,**{k:a.get(k) for k in ("id","name","expired","size_in_bytes")}}))
+          # Pages archives are only candidates; inventory before downloading large bundles.
+          deploys=list(pages("/actions/workflows/deploy-pages.yml/runs","workflow_runs",{"created":"2026-12-03T00:00:00+08:00..2026-12-07T00:00:00+08:00"}))
+          print("PAGES_RUN_COUNT",len(deploys))
+          candidates=0
+          for r in deploys:
+              rid=r["id"]
+              for a in pages("/actions/runs/"+str(rid)+"/artifacts","artifacts"):
+                  candidates+=1
+                  print("PAGES_ARTIFACT",json.dumps({"run_id":rid,"head_sha":r.get("head_sha"),"run_created_at":r.get("created_at"),**{k:a.get(k) for k in ("id","name","expired","size_in_bytes","created_at","expires_at")}}))
+          print("PAGES_ARTIFACT_COUNT",candidates)
           print("INVENTORY_ONLY; no artifact payloads downloaded; no production data written")
           PY
       - name: Confirm original archive unchanged
