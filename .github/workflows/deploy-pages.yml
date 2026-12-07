@@ -22,6 +22,8 @@ on:
       - "scripts/trim_pages_artifact.js"
       - "scripts/apply_pages_size_budget.js"
       - "scripts/validate_pages_fubon_freshness.js"
+      - "scripts/build_pocket_00981a_snapshot_index.js"
+      - ".github/workflows/deploy-pages.yml"
       - ".github/workflows/build-twse-market-chart.yml"
   workflow_call:
     inputs:
@@ -220,6 +222,21 @@ jobs:
             --trigger-mib 850 \
             | tee /tmp/pages-size-budget-summary.json
 
+          # Derive the Pocket historical index from the final published payload.
+          # Verify every referenced snapshot survived publication trimming.
+          node scripts/build_pocket_00981a_snapshot_index.js > /tmp/pocket-source-index.json
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const {build} = require('./scripts/build_pocket_00981a_snapshot_index');
+          const source = JSON.parse(fs.readFileSync('/tmp/pocket-source-index.json','utf8'));
+          const published = build('_site/data_pocket');
+          assert.deepEqual(published, source, 'Pocket publication differs from repository snapshot index');
+          fs.writeFileSync('_site/data_pocket/snapshot-index.json', JSON.stringify(published,null,2)+'\n');
+          assert.deepEqual(JSON.parse(fs.readFileSync('_site/config/twse_non_trading_days.json','utf8')),JSON.parse(fs.readFileSync('config/twse_non_trading_days.json','utf8')));
+          console.log('POCKET_PUBLICATION_INDEX', JSON.stringify({count:published.count,start:published.start,end:published.end,verified:true}));
+          NODE
+          
           test -f _site/data_fubon/files.json
           test -f _site/data_twse_mi_index/files.json
           node scripts/validate_pages_fubon_freshness.js --source . --site _site | tee /tmp/pages-fubon-freshness.json
