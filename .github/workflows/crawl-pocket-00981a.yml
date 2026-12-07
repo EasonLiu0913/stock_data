@@ -35,6 +35,7 @@ jobs:
     outputs:
       archive_changed: ${{ steps.commit_archive.outputs.changed }}
       target_date: ${{ steps.check_holdings.outputs.expected }}
+      publication_status: ${{ steps.check_publication.outputs.status }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -191,6 +192,12 @@ jobs:
           done
           echo "Failed to push Pocket data after three attempts"
           exit 1
+      - name: Check publication for existing target without recrawling
+        id: check_publication
+        if: ${{ steps.check_holdings.outputs.expected != '' && steps.check_holdings.outputs.holdings_date == steps.check_holdings.outputs.expected && steps.check_holdings.outputs.should_run == 'false' }}
+        env:
+          TARGET: ${{ steps.check_holdings.outputs.expected }}
+        run: node scripts/check_pocket_00981a_publication.js "$TARGET"
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
@@ -200,9 +207,9 @@ jobs:
         run: node scripts/write_workflow_schedule_summary.js
 
   deploy_pocket_pages:
-    name: Deploy newly committed Pocket holdings to Pages
+    name: Deploy new or out-of-sync Pocket holdings to Pages
     needs: crawl-pocket-00981a
-    if: ${{ needs.crawl-pocket-00981a.result == 'success' && needs.crawl-pocket-00981a.outputs.archive_changed == 'true' }}
+    if: ${{ needs.crawl-pocket-00981a.result == 'success' && (needs.crawl-pocket-00981a.outputs.archive_changed == 'true' || needs.crawl-pocket-00981a.outputs.publication_status == 'REPAIR') }}
     permissions:
       contents: read
       pages: write
