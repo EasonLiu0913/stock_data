@@ -27,6 +27,11 @@ on:
       - ".github/workflows/build-twse-market-chart.yml"
   workflow_call:
     inputs:
+      pocket_expected_date:
+        description: "Required Pocket holdings snapshot date YYYYMMDD; independent of prediction target date"
+        required: false
+        default: ""
+        type: string
       target_date:
         description: "只驗證這個交易日 YYYYMMDD；留空使用最新預測日"
         required: false
@@ -152,6 +157,7 @@ jobs:
         shell: bash
         env:
           TARGET_DATE: ${{ inputs.target_date }}
+          POCKET_EXPECTED_DATE: ${{ inputs.pocket_expected_date }}
         run: |
           set -euo pipefail
           bash scripts/prepare_pages_site.sh . _site "${TARGET_DATE:-}"
@@ -232,6 +238,12 @@ jobs:
           const source = JSON.parse(fs.readFileSync('/tmp/pocket-source-index.json','utf8'));
           const published = build('_site/data_pocket');
           assert.deepEqual(published, source, 'Pocket publication differs from repository snapshot index');
+          const expected = process.env.POCKET_EXPECTED_DATE || '';
+          if (expected) {
+            assert.match(expected, /^20\d{6}$/, 'Invalid Pocket publication target date');
+            assert.ok(Object.hasOwn(published.entries, expected), 'Requested Pocket snapshot missing from publication: '+expected);
+            console.log('POCKET_REQUESTED_SNAPSHOT_VERIFIED', JSON.stringify({date:expected,sha256:published.entries[expected].sha256}));
+          }
           fs.writeFileSync('_site/data_pocket/snapshot-index.json', JSON.stringify(published,null,2)+'\n');
           assert.deepEqual(JSON.parse(fs.readFileSync('_site/config/twse_non_trading_days.json','utf8')),JSON.parse(fs.readFileSync('config/twse_non_trading_days.json','utf8')));
           console.log('POCKET_PUBLICATION_INDEX', JSON.stringify({count:published.count,start:published.start,end:published.end,verified:true}));
