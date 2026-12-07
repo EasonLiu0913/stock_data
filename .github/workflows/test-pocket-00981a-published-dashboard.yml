@@ -1,0 +1,81 @@
+name: "[TEST] Pocket 00981A Published Dashboard"
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-pocket-00981a-published-dashboard.yml'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    container: mcr.microsoft.com/playwright:v1.57.0-noble
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install matching Playwright library only
+        run: npm install --no-save --no-package-lock playwright@1.57.0
+      - name: Validate published Dashboard in Chromium
+        run: |
+          node - <<'NODE'
+          const {chromium}=require('playwright');
+          const assert=require('node:assert/strict');
+          const base='https://easonliu0913.github.io/stock_data';
+          const filename=d=>'00981A_holdings_'+d+'.json';
+          (async()=>{
+            const browser=await chromium.launch({headless:true});
+            try {
+              const page=await browser.newPage();
+              const errors=[];
+              page.on('pageerror',e=>errors.push(e.message));
+              const response=await page.goto(base+'/public/pocket-00981A.html?holdings='+filename('20261204'),{waitUntil:'domcontentloaded'});
+              assert.equal(response.status(),200);
+              await page.locator('#dataTable').waitFor({state:'visible',timeout:30000});
+              const coverage=await page.locator('#historyCoverage').innerText();
+              assert.match(coverage,/已發布快照索引/);
+              assert.match(coverage,/2026\/12\/03/);
+              assert.match(await page.locator('#pageMeta').innerText(),/持股 SHA256 已驗證/);
+              assert.match(await page.locator('#comparisonWarning').innerText(),/暫停單日增減/);
+              const rows=page.locator('#tableBody tr');
+              assert.equal(await rows.count(),56);
+              const future=rows.filter({has:page.locator('td.code-cell',{hasText:'202612TX'})});
+              assert.equal(await future.locator('td').nth(4).innerText(),'1,533');
+              assert.equal(await future.locator('td').nth(5).innerText(),'口');
+              const cash=rows.filter({has:page.locator('td.code-cell',{hasText:'C_NTD'})});
+              assert.equal(await cash.locator('td').nth(4).innerText(),'11,487,169,610');
+              assert.equal(await cash.locator('td').nth(5).innerText(),'元');
+              assert.equal(await page.locator('#tableBody .new-holding-row').count(),0);
+              console.log('PASS published SHA256, December 4 gap, units, 56 rows');
+              await page.selectOption('#holdingsDateSelect',filename('20261202'));
+              await page.waitForFunction(()=>document.querySelector('#pageMeta').textContent.includes('持股日期：2026/12/02')&&document.querySelector('#dataTable').style.display==='table');
+              assert.equal(await page.locator('#comparisonWarning').innerText(),'');
+              assert.match(await page.locator('#pageMeta').innerText(),/比較前期：2026\/12\/01/);
+              console.log('PASS adjacent-date verified comparison');
+              await page.goto(base+'/public/pocket-00981A.html?holdings='+filename('20261203'),{waitUntil:'domcontentloaded'});
+              await page.locator('#error').waitFor({state:'visible'});
+              assert.match(await page.locator('#error').innerText(),/指定持股日期缺漏/);
+              assert.equal(await page.locator('#dataTable').isVisible(),false);
+              console.log('PASS missing-date deep link refuses fallback');
+              assert.deepEqual(errors,[]);
+              console.log('PUBLISHED_DASHBOARD_SMOKE_PASS');
+            } finally {await browser.close();}
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          NODE
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
