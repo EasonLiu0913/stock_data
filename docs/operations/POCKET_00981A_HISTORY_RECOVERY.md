@@ -55,3 +55,23 @@ No changes to daily collection schedule or YouTube upload locks in this Dashboar
 Published smoke test is intentionally tied to this historical acceptance baseline; after authorized 20261203 recovery, update its expected gap behavior and revalidate. It is manually runnable and triggered by its own workflow changes, not every deployment.
 
 Dashboard: https://easonliu0913.github.io/stock_data/public/pocket-00981A.html
+
+
+## December 7 daily collection acceptance (recorded December 8 Taipei)
+
+The fixed historical repair baseline above remains unchanged. The separate expanded window 20260707–20261207 now has 103/104 archived snapshots (99.04%); 20261203 remains the only missing date within that window.
+
+- [Daily inventory and source probe](https://github.com/EasonLiu0913/stock_data/actions/runs/47851780654/job/146742074385): 10 collection runs recorded as of 23:15 Taipei, including seven early skips, one successful December 4 manual recovery, one blocked WantGoo attempt, and one stale Pocket response.
+- [Original scheduled attempt](https://github.com/EasonLiu0913/stock_data/actions/runs/47785327758/job/146514033560): 17:01:39 Taipei, HTTP 200 but 20261204 holdings returned; no archive write.
+- Source probe at 23:15:36 Taipei: 20261207 available, 55 rows, 50 equities, 4 other asset rows and one futures row, equity weight 94.62%. Exact release time unknown.
+- [Successful rerun](https://github.com/EasonLiu0913/stock_data/actions/runs/47785327758/job/146755131380): accepted target at 23:36:26 Taipei; preserved all existing dated snapshots. Industry data remained dated 20261127.
+- [Data commit](https://github.com/EasonLiu0913/stock_data/commit/73666a59a455bb44392365f9393af807469db204): only four archive files changed. Dated and latest holdings had identical Git blob SHA 8bf4e6ea27391cdb7c350f24cc43cbc76f1f59cc.
+- [Automatic Pages handoff](https://github.com/EasonLiu0913/stock_data/commit/65fa49a9bed8f4f96d960f636be8cc67b9376e3a) and [required Pocket target verification](https://github.com/EasonLiu0913/stock_data/commit/5f9f85c5c59c0c4d1b29c552906e34b20bf8bf45): call the reusable Pages workflow after a successful changed archive push; do not rely on a GITHUB_TOKEN push triggering another workflow.
+- [Dedicated regression](https://github.com/EasonLiu0913/stock_data/actions/runs/47856778934/job/146759771757): 96/96 PASS.
+- [Full regression](https://github.com/EasonLiu0913/stock_data/actions/runs/47856778967/job/146759772503): 1504/1504 PASS.
+- [Pages deployment](https://github.com/EasonLiu0913/stock_data/actions/runs/47856731811/job/146759605047): 103 snapshots verified, end 20261207, artifact 16075974457.
+- [Chromium acceptance](https://github.com/EasonLiu0913/stock_data/actions/runs/47859640935/job/146769941576): 20261207 displays 55 rows, exact five non-equity quantities, previous session 20261204, no weekend gap, all original gap tests pass, no uncaught page errors.
+- [Reusable handoff canary](https://github.com/EasonLiu0913/stock_data/actions/runs/47866443838): archive-gate PASS; real reusable deployment job entered execution, final deployment result pending at the time of recording. Target SHA256 b76cc124012d86221c079fd3d90b483acb5f48e3c5d4949fc9464eef22d0e67b. This canary does not test a new production crawl and push.
+- [Schedule summary audit](https://github.com/EasonLiu0913/stock_data/actions/runs/47866443340/job/146793912173): 272 workflows, 88 require normalization, 184 unchanged; separate unresolved maintenance work. Do not apply blanket changes to upload workflows.
+
+No daily cron changes in this acceptance batch. No changes to YouTube upload locks. Do not treat the fixed-window coverage as a guarantee of later daily collection. The change-only publication gate does not automatically repair a failed deployment on a later no-change crawl; explicit deployment recovery remains necessary until a separately validated publication repair mechanism exists. The next true newly committed daily snapshot must still exercise the production handoff end to end.
