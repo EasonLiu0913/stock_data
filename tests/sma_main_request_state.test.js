@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {initial,validate,reserve,finish,createStore,transition,HOUR,MAX_ROUNDS,FILE}=require('../scripts/sma_main_request_state');
+const {initial,validate,reserve,promote,finish,createStore,transition,HOUR,MAX_ROUNDS,MAX_PROBES,FILE}=require('../scripts/sma_main_request_state');
 const now=Date.parse('2026-12-08T21:00:00+08:00'),targetDate='20261208',runId='123:1';
 const start=(state=initial(),over={})=>reserve({state,targetDate,runId,now,...over});
 const end=(state=start().state,over={})=>finish({state,targetDate,runId,status:'SUCCESS',now:now+1000,...over});
@@ -10,13 +10,13 @@ test('duplicate reservation denied',()=>assert.equal(start(start().state).reason
 test('unresolved reservation blocks even after cooldown and across dates',()=>assert.equal(start(start().state,{runId:'124:1',targetDate:'20261209',now:now+24*HOUR}).reason,'UNRESOLVED_RESERVATION'));
 for(const status of ['SUCCESS','FAILED'])test(status+' starts cooldown at completion',()=>{const s=end(start().state,{status,now:now+2*HOUR});assert.equal(s.status,status);assert.equal(Date.parse(s.nextAllowedAt),now+3*HOUR);assert.equal(start(s,{runId:'124:1',now:now+3*HOUR-1}).reason,'SKIP_COOLDOWN');assert.equal(start(s,{runId:'124:1',now:now+3*HOUR}).allowed,true);});
 test('cooldown is shared across SMA main target dates',()=>assert.equal(start(end(),{runId:'124:1',targetDate:'20261209',now:now+HOUR}).reason,'SKIP_COOLDOWN'));
-test('five rounds per target then next target eligible',()=>{let s=initial();for(let i=0;i<MAX_ROUNDS;i++){const t=now+i*2*HOUR,id='run:'+i;s=start(s,{runId:id,now:t}).state;s=end(s,{runId:id,now:t+1000});}assert.equal(start(s,{runId:'next:1',now:now+12*HOUR}).reason,'SKIP_ATTEMPT_LIMIT');assert.equal(start(s,{runId:'next:1',targetDate:'20261209',now:now+12*HOUR}).allowed,true);});
+test('five rounds per target then next target eligible',()=>{let s=initial();for(let i=0;i<MAX_ROUNDS;i++){const t=now+i*2*HOUR,id='run:'+i;s=start(s,{runId:id,now:t}).state;s=promote({state:s,runId:id,targetDate,now:t+500});s=end(s,{runId:id,now:t+1000});}assert.equal(start(s,{runId:'next:1',now:now+12*HOUR}).reason,'SKIP_ATTEMPT_LIMIT');assert.equal(start(s,{runId:'next:1',targetDate:'20261209',now:now+12*HOUR}).allowed,true);});
 test('wrong run cannot finish',()=>assert.throws(()=>end(start().state,{runId:'wrong'}),/ownership/));
 test('wrong date cannot finish',()=>assert.throws(()=>end(start().state,{targetDate:'20261209'}),/ownership/));
 test('cannot finish idle state',()=>assert.throws(()=>end(initial()),/ownership/));
 test('invalid status cannot finish',()=>assert.throws(()=>end(start().state,{status:'UNKNOWN'}),/completion/));
 test('completion cannot precede reservation',()=>assert.throws(()=>end(start().state,{now:now-1}),/completion/));
-test('invalid round count rejected',()=>assert.throws(()=>validate({...start().state,attemptsByDate:{[targetDate]:6}}),/round count/));
+test('invalid round count rejected',()=>assert.throws(()=>validate({...start().state,attemptsByDate:{[targetDate]:9}}),/probe count/));
 test('invalid timestamp rejected',()=>assert.throws(()=>start(initial(),{now:'bad'}),/timestamp/));
 test('invalid target date rejected',()=>assert.throws(()=>start(initial(),{targetDate:'20260230'})));
 test('corrupt state rejected',()=>assert.throws(()=>validate({schemaVersion:1,status:'UNKNOWN'}),/state/));
@@ -33,3 +33,13 @@ test('malformed state response rejected before write',async()=>{const store=crea
 test('denied reservation never writes',async()=>{let writes=0;const result=await call({read:async()=>({sha,state:start().state}),write:async()=>{writes++;}});assert.equal(result.allowed,false);assert.equal(writes,0);});
 test('finish persists completion and cooldown',async()=>{let saved;const result=await call({read:async()=>({sha,state:start().state}),write:async(s,state)=>{assert.equal(s,sha);saved=state;return commit;}},{action:'finish',status:'SUCCESS',now:now+1000});assert.equal(result.commit,commit);assert.equal(result.status,'SUCCESS');assert.equal(saved.nextAllowedAt,new Date(now+HOUR+1000).toISOString());});
 test('missing credentials rejected',()=>assert.throws(()=>createStore({repository:'owner/repo'}),/credentials/));
+
+test('eight probe-only rounds do not consume crawl quota',()=>{let s=initial();for(let i=0;i<MAX_PROBES;i++){const t=now+i*2*HOUR,id='probe:'+i;s=start(s,{runId:id,now:t}).state;assert.equal(s.phase,'PROBE');s=end(s,{runId:id,now:t+1000});}assert.deepEqual(s.crawlAttemptsByDate,{});assert.equal(start(s,{runId:'next',now:now+18*HOUR}).reason,'SKIP_PROBE_LIMIT');});
+test('five not-ready probes leave sixth opportunity eligible for crawl',()=>{let s=initial();for(let i=0;i<5;i++){const t=now+i*2*HOUR,id='probe:'+i;s=start(s,{runId:id,now:t}).state;s=end(s,{runId:id,now:t+1000});}const t=now+10*HOUR;s=start(s,{runId:'sixth',now:t}).state;s=promote({state:s,runId:'sixth',targetDate,now:t+1000});assert.equal(s.crawlAttemptsByDate[targetDate],1);assert.equal(s.attemptsByDate[targetDate],6);});
+test('promotion requires matching owner and date',()=>{for(const over of [{runId:'wrong'},{targetDate:'20261209'}])assert.throws(()=>promote({state:start().state,runId,targetDate,now,...over}),/ownership/);});
+test('promotion cannot repeat',()=>{const s=promote({state:start().state,runId,targetDate,now});assert.throws(()=>promote({state:s,runId,targetDate,now}),/phase/);});
+test('promotion cannot precede probe',()=>assert.throws(()=>promote({state:start().state,runId,targetDate,now:now-1}),/precedes/));
+test('promotion writes confirmed CAS before crawl',async()=>{let saved;const result=await call({read:async()=>({sha,state:start().state}),write:async(s,state)=>{assert.equal(s,sha);saved=state;return commit;}},{action:'promote'});assert.equal(result.phase,'CRAWL');assert.equal(result.commit,commit);assert.equal(saved.crawlAttemptsByDate[targetDate],1);});
+test('failed promotion write rejects before source crawl',async()=>{await assert.rejects(call({read:async()=>({sha,state:start().state}),write:async()=>{throw Error('CAS failed');}},{action:'promote'}),/CAS failed/);});
+test('unused v1 bootstrap migrates; used v1 rejected',()=>{const old={schemaVersion:1,status:'IDLE',lastRunId:null,targetDate:null,lastAttemptAt:null,nextAllowedAt:null,attemptsByDate:{}};assert.deepEqual(validate(old),initial());assert.throws(()=>validate({...old,status:'RESERVED'}),/state/);});
+test('crawl counters cannot exceed probe counts',()=>assert.throws(()=>validate({...start().state,crawlAttemptsByDate:{[targetDate]:2}}),/crawl count/));
