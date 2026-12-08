@@ -1,0 +1,111 @@
+name: "[TEST] Pocket 00981A Publication Repair Handoff"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-pocket-00981a-publication-repair.yml'
+permissions:
+  contents: read
+jobs:
+  simulated-stale:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      publication_status: ${{ steps.route.outputs.status }}
+      archive_changed: ${{ steps.route.outputs.archive_changed }}
+      target_date: ${{ steps.route.outputs.target_date }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /data_pocket/
+            /scripts/check_pocket_00981a_publication.js
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Simulate missing public index entry without changing live site
+        id: route
+        run: |
+          node - <<'NODE'
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const {check}=require('./scripts/check_pocket_00981a_publication');
+          (async()=>{
+            const date='20261207';
+            const stale={schemaVersion:1,etfId:'00981A',mode:'DERIVED_FROM_EXISTING_SNAPSHOTS',entries:{}};
+            const result=await check({date,fetcher:async url=>{
+              assert.ok(url.endsWith('/snapshot-index.json'));
+              return new Response(JSON.stringify(stale));
+            }});
+            assert.equal(result.status,'REPAIR');
+            assert.equal(result.reason,'index_target_mismatch');
+            console.log('SIMULATED_PUBLICATION_REPAIR',JSON.stringify(result));
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,'status='+result.status+'\narchive_changed=false\ntarget_date='+date+'\n');
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          NODE
+          git diff --exit-code
+  deploy:
+    name: Exercise repair-only reusable Pages deployment
+    needs: simulated-stale
+    if: ${{ needs.simulated-stale.result == 'success' && (needs.simulated-stale.outputs.archive_changed == 'true' || needs.simulated-stale.outputs.publication_status == 'REPAIR') }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
+    with:
+      pocket_expected_date: ${{ needs.simulated-stale.outputs.target_date }}
+  verify:
+    name: Verify repaired publication bytes
+    needs: [simulated-stale, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /data_pocket/
+            /scripts/check_pocket_00981a_publication.js
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Check public snapshot after deployment
+        env:
+          TARGET: ${{ needs.simulated-stale.outputs.target_date }}
+        run: |
+          node - <<'NODE'
+          const {check}=require('./scripts/check_pocket_00981a_publication');
+          (async()=>{
+            for(let i=0;i<6;i++){
+              const r=await check({date:process.env.TARGET});
+              console.log('POST_REPAIR_PUBLICATION_CHECK',JSON.stringify(r));
+              if(r.status==='SYNCED'){console.log('REPAIR_HANDOFF_CANARY_PASS');return;}
+              if(i<5)await new Promise(r=>setTimeout(r,10000));
+            }
+            throw Error('Publication not verified after bounded retry');
+          })().catch(e=>{console.error(e);process.exitCode=1;});
+          NODE
+          git diff --exit-code
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
