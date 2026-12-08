@@ -1,0 +1,42 @@
+name: "[TEST] Pocket 00981A Schedule V3 Simulation"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-pocket-00981a-schedule-v3.yml'
+      - 'scripts/plan_pocket_00981a_schedule_v3.js'
+permissions:
+  contents: read
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/
+            /config/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Run offline schedule comparison
+        run: |
+          node --check scripts/plan_pocket_00981a_schedule_v3.js
+          node scripts/plan_pocket_00981a_schedule_v3.js
+          git diff --exit-code
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write schedule timing summary
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
