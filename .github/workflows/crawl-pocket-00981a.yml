@@ -108,15 +108,41 @@ jobs:
             echo "Latest holdings data date is ${HOLDINGS_DATE:-empty}, not expected (${EXPECTED}). Crawler will run."
           fi
 
+      - name: Reserve durable Pocket request before source access
+        id: reserve_request
+        if: steps.check_holdings.outputs.should_run == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ steps.check_holdings.outputs.expected }}
+        run: node scripts/persist_pocket_00981a_request_state.js reserve "$TARGET"
+
       - name: Run Pocket 00981A crawler
+        id: crawl_source
         env:
           POCKET_EXPECTED_HOLDINGS_DATE: ${{ steps.check_holdings.outputs.expected }}
-        if: steps.check_holdings.outputs.should_run == 'true'
-        run: node scripts/crawl_pocket_00981A_holdings.js
+          POCKET_REQUEST_RESULT_FILE: ${{ runner.temp }}/pocket-request-result.json
+        if: steps.reserve_request.outputs.allowed == 'true'
+        timeout-minutes: 10
+        run: |
+          rm -f "$POCKET_REQUEST_RESULT_FILE"
+          node scripts/crawl_pocket_00981A_holdings.js
+
+      - name: Persist source result and cooldown
+        if: ${{ always() && steps.reserve_request.outputs.allowed == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ steps.check_holdings.outputs.expected }}
+          CRAWL_OUTCOME: ${{ steps.crawl_source.outcome }}
+          POCKET_REQUEST_RESULT_FILE: ${{ runner.temp }}/pocket-request-result.json
+        run: |
+          set -euo pipefail
+          export POCKET_RESULT_STATUS=$(node -e 'const fs=require("node:fs");const p=process.env.POCKET_REQUEST_RESULT_FILE;if(!fs.existsSync(p)){console.log("FAILED");process.exit(0);}const r=JSON.parse(fs.readFileSync(p,"utf8"));if(!["SUCCESS","FAILED","RATE_LIMIT","ACCESS_STOP"].includes(r.status))throw Error("Invalid crawl result");if(r.status==="SUCCESS"&&process.env.CRAWL_OUTCOME!=="success")throw Error("Inconsistent crawl outcome");console.log(r.status)')
+          export POCKET_RETRY_AFTER=$(node -e 'const fs=require("node:fs");const p=process.env.POCKET_REQUEST_RESULT_FILE;console.log(fs.existsSync(p)?JSON.parse(fs.readFileSync(p,"utf8")).retryAfter||"":"")')
+          node scripts/persist_pocket_00981a_request_state.js finish "$TARGET"
 
       - name: Commit and push changes
         id: commit_archive
-        if: steps.check_holdings.outputs.should_run == 'true'
+        if: steps.reserve_request.outputs.allowed == 'true' && steps.crawl_source.outcome == 'success'
         run: |
           set -euo pipefail
 
