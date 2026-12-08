@@ -78,4 +78,49 @@ if(require.main===module){
  console.log('POCKET_V3_SUBSET_COMPARISON',JSON.stringify(designs.map(([name,slots])=>({name,...score(slots),added:slots.slice(baseline.length)}))));
 
 }
-module.exports={baseline,candidate,simulate};
+
+// Deterministic variable-delay and cooldown stress test. No source calls.
+// Treat each eligible occurrence as an opportunity; serialize source attempts,
+// not GitHub's pending-job cancellation (that remains a separate live risk).
+function stress(slots,date,delayFor,release,cooldown=60){
+ const start=Date.parse(date+'T00:00:00+08:00'),end=start+32*60*MIN;
+ const jobs=[];
+ for(const [i,slot] of slots.entries()){
+  for(let offset=-1;offset<=1;offset++){
+   const [m,h]=slot.schedule.split(' ').map(Number);
+   const day=new Date(start+8*60*MIN+offset*24*60*MIN);
+   const scheduled=Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate(),h,m);
+   const actual=scheduled+delayFor(i,offset)*MIN;
+   if(actual>=end)continue;
+   const a=resolveScheduledCollectionDate({schedule:slot.schedule,policy:'same_trade_date',scheduleAdvanceMinutes:slot.advance,dayBoundaryHour:slot.boundary,now:new Date(actual)});
+   if(Date.parse(a.scheduled_at_utc)!==scheduled||a.target_date!==date.replaceAll('-','')||!a.is_trading_date||!a.collection_due)continue;
+   jobs.push(actual);
+  }
+ }
+ let last=-Infinity,attempts=0,skipped=0;
+ for(const actual of [...new Set(jobs)].sort((a,b)=>a-b)){
+  if(actual-last<cooldown*MIN){skipped++;continue;}
+  last=actual;attempts++;
+  if(actual>=start+release*MIN)return {wait:(actual-start)/MIN-release,attempts,skipped};
+ }
+ return {wait:null,attempts,skipped};
+}
+if(require.main===module){
+ const plans=[['baseline',baseline],['full',candidate],['balanced',[...baseline,...extra.filter((s,i)=>[0,2,4,6,7,9,10,11,12].includes(i))]],['compact',[...baseline,...extra.filter((s,i)=>[1,3,5,8,10,12].includes(i))]]];
+ const observed=[486,489,438,369,355,319,302,491];
+ const patterns=[
+ ['constant0',()=>0],['constant300',()=>300],['constant500',()=>500],['constant1303',()=>1303],
+ ['observed-cycle',(i,o)=>observed[(i+o+16)%8]],
+ ['mixed-low',(i,o)=>(i*137+(o+1)*71)%501],
+ ['mixed-wide',(i,o)=>(i*293+(o+1)*187)%1304],
+ ['alternating',(i,o)=>(i+o)%2===0?0:1303]
+ ];
+ const rows=[];
+ for(const [name,slots] of plans)for(const [pattern,fn] of patterns){
+  const results=['2026-12-04','2026-12-07','2026-12-08'].flatMap(date=>[990,1140,1290,1395].map(release=>stress(slots,date,fn,release)));
+  const ok=results.filter(r=>r.wait!==null);
+  rows.push({name,pattern,total:results.length,covered:ok.length,meanWait:ok.length?Math.round(ok.reduce((s,r)=>s+r.wait,0)/ok.length):null,worstWait:ok.length?Math.max(...ok.map(r=>r.wait)):null,maxAttempts:Math.max(...results.map(r=>r.attempts)),cooldownSkips:results.reduce((s,r)=>s+r.skipped,0)});
+ }
+ console.log('POCKET_V3_COOLDOWN_STRESS',JSON.stringify(rows));
+}
+module.exports={baseline,candidate,simulate,stress};
