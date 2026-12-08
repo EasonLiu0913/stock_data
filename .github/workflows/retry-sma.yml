@@ -1,9 +1,6 @@
 name: "[06 回填修復] Retry SMA Failed"
 
 on:
-  schedule:
-    # Intended Taipei 21:00; advance 1303 minutes; after upstream crawl windows.
-    - cron: '17 15 * * *'
   workflow_dispatch:
     inputs:
       date:
@@ -62,19 +59,7 @@ jobs:
           set -euo pipefail
           if [ -n "$INPUT_DATE" ]; then
             TARGET_DATE="$INPUT_DATE"
-          elif [ "$EVENT_NAME" = "schedule" ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js \
-              --event-name "$EVENT_NAME" \
-              --schedule "$SCHEDULE_EXPR" \
-              --policy same_trade_date \
-              --schedule-advance-minutes 1303 \
-              --json)
-            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.is_trading_date ? 0 : 1)' "$resolved"; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
-            echo "Delay-safe retry date: $resolved"
+
           else
             TARGET_DATE=$(TZ='Asia/Taipei' date '+%Y%m%d')
           fi
@@ -147,10 +132,3 @@ jobs:
 
           echo "Failed to push retry-SMA data after 5 attempts."
           exit 1
-      # schedule-timing-summary:v2
-      - name: Write schedule timing summary
-        if: always() && github.event_name == 'schedule'
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/write_workflow_schedule_summary.js
