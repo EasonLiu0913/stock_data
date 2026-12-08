@@ -131,6 +131,28 @@ function bodyPreview(text, maxLength = 1200) {
     return compact.length <= maxLength ? compact : compact.slice(0, maxLength) + '… [truncated]';
 }
 
+function pocketHttpError(response,label) {
+    const error = new Error(label+' HTTP '+response.status);
+    error.httpStatus=response.status;
+    error.retryable=[500,502,503,504].includes(response.status);
+    const header=response.headers.get('retry-after');
+    if (header) {
+        const ms=/^\d+$/.test(header) ? Number(header)*1000 : Date.parse(header)-Date.now();
+        if(Number.isFinite(ms)&&ms>0){
+            error.retryAfterMs=ms;
+            if(ms>120000)error.retryable=false;
+        }
+    }
+    return error;
+}
+function writeRequestResult(error) {
+    const file=process.env.POCKET_REQUEST_RESULT_FILE;
+    if(!file)return;
+    const status=!error?'SUCCESS':error.httpStatus===403?'ACCESS_STOP':error.httpStatus===429?'RATE_LIMIT':'FAILED';
+    const retryAfter=error?.retryAfterMs ? new Date(Date.now()+error.retryAfterMs).toISOString() : null;
+    fs.writeFileSync(file,JSON.stringify({status,retryAfter}),{mode:0o600});
+}
+
 async function fetchAnonymousToken() {
     const delays = [0, 5000, 15000, 30000, 60000];
     for (let i=0; i<delays.length; i++) {
@@ -162,6 +184,7 @@ async function requestAnonymousToken() {
             'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
         },
         body,
+        redirect: 'error',
         signal: AbortSignal.timeout(30000)
     });
 
@@ -173,17 +196,7 @@ async function requestAnonymousToken() {
     );
 
     if (!response.ok) {
-        const error = new Error('[auth] anonymous token request failed: HTTP ' + response.status + ' ' + response.statusText);
-        error.retryable = [429,500,502,503,504].includes(response.status);
-        const retryAfter = response.headers.get('retry-after');
-        if (retryAfter) {
-            const ms = /^\d+$/.test(retryAfter) ? Number(retryAfter)*1000 : Date.parse(retryAfter)-Date.now();
-            if (Number.isFinite(ms) && ms>0) {
-                if (ms>120000) error.retryable=false;
-                else error.retryAfterMs=ms;
-            }
-        }
-        throw error;
+        throw pocketHttpError(response,'[auth]');
     }
 
     let payload;
@@ -237,7 +250,9 @@ async function fetchPocketData(url, label, accessToken) {
                     accept: 'application/json, text/plain, */*',
                     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
                     authorization: 'Bearer ' + accessToken
-                }
+                },
+                redirect: 'error',
+                signal: AbortSignal.timeout(30000)
             });
 
             rawText = await response.text();
@@ -246,7 +261,7 @@ async function fetchPocketData(url, label, accessToken) {
             console.log('[' + label + '] response status=' + response.status + ' ' + response.statusText + '; content-type=' + contentType + '; content-length-header=' + contentLengthHeader + '; body-bytes=' + Buffer.byteLength(rawText, 'utf8') + '; final-url=' + (response.url || url));
 
             if (!response.ok) {
-                throw new Error('HTTP ' + response.status + ' ' + response.statusText + '; body-preview=' + bodyPreview(rawText));
+                throw pocketHttpError(response,'['+label+']');
             }
 
             let payload;
@@ -273,10 +288,12 @@ async function fetchPocketData(url, label, accessToken) {
             lastError = error;
             const statusSuffix = response ? ' status=' + response.status + ' ' + response.statusText : '';
             console.error('[' + label + '] attempt ' + attempt + '/' + retryDelaysMs.length + ' failed:' + statusSuffix + ' ' + error.message);
+            if(error.httpStatus && !error.retryable)throw error;
+            if(attempt<retryDelaysMs.length && error.retryAfterMs)await sleep(Math.max(0,error.retryAfterMs-retryDelaysMs[attempt]));
         }
     }
 
-    throw new Error('[' + label + '] all ' + retryDelaysMs.length + ' attempts failed. Last error: ' + (lastError ? lastError.message : 'unknown error'));
+    throw lastError || new Error('['+label+'] no successful response');
 }
 
 function refreshFilesJson() {
@@ -402,7 +419,9 @@ function refreshFilesJson() {
         console.log(`Rows: ${industryOutput.summary.totalRows}, Positive rows: ${industryOutput.summary.positiveRows}`);
         console.log(`File: ${industryOutputPath}`);
         console.log(`Update marker: ${path.join(OUTPUT_DIR, updateOutputFile)}`);
+        writeRequestResult(null);
     } catch (error) {
+        writeRequestResult(error);
         console.error(`Failed to crawl Pocket data: ${error.message}`);
         process.exit(1);
     }
