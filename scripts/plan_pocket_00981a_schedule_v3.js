@@ -56,5 +56,26 @@ if(require.main===module){
  }
  for(const date of ['2026-12-05','2026-12-06'])assert.equal(simulate(candidate,date,0,990).eligible,0);
  console.log('POCKET_V3_SIMULATION',JSON.stringify({baselineSlots:baseline.length,candidateSlots:candidate.length,rows}));
+ // Compare subset designs without removing any existing high-delay compensation.
+ // Require a publication opportunity within the next day's 08:00 cutoff.
+ const cutoff=32*60;
+ const delays=[0,60,120,180,240,300,360,420,463,500,700,900,1100,1300,1303];
+ const releases=[990,1140,1290,1395];
+ const dates=['2026-12-04','2026-12-07','2026-12-08'];
+ const scenarios=dates.flatMap(date=>delays.flatMap(delay=>releases.map(release=>({date,delay,release}))));
+ const score=slots=>{
+  const results=scenarios.map(s=>({...s,...simulate(slots,s.date,s.delay,s.release)}));
+  const covered=results.filter(r=>r.firstMinutes!==null&&r.firstMinutes<=cutoff);
+  return {slots:slots.length,covered:covered.length,total:results.length,worstWait:Math.max(...covered.map(r=>r.firstMinutes-r.release)),meanWait:Math.round(covered.reduce((a,r)=>a+r.firstMinutes-r.release,0)/covered.length)};
+ };
+ const designs=[
+  ['baseline',baseline],
+  ['full',candidate],
+  ['evening-only',[...baseline,...extra.slice(7)]],
+  ['balanced',[...baseline,...extra.filter((s,i)=>[0,2,4,6,7,9,10,11,12].includes(i))]],
+  ['compact',[...baseline,...extra.filter((s,i)=>[1,3,5,8,10,12].includes(i))]]
+ ];
+ console.log('POCKET_V3_SUBSET_COMPARISON',JSON.stringify(designs.map(([name,slots])=>({name,...score(slots),added:slots.slice(baseline.length)}))));
+
 }
 module.exports={baseline,candidate,simulate};
