@@ -89,3 +89,34 @@ This section supersedes the earlier pending handoff result and change-only publi
 - [Repair-only canary](https://github.com/EasonLiu0913/stock_data/actions/runs/47994356520): all required jobs PASS. Simulated missing index entry produced REPAIR with archive_changed=false; actual reusable Pages deployment verified 103 snapshots and target date 20261207, artifact 16138648724; actual public bytes returned SYNCED at 2026-12-08 13:35:52 Taipei. SHA256 b76cc124012d86221c079fd3d90b483acb5f48e3c5d4949fc9464eef22d0e67b at each gate. No archive writes or source crawl.
 - Canary acceptance is complete. Real scheduled new-data handoff and real scheduled repair after a publication failure remain live-production observation gates. Repair is currently limited to eligible runs whose expected date equals the existing latest holdings date; early WAITING_DATA, historical targets older than latest, and DEFER do not trigger repair.
 - Daily cron times and YouTube locks remain unchanged. The 20261203 historical recovery remains blocked on exact asset amounts and reuse authorization. Global schedule-summary normalization remains a separate unresolved maintenance issue.
+
+## Daily collection V3 operational contract (2026-12-08 Taipei)
+
+This section supersedes prior daily scheduling descriptions, not the fixed historical recovery scope. V3 is configured on main by [52a5f89](https://github.com/EasonLiu0913/stock_data/commit/52a5f89f09056ec504e3fb246936b33d4e4e0bc0). Production execution acceptance remains pending.
+
+- 17 scheduled opportunities per target trading day, not 17 source requests. Taipei slots: previous day 18:47, 20:47, 22:47; target day 00:47, 02:47, 04:47, 06:47, 08:47, 10:30, 12:30, 14:30, 16:30, 17:49, 19:00, 21:30, 23:30; next day 01:30. First 11 opportunities use advance minutes 1303, 1183, 1063, 943, 823, 703, 583, 463, 360, 240, 120; remaining six use zero. Intended times are not guaranteed actual start times. Early compensated slots must wait until 16:30; a late slot does not imply source publication.
+- The schedule resolver uses run creation metadata and the explicit cron mapping in scripts/pocket_00981a_schedule_v3.js. The 01:30 slot uses Taipei day boundary 04:00; Friday's overnight opportunity targets Friday. Canonical TWSE closure calendar is config/twse_non_trading_days.json. Unknown mappings, uncovered calendar years, invalid dates or unavailable run metadata must fail closed.
+- Existing target or newer latest must not recrawl or overwrite history. Eligible existing target can check public consistency and repair Pages without source access.
+- Reserve through scripts/persist_pocket_00981a_request_state.js before source I/O; runtime/pocket-00981a/request-state.json is the durable main-branch guard. Require current blob SHA and confirmed GitHub commit, fail closed on read/write conflicts, unavailable API or unconfirmed commit. No source requests without successful reservation.
+- Global cooldown is at least 60 minutes after a recorded completion (or reservation when completion is unavailable), with a maximum five reserved rounds per target. A round may contain multiple HTTP requests and bounded transient retries; five rounds is not a cap of five HTTP requests. The crawler step timeout is ten minutes. HTTP 403 stops and records ACCESS_STOP; no automated unblock or bypass. HTTP 429 stops the round and respects Retry-After when provided; transient 5xx retry is bounded. Persist outcome before archive merge. Unknown outcome must not be interpreted as confirmed success.
+- Preserve incremental archive merge, strict source date validation, dated snapshots, automatic reusable Pages handoff and SHA256 checks. No synthetic data, carry-forward, historical overwrite or YouTube upload changes.
+- Scheduling simulation is synthetic, not a delivery guarantee; actual queue delay, completion-based cooldown, capped rounds and source availability may reduce coverage. Older queued runs may still use the old workflow definition.
+
+### V3 evidence
+
+- [Guard state tests](https://github.com/EasonLiu0913/stock_data/actions/runs/48003261002/job/147263272822): full 1550/1550.
+- [Persistence and HTTP tests](https://github.com/EasonLiu0913/stock_data/actions/runs/48010368401/job/147286559762): full 1576/1576.
+- [Guard production integration](https://github.com/EasonLiu0913/stock_data/commit/7942ff3f226dbd89a4edadd9094df1430e921f98).
+- [Canonical calendar fix](https://github.com/EasonLiu0913/stock_data/commit/074958883a59c5f208652f4083a598201c620cd9): fixes dedicated sparse-checkout closure regression.
+- [Dedicated regression](https://github.com/EasonLiu0913/stock_data/actions/runs/48037154889/job/147376744513): 184/184; [full regression](https://github.com/EasonLiu0913/stock_data/actions/runs/48037155043/job/147376744575): 1592/1592.
+- [Final workflow dedicated CI](https://github.com/EasonLiu0913/stock_data/actions/runs/48044281449/job/147401282084): 184/184; [scheduled registry](https://github.com/EasonLiu0913/stock_data/actions/runs/48044281423/job/147401282375): 8/8. Node 24 audit and public page registry passed. Global schedule-summary normalization still fails separately (run 48044281396); no blanket changes authorized.
+- At recording, latest holdings remained 20261207, state IDLE with zero reservations. No evidence yet of a real V3 source round.
+
+### Remaining live acceptance gates
+
+- [ ] Identify an actual scheduled run using V3 definition and correct target date; inspect queue delay.
+- [ ] Verify actual durable reservation and completion commits and at least one eligible cooldown or existing-data skip.
+- [ ] Validate target holdings date, archive commit, unchanged historical snapshots, and actual reusable Pages handoff/public checksum for the next successfully collected date.
+- [ ] Observe overnight previous-target resolution in production without forcing extra source requests.
+- [ ] Keep 20261203 historical recovery separately blocked pending complete source evidence and reuse authorization.
+
