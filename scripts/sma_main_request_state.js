@@ -3,15 +3,21 @@
 // This limits SMA main rounds, not all Fubon I/O.
 const fs=require('node:fs');
 const {parseDate}=require('./lib/twse_trading_day');
-const HOUR=3600000,MAX_ROUNDS=5;
+const HOUR=3600000,MAX_ROUNDS=5,MAX_PROBES=8;
 const FILE='runtime/sma-main/request-state.json';
 function time(v){const n=typeof v==='number'?v:Date.parse(v);if(!Number.isFinite(n))throw Error('Invalid timestamp');return n;}
 const stamp=n=>new Date(n).toISOString();
-function initial(){return {schemaVersion:1,status:'IDLE',lastRunId:null,targetDate:null,lastAttemptAt:null,nextAllowedAt:null,attemptsByDate:{}};}
+function initial(){return {schemaVersion:2,status:'IDLE',phase:null,lastRunId:null,targetDate:null,lastAttemptAt:null,nextAllowedAt:null,attemptsByDate:{},crawlAttemptsByDate:{}};}
 function validate(s){
- if(!s||s.schemaVersion!==1||!['IDLE','RESERVED','SUCCESS','FAILED'].includes(s.status)||!s.attemptsByDate||typeof s.attemptsByDate!=='object'||Array.isArray(s.attemptsByDate))throw Error('Invalid SMA main state');
- for(const [d,n] of Object.entries(s.attemptsByDate)){parseDate(d);if(!Number.isSafeInteger(n)||n<1||n>MAX_ROUNDS)throw Error('Invalid round count');}
- if(s.status==='IDLE'){if([s.lastRunId,s.targetDate,s.lastAttemptAt,s.nextAllowedAt].some(v=>v!==null)||Object.keys(s.attemptsByDate).length)throw Error('Invalid idle state');}
+ // Only the never-used v1 bootstrap can migrate without losing quota history.
+ if(s?.schemaVersion===1&&s.status==='IDLE'&&s.lastRunId===null&&s.targetDate===null&&s.lastAttemptAt===null&&s.nextAllowedAt===null&&s.attemptsByDate&&!Array.isArray(s.attemptsByDate)&&Object.keys(s.attemptsByDate).length===0)s=initial();
+ if(!s||s.schemaVersion!==2||!['IDLE','RESERVED','SUCCESS','FAILED'].includes(s.status)||!s.attemptsByDate||typeof s.attemptsByDate!=='object'||Array.isArray(s.attemptsByDate))throw Error('Invalid SMA main state');
+ for(const [d,n] of Object.entries(s.attemptsByDate)){parseDate(d);if(!Number.isSafeInteger(n)||n<1||n>MAX_PROBES)throw Error('Invalid probe count');}
+ if(!s.crawlAttemptsByDate||typeof s.crawlAttemptsByDate!=='object'||Array.isArray(s.crawlAttemptsByDate))throw Error('Invalid crawl counters');
+ for(const [d,n] of Object.entries(s.crawlAttemptsByDate)){parseDate(d);if(!Number.isSafeInteger(n)||n<1||n>MAX_ROUNDS||n>(s.attemptsByDate[d]||0))throw Error('Invalid crawl count');}
+ if(s.status==='IDLE'?s.phase!==null:!['PROBE','CRAWL'].includes(s.phase))throw Error('Invalid phase');
+ if(s.phase==='CRAWL'&&!s.crawlAttemptsByDate[s.targetDate])throw Error('Missing crawl reservation');
+ if(s.status==='IDLE'){if([s.lastRunId,s.targetDate,s.lastAttemptAt,s.nextAllowedAt].some(v=>v!==null)||Object.keys(s.attemptsByDate).length||Object.keys(s.crawlAttemptsByDate).length)throw Error('Invalid idle state');}
  else {parseDate(s.targetDate);if(typeof s.lastRunId!=='string'||!s.lastRunId||!s.attemptsByDate[s.targetDate]||time(s.nextAllowedAt)<time(s.lastAttemptAt)+HOUR)throw Error('Invalid reservation');}
  return s;
 }
@@ -23,8 +29,17 @@ function reserve({state,targetDate,runId,now}){
  if(s.status==='RESERVED')return deny('UNRESOLVED_RESERVATION');
  if(s.nextAllowedAt!==null&&t<time(s.nextAllowedAt))return deny('SKIP_COOLDOWN');
  const count=s.attemptsByDate[targetDate]||0;
- if(count>=MAX_ROUNDS)return deny('SKIP_ATTEMPT_LIMIT');
- return {allowed:true,reason:'RESERVED',state:validate({...s,status:'RESERVED',lastRunId:runId,targetDate,lastAttemptAt:stamp(t),nextAllowedAt:stamp(t+HOUR),attemptsByDate:{...s.attemptsByDate,[targetDate]:count+1}})};
+ if((s.crawlAttemptsByDate[targetDate]||0)>=MAX_ROUNDS)return deny('SKIP_ATTEMPT_LIMIT');
+ if(count>=MAX_PROBES)return deny('SKIP_PROBE_LIMIT');
+ return {allowed:true,reason:'RESERVED',state:validate({...s,status:'RESERVED',phase:'PROBE',lastRunId:runId,targetDate,lastAttemptAt:stamp(t),nextAllowedAt:stamp(t+HOUR),attemptsByDate:{...s.attemptsByDate,[targetDate]:count+1}})};
+}
+function promote({state,runId,targetDate,now}){
+ const s=validate(state),t=time(now);
+ if(s.status!=='RESERVED'||s.phase!=='PROBE'||s.lastRunId!==runId||s.targetDate!==targetDate)throw Error('Probe ownership or phase mismatch');
+ if(t<time(s.lastAttemptAt))throw Error('Promotion precedes reservation');
+ const count=s.crawlAttemptsByDate[targetDate]||0;
+ if(count>=MAX_ROUNDS)throw Error('Crawl limit reached');
+ return validate({...s,phase:'CRAWL',crawlAttemptsByDate:{...s.crawlAttemptsByDate,[targetDate]:count+1}});
 }
 function finish({state,runId,targetDate,status,now}){
  const s=validate(state),t=time(now);
@@ -45,6 +60,7 @@ function createStore({repository,token,api='https://api.github.com',fetcher=fetc
 async function transition({store,action,targetDate,runId,status,now=Date.now()}){
  const current=await store.read();
  if(action==='reserve'){const r=reserve({state:current.state,targetDate,runId,now});if(!r.allowed)return {allowed:false,reason:r.reason};return {allowed:true,reason:r.reason,commit:await store.write(current.sha,r.state)};}
+ if(action==='promote'){const next=promote({state:current.state,targetDate,runId,now});return {phase:next.phase,commit:await store.write(current.sha,next)};}
  if(action!=='finish')throw Error('Invalid action');
  const next=finish({state:current.state,targetDate,runId,status,now});
  return {status:next.status,nextAllowedAt:next.nextAllowedAt,commit:await store.write(current.sha,next)};
@@ -57,4 +73,4 @@ if(require.main===module){(async()=>{
  console.log('SMA_MAIN_STATE',JSON.stringify(result));
  if(action==='reserve'&&process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,'allowed='+result.allowed+'\n');
 })().catch(e=>{console.error(e.message);process.exitCode=1;});}
-module.exports={initial,validate,reserve,finish,createStore,transition,HOUR,MAX_ROUNDS,FILE};
+module.exports={initial,validate,reserve,promote,finish,createStore,transition,HOUR,MAX_ROUNDS,MAX_PROBES,FILE};
