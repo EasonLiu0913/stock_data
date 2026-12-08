@@ -2,7 +2,7 @@ name: "[01 台股資料] Crawl SMA Data"
 
 on:
   schedule:
-    # Taipei 16:00 target; 1303..463 minutes in 60-minute steps, plus zero-advance recovery.
+    # Taipei 16:00 target; 24 opportunities with low-latency and evening recovery.
     - cron: '17 10 * * *' # advance 1303 min
     - cron: '17 11 * * *' # advance 1243 min
     - cron: '17 12 * * *' # advance 1183 min
@@ -18,7 +18,15 @@ on:
     - cron: '17 22 * * *' # advance 583 min
     - cron: '17 23 * * *' # advance 523 min
     - cron: '17 0 * * *' # advance 463 min
+    - cron: '0 2 * * *' # advance 360 min
+    - cron: '0 4 * * *' # advance 240 min
+    - cron: '0 6 * * *' # advance 120 min
     - cron: '0 8 * * *' # advance 0 min
+    - cron: '0 10 * * *' # Taipei 18:00 recovery
+    - cron: '0 12 * * *' # Taipei 20:00 recovery
+    - cron: '0 14 * * *' # Taipei 22:00 recovery
+    - cron: '0 16 * * *' # Taipei 00:00 previous date
+    - cron: '0 17 * * *' # Taipei 01:00 previous date
   workflow_dispatch:
     inputs:
       date:
@@ -27,6 +35,7 @@ on:
         default: ''
 
 permissions:
+  actions: read
   contents: write
   pages: write
   id-token: write
@@ -76,6 +85,7 @@ jobs:
           node scripts/sma_incremental_plan.js --self-test
           node --check scripts/crawl_sma_data.js
           node --check scripts/retry_sma_failed.js
+          node --test tests/sma_main_schedule_v3.test.js tests/sma_main_request_state.test.js tests/run_sma_main_source_round.test.js
 
       - name: Resolve target date and run SMA crawler
         id: crawl
@@ -84,6 +94,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           SCHEDULE_EXPR: ${{ github.event.schedule || '' }}
           INPUT_DATE: ${{ inputs.date || '' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           ready="true"
@@ -98,26 +109,7 @@ jobs:
             target_source="manual_explicit_date"
             echo "📅 手動目標交易日：$target_date"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            case "$SCHEDULE_EXPR" in
-              '17 10 * * *') advance=1303 ;;
-              '17 11 * * *') advance=1243 ;;
-              '17 12 * * *') advance=1183 ;;
-              '17 13 * * *') advance=1123 ;;
-              '17 14 * * *') advance=1063 ;;
-              '17 15 * * *') advance=1003 ;;
-              '17 16 * * *') advance=943 ;;
-              '17 17 * * *') advance=883 ;;
-              '17 18 * * *') advance=823 ;;
-              '17 19 * * *') advance=763 ;;
-              '17 20 * * *') advance=703 ;;
-              '17 21 * * *') advance=643 ;;
-              '17 22 * * *') advance=583 ;;
-              '17 23 * * *') advance=523 ;;
-              '17 0 * * *') advance=463 ;;
-              '0 8 * * *') advance=0 ;;
-              *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
-            esac
-            schedule_json=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$SCHEDULE_EXPR" --schedule-advance-minutes "$advance" --policy same_trade_date --json)
+            schedule_json=$(node scripts/sma_main_schedule_v3.js)
             target_date=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$schedule_json")
             scheduled_at_utc=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.intended_collection_at_utc);' "$schedule_json")
             scheduled_at_taipei=$(node -e 'const d=new Date(process.argv[1]);const p=new Intl.DateTimeFormat("zh-TW",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(d);const v=Object.fromEntries(p.map(x=>[x.type,x.value]));process.stdout.write(`${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute}`);' "$scheduled_at_utc")
@@ -135,6 +127,13 @@ jobs:
               echo "- SKIPPED_NON_TRADING_DATE: $target_date" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
+            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due ? 0 : 1)' "$schedule_json"; then
+              echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "skip_reason=collection_not_due" >> "$GITHUB_OUTPUT"
+              echo "::notice::SKIPPED_COLLECTION_NOT_DUE: $target_date"
+              exit 0
+            fi
           else
             target_date=$(TZ='Asia/Taipei' date '+%Y%m%d')
             echo "📅 手動執行、未指定日期；使用台北今天：$target_date"
@@ -145,6 +144,7 @@ jobs:
             exit 1
           }
 
+          node -e 'const s=require("./scripts/lib/twse_trading_day").getTradingDayStatus(process.argv[1]);if(!s.calendarCovered||!s.isTradingDay)throw Error("Invalid or uncovered target trading date");' "$target_date"
           plan=$(node scripts/sma_incremental_plan.js "$target_date")
           echo "SMA incremental plan: $plan"
           pending=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pending.length))' "$plan")
@@ -167,46 +167,20 @@ jobs:
             exit 0
           fi
 
-          available_sma_date=$(node scripts/detect_latest_sma_date.js)
-          echo "📈 富邦最新可用 SMA 日期：$available_sma_date"
-
-          if [ -n "$available_sma_date" ]; then
-            [[ "$available_sma_date" =~ ^20[0-9]{6}$ ]] || {
-              echo "Invalid available SMA date: $available_sma_date"
-              exit 1
-            }
-          fi
-
-          if [[ -z "$available_sma_date" || "$available_sma_date" < "$target_date" ]]; then
-            ready="false"
-          fi
-
+          round_json=$(node scripts/run_sma_main_source_round.js "$target_date")
+          available_sma_date=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).availableDate)' "$round_json")
+          ready=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).ready))' "$round_json")
+          skip_reason=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).skipReason)' "$round_json")
           echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
           echo "available_sma_date=$available_sma_date" >> "$GITHUB_OUTPUT"
-
-          echo "## SMA Crawl" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 日期來源：$target_source" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 流程目標交易日：$target_date" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$scheduled_at_taipei" ]; then
-            echo "- 原定排程時間（台北時間）：$scheduled_at_taipei" >> "$GITHUB_STEP_SUMMARY"
-            echo "- GitHub 排程延遲：約 ${schedule_delay_minutes} 分鐘" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ -n "$available_sma_date" ]; then
-            echo "- 富邦最新可用 SMA 日期：$available_sma_date" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
+          echo "## SMA source round" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Target: $target_date; available: $available_sma_date; ready: $ready; skip: $skip_reason" >> "$GITHUB_STEP_SUMMARY"
           if [ "$ready" != "true" ]; then
-            echo "skip_reason=source_not_ready" >> "$GITHUB_OUTPUT"
-            echo "::notice::SKIPPED_SOURCE_NOT_READY: target=$target_date available=$available_sma_date"
-            echo "- SMA 狀態：來源尚未更新到目標交易日，本輪不爬取、不產生 5% 清單，等待下一個排程重試。" >> "$GITHUB_STEP_SUMMARY"
-            echo "⏭️ SMA 尚未更新到 $target_date；目前最新為 $available_sma_date。本輪安全結束。"
+            echo "skip_reason=$skip_reason" >> "$GITHUB_OUTPUT"
+            echo "::notice::SMA source round skipped: $skip_reason"
             exit 0
           fi
-
-          echo "- SMA 狀態：目標日期已就緒，開始爬取。" >> "$GITHUB_STEP_SUMMARY"
-          # One pass over missing/invalid rows, including failedList and unrecorded omissions.
-          node scripts/crawl_sma_data.js --date "$target_date"
           after=$(node scripts/sma_incremental_plan.js "$target_date")
           echo "SMA post-crawl plan: $after"
           valid=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).valid))' "$after")
@@ -343,6 +317,8 @@ jobs:
             echo "### ⚠️ PARTIAL_CHECKPOINT: 已保留本輪資料及失敗清單；等待下一輪補齊，暫不發布下游。" >> "$GITHUB_STEP_SUMMARY"
           elif [ "$SKIP_REASON" = "non_trading_date" ]; then
             echo "### ⏭️ SKIPPED_NON_TRADING_DATE: $target_date" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$SKIP_REASON" == collection_not_due || "$SKIP_REASON" == SKIP_* || "$SKIP_REASON" == UNRESOLVED_RESERVATION || "$SKIP_REASON" == DUPLICATE_RESERVATION ]]; then
+            echo "### 安全跳過：$SKIP_REASON — $target_date" >> "$GITHUB_STEP_SUMMARY"
           elif [ "$ready" != "true" ]; then
             {
               echo "### ⚠️ 安全結束：來源資料尚未 Ready"
