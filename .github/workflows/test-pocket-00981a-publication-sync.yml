@@ -1,0 +1,53 @@
+name: "[TEST] Pocket 00981A Publication Sync"
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/test-pocket-00981a-publication-sync.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            /data_pocket/
+            /scripts/check_pocket_00981a_publication.js
+            /tests/pocket_00981a_publication.test.js
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify live published snapshot without crawl or deployment
+        id: live
+        run: |
+          node scripts/check_pocket_00981a_publication.js 20261207
+      - name: Require synced live publication
+        env:
+          STATUS: ${{ steps.live.outputs.status }}
+        run: |
+          test "$STATUS" = SYNCED
+          git diff --exit-code
+          echo "LIVE_PUBLICATION_SYNC_PASS"
+  schedule-timing-summary:
+    # schedule-timing-summary:v1
+    name: 排程時間摘要
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository for schedule summary
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Write schedule timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
