@@ -1,6 +1,7 @@
 'use strict';
 const {resolveScheduledCollectionDate}=require('./resolve_scheduled_collection_date');
 const {resolveTarget}=require('./pocket_00981a_freshness');
+const {getTradingDayStatus}=require('./lib/twse_trading_day');
 const slots=[
  ['47 10 * * 0,1,2,3,4',1303],['47 12 * * 0,1,2,3,4',1183],
  ['47 14 * * 0,1,2,3,4',1063],['47 16 * * 0,1,2,3,4',943],
@@ -17,7 +18,10 @@ function resolveScheduledTarget({schedule,createdAt,now=Date.now()}){
  const created=new Date(createdAt);
  if(!Number.isFinite(created.getTime())||!Number.isFinite(now)||now<created.getTime())throw Error('Invalid run timing');
  const a=resolveScheduledCollectionDate({schedule,policy:'same_trade_date',scheduleAdvanceMinutes:slot.advance,dayBoundaryHour:slot.boundary,now:created});
- if(now<Date.parse(a.intended_collection_at_utc)||!a.is_trading_date)return 'WAITING_DATA';
+ if(now<Date.parse(a.intended_collection_at_utc))return 'WAITING_DATA';
+ const trading=getTradingDayStatus(a.target_date);
+ if(!trading.calendarCovered)throw Error('TWSE calendar uncovered: '+a.target_date);
+ if(!trading.isTradingDay)return 'WAITING_DATA';
  return resolveTarget({createdAt:a.intended_collection_at_utc,override:a.target_date});
 }
 module.exports={slots,resolveScheduledTarget};
