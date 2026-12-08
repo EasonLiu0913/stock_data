@@ -3,10 +3,28 @@ name: "[03 市場環境] Prepare Market Environment"
 on:
   schedule:
     # Intended Taipei Tue-Sat 06:55 / 07:25 / 07:55; 15 minutes after upstream probes.
-    # Advance 1303 minutes; retain first-occurrence-only repair dispatch.
-    - cron: '12 1 * * 1-5'
-    - cron: '42 1 * * 1-5'
-    - cron: '12 2 * * 1-5'
+    # Seven advance bands per anchor; durable recovery deduplication.
+    - cron: '12 1 * * 1-5' # advance 1303 min
+    - cron: '15 6 * * 1-5' # advance 1000 min
+    - cron: '25 10 * * 1-5' # advance 750 min
+    - cron: '35 14 * * 1-5' # advance 500 min
+    - cron: '45 18 * * 1-5' # advance 250 min
+    - cron: '55 20 * * 1-5' # advance 120 min
+    - cron: '55 22 * * 1-5' # advance 0 min
+    - cron: '42 1 * * 1-5' # advance 1303 min
+    - cron: '45 6 * * 1-5' # advance 1000 min
+    - cron: '55 10 * * 1-5' # advance 750 min
+    - cron: '5 15 * * 1-5' # advance 500 min
+    - cron: '15 19 * * 1-5' # advance 250 min
+    - cron: '25 21 * * 1-5' # advance 120 min
+    - cron: '25 23 * * 1-5' # advance 0 min
+    - cron: '12 2 * * 1-5' # advance 1303 min
+    - cron: '15 7 * * 1-5' # advance 1000 min
+    - cron: '25 11 * * 1-5' # advance 750 min
+    - cron: '35 15 * * 1-5' # advance 500 min
+    - cron: '45 19 * * 1-5' # advance 250 min
+    - cron: '55 21 * * 1-5' # advance 120 min
+    - cron: '55 23 * * 1-5' # advance 0 min
   workflow_dispatch:
     inputs:
       forecast_date:
@@ -45,6 +63,9 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Validate schedule and recovery guard before any dispatch
+        run: node --test tests/market_environment_schedule_v3.test.js tests/market_environment_recovery_state.test.js tests/dispatch_market_environment_recovery.test.js
+
       - name: Resolve forecast and base dates
         id: dates
         shell: bash
@@ -52,18 +73,14 @@ jobs:
           INPUT_DATE: ${{ inputs.forecast_date || '' }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           args=(--github-env)
           if [ -n "$INPUT_DATE" ]; then
             args+=(--target-date "$INPUT_DATE")
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            occurrence_json="$(node scripts/resolve_scheduled_collection_date.js \
-              --event-name "$EVENT_NAME" \
-              --schedule "$EVENT_SCHEDULE" \
-              --policy same_calendar_date \
-              --schedule-advance-minutes 1303 \
-              --json)"
+            occurrence_json="$(node scripts/market_environment_schedule_v3.js)"
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$occurrence_json"; then
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "::notice::WAITING_DATA: intended environment preparation time has not arrived."
@@ -85,18 +102,50 @@ jobs:
           echo "forecast_date=$FORECAST_TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "base_date=$FORECAST_BASE_DATE" >> "$GITHUB_OUTPUT"
 
-      - name: Refresh base-date upstream data and dispatch independent recoveries
+      - name: Refresh main before validating existing snapshot
         if: steps.dates.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          git reset --hard origin/main
+
+      - name: Validate existing snapshot before retry
+        if: steps.dates.outputs.run == 'true'
+        id: existing
+        shell: bash
+        env:
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          set -euo pipefail
+
+          if [ "$FORCE" = "true" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Manual force requested; existing snapshot will not be reused."
+            exit 0
+          fi
+
+          args=(--forecast-date "$FORECAST_TARGET_DATE" --base-date "$FORECAST_BASE_DATE")
+          if [ "$FORECAST_TARGET_DATE" -lt "$(TZ='Asia/Taipei' date '+%Y%m%d')" ]; then
+            args+=(--allow-historical-reconstruction)
+          fi
+
+          if node scripts/verify_market_environment.js "${args[@]}"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Existing market environment snapshot passed the full integrity gate; retry is unnecessary."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Existing market environment snapshot is missing, incomplete, stale, or invalid; regeneration is required."
+          fi
+
+      - name: Refresh base-date upstream data and dispatch independent recoveries
+        if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
         id: upstream
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # Read the freshest committed sources before deciding which recoveries are needed.
-          git fetch -q origin main
-          git reset --hard origin/main
           base="$FORECAST_BASE_DATE"
           us_date="$(node -e 'process.stdout.write(require("./scripts/generate_market_environment").expectedUsMarketDate(process.env.FORECAST_BASE_DATE))')"
           echo "## Upstream source check — base $base / US $us_date" >> "$GITHUB_STEP_SUMMARY"
@@ -151,73 +200,13 @@ jobs:
           fi
           echo "- Missing or invalid: ${missing[*]}" >> "$GITHUB_STEP_SUMMARY"
           echo "- This [03] run: FAIL (new scheduled runs will recheck; no automatic [03] dispatch)" >> "$GITHUB_STEP_SUMMARY"
-          # Only the first scheduled occurrence dispatches repairs. Other scheduled
-          # attempts independently recheck main and fail if still missing.
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" != "12 1 * * 1-5" ]; then
-            echo "- Recovery: deferred to first scheduled dispatch; no duplicate triggered" >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Upstream incomplete: ${missing[*]}; waiting for the next scheduled [03] check."
-            exit 1
-          fi
-
+          # Any due opportunity can recover missing sources; the durable receipt prevents duplicates.
           dispatch_failed=0
-          for dataset in "${missing[@]}"; do
-            case "$dataset" in
-              sma)
-                workflow="backfill-fubon-sma-range.yml"
-                args=(-f "start_date=$base" -f "end_date=$base" -f "stock_batch_size=100" -f "minimum_records=900")
-                ;;
-              twse)
-                workflow="crawl-twse-mi-index.yml"
-                args=(-f "date=$base" -f "type=ALL")
-                ;;
-              futures)
-                workflow="crawl-taifex-major-institutional-traders-futures-contracts.yml"
-                args=(-f "date=$base")
-                ;;
-              external)
-                workflow="crawl-external-market-indicators.yml"
-                args=(-f "date=$us_date")
-                ;;
-            esac
-            echo "Dispatch requested: $dataset => $workflow (base=$base, US=$us_date)"
-            if gh workflow run "$workflow" --ref main "${args[@]}"; then
-              echo "- $dataset: dispatched $workflow" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "- $dataset: dispatch FAILED $workflow" >> "$GITHUB_STEP_SUMMARY"
-              echo "::error::Recovery dispatch failed for $dataset"
-              dispatch_failed=1
-            fi
-          done
+          if ! node scripts/dispatch_market_environment_recovery.js "$FORECAST_TARGET_DATE" "$base" "$us_date" "${missing[@]}" | tee -a "$GITHUB_STEP_SUMMARY"; then
+            dispatch_failed=1
+          fi
           echo "::error::Missing upstream datasets: ${missing[*]}; [03] must fail regardless of repair dispatch status (dispatch_failed=$dispatch_failed)."
           exit 1
-
-      - name: Validate existing snapshot before retry
-        if: steps.dates.outputs.run == 'true'
-        id: existing
-        shell: bash
-        env:
-          FORCE: ${{ inputs.force || 'false' }}
-        run: |
-          set -euo pipefail
-
-          if [ "$FORCE" = "true" ]; then
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "Manual force requested; existing snapshot will not be reused."
-            exit 0
-          fi
-
-          args=(--forecast-date "$FORECAST_TARGET_DATE" --base-date "$FORECAST_BASE_DATE")
-          if [ "$FORECAST_TARGET_DATE" -lt "$(TZ='Asia/Taipei' date '+%Y%m%d')" ]; then
-            args+=(--allow-historical-reconstruction)
-          fi
-
-          if node scripts/verify_market_environment.js "${args[@]}"; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Existing market environment snapshot passed the full integrity gate; retry is unnecessary."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            echo "Existing market environment snapshot is missing, incomplete, stale, or invalid; regeneration is required."
-          fi
 
       - name: Refresh external market inputs from current main
         if: steps.dates.outputs.run == 'true' && steps.existing.outputs.skip != 'true'
