@@ -3,6 +3,15 @@ on:
   push:
     paths:
       - 'scripts/pocket_00981a_freshness.js'
+      - 'scripts/pocket_00981a_request_state.js'
+      - 'scripts/persist_pocket_00981a_request_state.js'
+      - 'scripts/pocket_00981a_schedule_v3.js'
+      - 'scripts/resolve_scheduled_collection_date.js'
+      - 'scripts/resolve_forecast_dates.js'
+      - 'tests/pocket_00981a_request_state.test.js'
+      - 'tests/pocket_00981a_request_persistence.test.js'
+      - 'tests/pocket_00981a_http_guard.test.js'
+      - 'tests/pocket_00981a_schedule_v3.test.js'
       - 'scripts/crawl_pocket_00981A_holdings.js'
       - 'tests/pocket_00981a_archive_merge.test.js'
       - 'scripts/check_pocket_00981a_publication.js'
@@ -30,6 +39,15 @@ jobs:
         with:
           sparse-checkout: |
             /scripts/pocket_00981a_freshness.js
+            /scripts/pocket_00981a_request_state.js
+            /scripts/persist_pocket_00981a_request_state.js
+            /scripts/pocket_00981a_schedule_v3.js
+            /scripts/resolve_scheduled_collection_date.js
+            /scripts/resolve_forecast_dates.js
+            /tests/pocket_00981a_request_state.test.js
+            /tests/pocket_00981a_request_persistence.test.js
+            /tests/pocket_00981a_http_guard.test.js
+            /tests/pocket_00981a_schedule_v3.test.js
             /scripts/crawl_pocket_00981A_holdings.js
             /tests/pocket_00981a_archive_merge.test.js
             /scripts/check_pocket_00981a_publication.js
@@ -56,7 +74,7 @@ jobs:
           node --check scripts/pocket_00981a_freshness.js
           node --check scripts/check_pocket_00981a_publication.js
           node --check scripts/validate_pocket_00981a_history_candidate.js
-          node --test tests/pocket_00981a_freshness.test.js tests/crawl_wantgoo_00981A_holdings.test.js tests/pocket_00981a_archive_merge.test.js tests/pocket_00981a_history_candidate.test.js tests/pocket_00981a_dashboard.test.js tests/pocket_00981a_publication.test.js
+          node --test tests/pocket_00981a_freshness.test.js tests/crawl_wantgoo_00981A_holdings.test.js tests/pocket_00981a_archive_merge.test.js tests/pocket_00981a_history_candidate.test.js tests/pocket_00981a_dashboard.test.js tests/pocket_00981a_publication.test.js tests/pocket_00981a_request_state.test.js tests/pocket_00981a_request_persistence.test.js tests/pocket_00981a_http_guard.test.js tests/pocket_00981a_schedule_v3.test.js
 
   schedule-timing-summary:
     # schedule-timing-summary:v1
