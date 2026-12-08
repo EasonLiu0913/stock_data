@@ -75,3 +75,17 @@ The fixed historical repair baseline above remains unchanged. The separate expan
 - [Schedule summary audit](https://github.com/EasonLiu0913/stock_data/actions/runs/47866443340/job/146793912173): 272 workflows, 88 require normalization, 184 unchanged; separate unresolved maintenance work. Do not apply blanket changes to upload workflows.
 
 No daily cron changes in this acceptance batch. No changes to YouTube upload locks. Do not treat the fixed-window coverage as a guarantee of later daily collection. The change-only publication gate does not automatically repair a failed deployment on a later no-change crawl; explicit deployment recovery remains necessary until a separately validated publication repair mechanism exists. The next true newly committed daily snapshot must still exercise the production handoff end to end.
+
+
+## Publication handoff and repair acceptance (2026-12-08 Taipei)
+
+This section supersedes the earlier pending handoff result and change-only publication limitation.
+
+- [Reusable Pages handoff](https://github.com/EasonLiu0913/stock_data/actions/runs/47866443838/job/146794155902): PASS; 103 snapshots, requested date 20261207, artifact 16082086183.
+- [Publication checker](https://github.com/EasonLiu0913/stock_data/commit/38ca70d3ca413afb2d9cd0c62eeb62592c2998d8) and [daily integration](https://github.com/EasonLiu0913/stock_data/commit/c5bec2a4a7578a4bbed25a404eb7fe52738e6a51): compare committed dated bytes with public index metadata and public snapshot SHA256. Existing matching target skips crawling; REPAIR enables publication; SYNCED skips publication; DEFER on unavailable network or non-404 HTTP errors avoids treating transient errors as confirmed stale data.
+- [Dedicated regression](https://github.com/EasonLiu0913/stock_data/actions/runs/47980630553/job/147188799713): 123/123 PASS, zero failures and skips.
+- [Full regression](https://github.com/EasonLiu0913/stock_data/actions/runs/47980607760/job/147188740647): 1531/1531 PASS, zero failures and skips.
+- [Live synchronization](https://github.com/EasonLiu0913/stock_data/actions/runs/47980673860/job/147188943543): SYNCED at 2026-12-08 11:40:52 Taipei.
+- [Repair-only canary](https://github.com/EasonLiu0913/stock_data/actions/runs/47994356520): all required jobs PASS. Simulated missing index entry produced REPAIR with archive_changed=false; actual reusable Pages deployment verified 103 snapshots and target date 20261207, artifact 16138648724; actual public bytes returned SYNCED at 2026-12-08 13:35:52 Taipei. SHA256 b76cc124012d86221c079fd3d90b483acb5f48e3c5d4949fc9464eef22d0e67b at each gate. No archive writes or source crawl.
+- Canary acceptance is complete. Real scheduled new-data handoff and real scheduled repair after a publication failure remain live-production observation gates. Repair is currently limited to eligible runs whose expected date equals the existing latest holdings date; early WAITING_DATA, historical targets older than latest, and DEFER do not trigger repair.
+- Daily cron times and YouTube locks remain unchanged. The 20261203 historical recovery remains blocked on exact asset amounts and reuse authorization. Global schedule-summary normalization remains a separate unresolved maintenance issue.
