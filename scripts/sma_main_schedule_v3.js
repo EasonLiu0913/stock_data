@@ -6,7 +6,7 @@ const slots=[
  ...Array.from({length:14},(_,i)=>({schedule:'17 '+(10+i)+' * * *',advance:1303-i*60,boundary:0})),
  {schedule:'17 0 * * *',advance:463,boundary:0},
  ...[360,240,120].map(advance=>({schedule:'0 '+(8-advance/60)+' * * *',advance,boundary:0})),
- ...[8,10,12,14,16].map(hour=>({schedule:'0 '+hour+' * * *',advance:0,boundary:0})),
+ ...[8,10,12,14,16].map(hour=>({schedule:'0 '+hour+' * * *',advance:0,boundary:hour===16?4:0})),
  {schedule:'0 17 * * *',advance:0,boundary:4}
 ];
 function resolveMain({schedule,createdAt,now=Date.now()}){
