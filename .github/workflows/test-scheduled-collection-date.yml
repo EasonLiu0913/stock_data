@@ -36,6 +36,9 @@ on:
       - '.github/workflows/crawl-market-news.yml'
       - '.github/workflows/publish-daily-gainers-ai-analysis.yml'
       - '.github/workflows/prepare-market-environment.yml'
+      - 'scripts/market_environment_schedule_v3.js'
+      - 'scripts/dispatch_market_environment_recovery.js'
+      - 'scripts/market_environment_recovery_state.js'
       - '.github/workflows/crawl-external-market-indicators.yml'
       - '.github/workflows/crawl-refined-product-tightness.yml'
       - '.github/workflows/crawl-rankings.yml'
@@ -79,6 +82,8 @@ jobs:
           files=(
             scripts/resolve_scheduled_collection_date.js
             scripts/sma_main_schedule_v3.js
+            scripts/market_environment_schedule_v3.js
+            scripts/dispatch_market_environment_recovery.js
             scripts/run_sma_main_source_round.js
             scripts/resolve_forecast_dates.js
             scripts/resolve_external_market_session_date.js
@@ -204,7 +209,7 @@ jobs:
           news=.github/workflows/crawl-market-news.yml
           gainers=.github/workflows/publish-daily-gainers-ai-analysis.yml
           environment=.github/workflows/prepare-market-environment.yml
-          for file in "$chart" "$margin" "$news" "$gainers" "$environment"; do
+          for file in "$chart" "$margin" "$news" "$gainers"; do
             grep -q 'resolve_scheduled_collection_date.js' "$file" || { echo "Missing shared scheduled resolver in $file"; exit 1; }
           done
           grep -q -- '--day-boundary-hour 8' "$chart"
@@ -212,7 +217,21 @@ jobs:
           grep -q 'crawl_market_news.js --date' "$news"
           grep -q 'generate_market_risk_snapshot.js --date' "$news"
           grep -q 'scheduled_at_utc' "$environment"
-          echo 'Verified five second-wave workflow contracts.'
+          grep -q 'market_environment_schedule_v3.js' "$environment"
+          grep -q 'resolve_scheduled_collection_date' scripts/market_environment_schedule_v3.js
+          grep -q 'collection_due' "$environment"
+          grep -q 'dispatch_market_environment_recovery.js' "$environment"
+          grep -q 'market_environment_recovery_state' scripts/dispatch_market_environment_recovery.js
+          test "$(grep -c '^[[:space:]]*- cron:' "$environment")" = 21
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('.github/workflows/prepare-market-environment.yml').read_text()
+          assert text.index('id: existing') < text.index('id: upstream')
+          assert 'gh workflow run' not in text
+          assert 'steps.existing.outputs.skip' in text
+          assert '--scope environment' in text and '--scope stock-universe' in text
+          PY
+          echo 'Verified five second-wave workflow contracts including environment V3.'
 
       - name: Verify third-wave workflow semantics
         shell: bash
