@@ -9,6 +9,7 @@ const {
   rankingExpected,
   resolveAuditDates,
   scheduledWorkflowFiles,
+  validateTsmcDashboard,
 } = require('../scripts/audit_scheduled_workflow_outputs');
 
 test('2026-09-05 audit targets previous trading day 2026-09-04', () => {
@@ -61,8 +62,9 @@ test('audit registry covers every known scheduled workflow from the completed in
   const rules = buildRules();
   const names = rules.map((rule) => rule.workflow);
   assert.equal(new Set(names).size, names.length);
-  assert.equal(names.length, 47);
+  assert.equal(names.length, 48);
   for (const expected of [
+    'build-tsmc-equipment-demand-dashboard.yml',
     'crawl-cnn-fear-and-greed.yml',
     'crawl-eia-crude-spot.yml',
     'crawl-finra-margin-debt.yml',
@@ -106,4 +108,25 @@ test('every current scheduled workflow has a registry rule', () => {
   const scheduled = scheduledWorkflowFiles();
   const unregistered = scheduled.filter((name) => !registered.has(name));
   assert.deepEqual(unregistered, []);
+});
+
+const dashboardDate = '20261208';
+const dashboardCodes = ['3583', '2467'];
+function dashboardFixture() {
+  return { trading_date: dashboardDate, stocks: dashboardCodes.map(code => ({ code, trading_date: dashboardDate, close: 100, source: 'twse', source_file: 'quotes.json' })) };
+}
+test('TSMC dashboard accepts complete same-date prices', () => {
+  assert.deepEqual(validateTsmcDashboard(dashboardFixture(), dashboardDate, dashboardCodes), []);
+});
+test('TSMC dashboard rejects stale or future dates and absent payload', () => {
+  for (const date of ['20261207', '20261209']) assert.ok(validateTsmcDashboard({...dashboardFixture(), trading_date: date}, dashboardDate, dashboardCodes).length);
+  assert.ok(validateTsmcDashboard(null, dashboardDate, dashboardCodes).length);
+});
+test('TSMC dashboard rejects missing or duplicate stocks, missing prices and provenance', () => {
+  for (const patch of [{close:null},{close:0},{source:''},{source_file:null},{trading_date:'20261207'},{code:'2467'}]) {
+    const p = dashboardFixture(); Object.assign(p.stocks[0], patch);
+    assert.ok(validateTsmcDashboard(p, dashboardDate, dashboardCodes).length);
+  }
+  const p = dashboardFixture(); p.stocks.pop();
+  assert.ok(validateTsmcDashboard(p, dashboardDate, dashboardCodes).length);
 });

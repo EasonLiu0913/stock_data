@@ -181,6 +181,18 @@ function rankingExpected(date) {
   return names.map((name) => `data_fubon/${name}`);
 }
 
+function validateTsmcDashboard(payload, targetDate, trackedCodes) {
+  const missing = [];
+  if (payload?.trading_date !== targetDate) missing.push('dashboard trading_date must equal ' + targetDate);
+  const rows = Array.isArray(payload?.stocks) ? payload.stocks : [];
+  if (rows.length !== trackedCodes.length || new Set(rows.map(row => row?.code)).size !== trackedCodes.length) missing.push('complete unique tracked stock universe');
+  for (const code of trackedCodes) {
+    const row = rows.find(stock => stock?.code === code);
+    if (!row || row.trading_date !== targetDate || !Number.isFinite(row.close) || row.close <= 0 || !row.source || !row.source_file) missing.push('valid same-date price and provenance for ' + code);
+  }
+  return missing;
+}
+
 function buildRules() {
   return [
     exactRule('analyze-daily-gainers-margin-flow-2200.yml', 'market_date',
@@ -202,6 +214,18 @@ function buildRules() {
     },
     exactRule('build-etf-market-regime-analysis.yml', 'date_independent',
       () => ['public/data/etf-market-regime-analysis/data.json']),
+    {
+      workflow: 'build-tsmc-equipment-demand-dashboard.yml',
+      semantic: 'market_date',
+      note: 'Mutable latest dashboard must match the audited trading date and contain all configured tracked stocks with valid prices and provenance.',
+      check(c) {
+        const file = 'data_prediction_analysis/tsmc-equipment-demand/dashboard.json';
+        const payload = readJson(file);
+        const codes = require('./build_tsmc_equipment_demand_dashboard_data').STOCKS.map(stock => stock.code);
+        const missing = validateTsmcDashboard(payload, c.target_trade_date, codes);
+        return { expected: [file], actual: exists(file) ? [file] : [], ok: missing.length === 0, missing, observed_date: payload?.trading_date || null };
+      },
+    },
     exactRule('build-twse-market-chart.yml', 'date_independent',
       () => ['data_twse_market_chart/market_chart.json']),
     exactRule('calculate-twse-margin-maintenance.yml', 'market_date',
@@ -637,4 +661,5 @@ module.exports = {
   rankingExpected,
   resolveAuditDates,
   scheduledWorkflowFiles,
+  validateTsmcDashboard,
 };
