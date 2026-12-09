@@ -185,6 +185,15 @@ function selfTest() {
 function main() {
   if (process.argv.includes('--self-test')) return selfTest();
   const payload = buildPayload(ROOT);
+  const outputPath = path.join(ROOT, 'data_prediction_analysis', 'tsmc-equipment-demand', 'dashboard.json');
+  // Compare all business fields, not generation timestamp; a same-day source correction still rebuilds.
+  let previous;
+  try { previous = readJson(outputPath); } catch {}
+  const withoutTimestamp = ({generated_at, ...rest}) => rest;
+  if (previous && JSON.stringify(withoutTimestamp(previous)) === JSON.stringify(withoutTimestamp(payload))) {
+    console.log('ALREADY_COMPLETE: unchanged validated dashboard payload');
+    return;
+  }
   const output = writePayload(payload, ROOT);
   console.log(JSON.stringify({
     output: path.relative(ROOT, output),

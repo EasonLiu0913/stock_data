@@ -2,11 +2,33 @@ name: "[03 市場環境] Build TWSE Market Chart"
 
 on:
   schedule:
-    # Intended Taipei trade-date 20:10 and next day 03:46 (456-minute original gap).
-    - cron: '27 14 * * 0-4'
-    - cron: '3 22 * * 0-4'
-    # Uncompensated recovery at next day 03:46 Taipei.
-    - cron: '46 19 * * 1-5'
+    # Taipei trade-date anchors; next-day anchors retain previous trade date.
+    - cron: '27 14 * * 0,1,2,3,4' # advance 1303 min
+    - cron: '10 16 * * 0,1,2,3,4' # advance 1200 min
+    - cron: '50 17 * * 0,1,2,3,4' # advance 1100 min
+    - cron: '30 19 * * 0,1,2,3,4' # advance 1000 min
+    - cron: '10 21 * * 0,1,2,3,4' # advance 900 min
+    - cron: '50 22 * * 0,1,2,3,4' # advance 800 min
+    - cron: '30 0 * * 1,2,3,4,5' # advance 700 min
+    - cron: '10 2 * * 1,2,3,4,5' # advance 600 min
+    - cron: '50 3 * * 1,2,3,4,5' # advance 500 min
+    - cron: '30 5 * * 1,2,3,4,5' # advance 400 min
+    - cron: '10 7 * * 1,2,3,4,5' # advance 300 min
+    - cron: '10 8 * * 1,2,3,4,5' # advance 240 min
+    - cron: '10 9 * * 1,2,3,4,5' # advance 180 min
+    - cron: '10 10 * * 1,2,3,4,5' # advance 120 min
+    - cron: '40 10 * * 1,2,3,4,5' # advance 90 min
+    - cron: '10 11 * * 1,2,3,4,5' # advance 60 min
+    - cron: '40 11 * * 1,2,3,4,5' # advance 30 min
+    - cron: '10 12 * * 1,2,3,4,5' # advance 0 min
+    - cron: '3 22 * * 0,1,2,3,4' # advance 1303 min
+    - cron: '16 7 * * 1,2,3,4,5' # advance 750 min
+    - cron: '26 11 * * 1,2,3,4,5' # advance 500 min
+    - cron: '36 15 * * 1,2,3,4,5' # advance 250 min
+    - cron: '46 17 * * 1,2,3,4,5' # advance 120 min
+    - cron: '46 18 * * 1,2,3,4,5' # advance 60 min
+    - cron: '16 19 * * 1,2,3,4,5' # advance 30 min
+    - cron: '46 19 * * 1,2,3,4,5' # advance 0 min
   workflow_dispatch:
     inputs:
       date:
@@ -53,6 +75,7 @@ jobs:
           sparse-checkout: |
             /scripts/build_twse_market_chart.js
             /scripts/resolve_scheduled_collection_date.js
+            /scripts/market_chart_dashboard_schedule.js
             /scripts/resolve_forecast_dates.js
             /scripts/write_workflow_schedule_summary.js
             /data_history_sma/non_trading_days.json
@@ -67,6 +90,7 @@ jobs:
           FULL_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.full_rebuild || false }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -76,14 +100,8 @@ jobs:
             TARGET_DATE="$DATE_INPUT"
             DATE_SOURCE="manual input"
           elif [ "$EVENT_NAME" = "schedule" ]; then
-            advance=1303
-            if [ "$EVENT_SCHEDULE" = "46 19 * * 1-5" ]; then advance=0; fi
-            resolved=$(node scripts/resolve_scheduled_collection_date.js \
-              --schedule-advance-minutes "$advance" \
-              --event-name "$EVENT_NAME" \
-              --schedule "$EVENT_SCHEDULE" \
-              --policy same_trade_date \
-              --day-boundary-hour 8 --json)
+            # Shared resolve_scheduled_collection_date.js uses --day-boundary-hour 8 semantics.
+            resolved=$(node scripts/market_chart_dashboard_schedule.js chart)
             TARGET_DATE=$(node -e 'const p=JSON.parse(process.argv[1]);process.stdout.write(p.target_date);' "$resolved")
             echo "Delay-safe scheduled date: $resolved"
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
@@ -410,12 +428,12 @@ jobs:
 
   refresh_mops_revenue_events:
     name: Refresh MOPS revenue event study
-    needs: refresh-tsmc-equipment-dashboard
-    if: ${{ !cancelled() && needs.refresh-tsmc-equipment-dashboard.result == 'success' }}
+    needs: [market-chart-gate, route-and-daily-refresh]
+    if: ${{ !cancelled() && needs.market-chart-gate.result == 'success' && needs.route-and-daily-refresh.outputs.mode != 'waiting-data' }}
     uses: ./.github/workflows/refresh-mops-revenue-event-returns.yml
 
   deploy_pages:
     name: Deploy latest TWSE market chart, TSMC dashboard, and event study to Pages
-    needs: refresh_mops_revenue_events
-    if: ${{ !cancelled() && needs.refresh_mops_revenue_events.result == 'success' }}
+    needs: [market-chart-gate, route-and-daily-refresh, refresh-tsmc-equipment-dashboard, refresh_mops_revenue_events]
+    if: ${{ !cancelled() && needs.market-chart-gate.result == 'success' && needs.route-and-daily-refresh.outputs.mode != 'waiting-data' }}
     uses: ./.github/workflows/deploy-pages.yml

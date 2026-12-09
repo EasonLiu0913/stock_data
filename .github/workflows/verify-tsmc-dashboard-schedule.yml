@@ -1,0 +1,24 @@
+name: Verify TSMC dashboard schedule
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/market_chart_dashboard_schedule.js'
+      - 'tests/market_chart_dashboard_schedule.test.js'
+      - 'scripts/build_tsmc_equipment_demand_dashboard_data.js'
+      - '.github/workflows/verify-tsmc-dashboard-schedule.yml'
+      - '.github/workflows/build-twse-market-chart.yml'
+      - '.github/workflows/build-tsmc-equipment-demand-dashboard.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node --test tests/market_chart_dashboard_schedule.test.js
+      - run: node scripts/build_tsmc_equipment_demand_dashboard_data.js --self-test
