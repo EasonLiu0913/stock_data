@@ -98,60 +98,55 @@ function normalizeTrailingWhitespace(text) {
   return `${String(text).replace(/\s+$/, '')}\n`;
 }
 
-function removeManagedJob(text) {
-  const jobStart = text.indexOf('\n  schedule-timing-summary:\n');
-  if (jobStart < 0) return text.replace(/\s+$/, '');
-  if (!text.slice(jobStart).includes(JOB_MARKER)) {
-    throw new Error('schedule-timing-summary exists without managed marker');
-  }
-  return text.slice(0, jobStart).replace(/\s+$/, '');
-}
-
 function jobRange(text, jobName) {
-  const start = text.indexOf(`\n  ${jobName}:\n`);
-  if (start < 0) throw new Error(`Target job not found: ${jobName}`);
-  const next = [...text.matchAll(/\n  ([A-Za-z0-9_-]+):\n/g)]
-    .map((match) => ({ index: match.index, name: match[1] }))
-    .filter((entry) => entry.index > start)
-    .sort((a, b) => a.index - b.index)[0];
-  return { start, end: next ? next.index : text.length };
+  const start = text.indexOf('\n  ' + jobName + ':\n');
+  if (start < 0) throw new Error('Target job not found: ' + jobName);
+  const next = /\n  [A-Za-z0-9_-]+:\n/g;
+  next.lastIndex = start + 1;
+  const match = next.exec(text);
+  return { start, end: match ? match.index : text.length };
 }
 
-function removeManagedStepFromBlock(block) {
-  if (!block.includes(STEP_MARKER)) return block.replace(/\s+$/, '');
-  const markerIndex = block.indexOf(`      ${STEP_MARKER}\n`);
-  if (markerIndex < 0) throw new Error('Managed schedule summary step has unexpected indentation');
-  const before = block.slice(0, markerIndex).replace(/\s+$/, '');
-  return before;
+function removeManagedJob(text) {
+  if (!text.includes('\n  schedule-timing-summary:\n')) return text;
+  const range = jobRange(text, 'schedule-timing-summary');
+  const block = text.slice(range.start, range.end);
+  if (block.trim() !== JOB.trim()) {
+    throw new Error('Noncanonical summary job requires manual review');
+  }
+  return text.slice(0, range.start) + text.slice(range.end);
 }
 
 function migrateEmbedded(original, jobName) {
-  let base = removeManagedJob(original);
+  const base = removeManagedJob(original);
   const range = jobRange(base, jobName);
-  let block = base.slice(range.start, range.end);
-  if (!/^\s{4}steps:\s*$/m.test(block)) throw new Error(`Target job has no steps: ${jobName}`);
-  block = removeManagedStepFromBlock(block);
-  const updatedBlock = `${block}${STEP}\n`;
-  return `${base.slice(0, range.start)}${updatedBlock}${base.slice(range.end).replace(/^\n/, '')}`
-    .replace(/\s+$/, '') + '\n';
+  const block = base.slice(range.start, range.end);
+  if (!/^ {4}steps:\s*$/m.test(block)) throw new Error('Target job has no steps: ' + jobName);
+  if (block.includes(STEP_MARKER)) {
+    if (!block.includes(STEP.trimEnd()) || block.split(STEP_MARKER).length !== 2) {
+      throw new Error('Noncanonical summary step requires manual review');
+    }
+    return base;
+  }
+  if (base.includes(STEP_MARKER)) throw new Error('Summary step in unexpected job requires manual review');
+  return base.slice(0, range.start) + block.trimEnd() + '\n' + STEP + '\n' + base.slice(range.end);
 }
 
 function migrateStandalone(original) {
-  const jobStart = original.indexOf('\n  schedule-timing-summary:\n');
-  let base = original.replace(/\s+$/, '');
-  if (jobStart >= 0) {
-    if (!original.slice(jobStart).includes(JOB_MARKER)) {
-      throw new Error('schedule-timing-summary exists without managed marker');
-    }
-    base = original.slice(0, jobStart).replace(/\s+$/, '');
+  if (original.includes(STEP_MARKER)) throw new Error('Existing embedded summary requires explicit target registration');
+  if (original.includes('\n  schedule-timing-summary:\n')) {
+    removeManagedJob(original); // validate without rewriting an existing canonical job
+    return original;
   }
-  return `${base}${JOB}\n`;
+  return original.trimEnd() + JOB + '\n';
 }
 
 function migrateFile(file) {
   const original = fs.readFileSync(file, 'utf8');
   if (!/^jobs:\s*$/m.test(original)) return false;
 
+  // Manual-only and reusable workflows cannot receive a schedule event on their own.
+  if (!/^ {2}schedule\s*:/m.test(original)) return false;
   const name = path.basename(file);
   if (LEGACY_UNMARKED_EXCEPTIONS.has(name)) return false;
   const targetJob = EMBEDDED_TARGETS.get(name);
@@ -169,12 +164,12 @@ function selfTest() {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-summary-migrate-'));
 
   const standalone = path.join(tempDir, 'legacy.yml');
-  fs.writeFileSync(standalone, `name: sample\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n${JOB}`, 'utf8');
+  fs.writeFileSync(standalone, `name: sample\non:\n  schedule:\n    - cron: '0 0 * * *'\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n${JOB}`, 'utf8');
   if (migrateFile(standalone)) throw new Error('Canonical standalone job must be stable');
 
   const embeddedName = 'crawl-cnn-fear-and-greed.yml';
   const embedded = path.join(tempDir, embeddedName);
-  fs.writeFileSync(embedded, `name: sample\n\njobs:\n  crawl:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - run: echo ok\n${JOB}`, 'utf8');
+  fs.writeFileSync(embedded, `name: sample\non:\n  schedule:\n    - cron: '0 0 * * *'\n\njobs:\n  crawl:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - run: echo ok\n${JOB}`, 'utf8');
   if (!migrateFile(embedded)) throw new Error('Round 1 workflow must migrate to embedded step');
   const migrated = fs.readFileSync(embedded, 'utf8');
   if (migrated.includes('  schedule-timing-summary:')) throw new Error('Embedded workflow retained standalone summary job');
@@ -184,17 +179,25 @@ function selfTest() {
 
   const round2Name = 'crawl-tpex-daily-market-data.yml';
   const round2 = path.join(tempDir, round2Name);
-  fs.writeFileSync(round2, `name: sample\n\njobs:\n  crawl:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - run: echo ok\n      ${STEP_MARKER}\n      - name: Write schedule timing summary\n        if: always() && github.event_name == 'schedule'\n        shell: bash\n        env:\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}\n        run: node scripts/write_workflow_schedule_summary.js\n`, 'utf8');
+  fs.writeFileSync(round2, `name: sample\non:\n  schedule:\n    - cron: '0 0 * * *'\n\njobs:\n  crawl:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - run: echo ok\n      ${STEP_MARKER}\n      - name: Write schedule timing summary\n        if: always() && github.event_name == 'schedule'\n        shell: bash\n        env:\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}\n        run: node scripts/write_workflow_schedule_summary.js\n`, 'utf8');
   if (migrateFile(round2)) throw new Error('Canonical Round 2 embedded target must be idempotent');
 
   const dashboard = path.join(tempDir, 'build-tsmc-equipment-demand-dashboard.yml');
   const downstream = '\n  deploy-pages:\n    uses: ./.github/workflows/deploy-pages.yml\n';
-  const dashboardFixture = 'name: sample\n\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok' + STEP + '\n' + downstream;
+  const dashboardFixture = 'name: sample\non:\n  schedule:\n    - cron: '0 0 * * *'\n\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok' + STEP + '\n' + downstream;
   fs.writeFileSync(dashboard, dashboardFixture, 'utf8');
   migrateFile(dashboard);
   const dashboardMigrated = fs.readFileSync(dashboard, 'utf8');
   if (!dashboardMigrated.includes(downstream.trim()) || !dashboardMigrated.includes(STEP_MARKER) || dashboardMigrated.includes('  schedule-timing-summary:')) throw new Error('Dashboard embedded summary must preserve downstream deployment job');
   if (migrateFile(dashboard)) throw new Error('Dashboard summary must be idempotent');
+
+  const manual = path.join(tempDir, 'manual.yml');
+  const manualContent = 'name: manual\non:\n  workflow_dispatch:\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo safe\n';
+  fs.writeFileSync(manual, manualContent);
+  if (migrateFile(manual) || fs.readFileSync(manual, 'utf8') !== manualContent) throw new Error('Manual-only workflow must remain unchanged');
+  const guarded = dashboardFixture.replace(STEP, STEP + '\n      - name: Safety gate\n        run: exit 1');
+  fs.writeFileSync(dashboard, guarded);
+  if (migrateFile(dashboard) || fs.readFileSync(dashboard, 'utf8') !== guarded) throw new Error('Existing safety step must remain unchanged');
 
   fs.rmSync(tempDir, { recursive: true, force: true });
   console.log('migrate_workflow_schedule_summary self-test passed');
