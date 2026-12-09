@@ -362,6 +362,31 @@ jobs:
           environment_hash=$(node -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync(process.argv[1]));const e=JSON.parse(fs.readFileSync(process.argv[2]));const d=m.forecast_date_compact||String(m.forecast_date||'').replaceAll('-','');if(d!==process.argv[3])throw Error('V1 date mismatch');if(Number(m.generated_reports)<1)throw Error('V1 has no reports');const h=m.market_environment?.snapshot_hash;if(!h)throw Error('V1 missing environment hash');if(!e.snapshot_hash)throw Error('Current environment missing snapshot hash');if(h!==e.snapshot_hash)throw Error('V1 environment hash does not match current environment snapshot');process.stdout.write(h);" "$manifest" "$env_file" "$DATE")
           echo "environment_hash=$environment_hash" >> "$GITHUB_OUTPUT"
 
+      - name: Record committed V1 revision evidence
+        if: steps.dates.outputs.target_date != ''
+        shell: bash
+        env:
+          DATE: ${{ steps.dates.outputs.target_date }}
+        run: |
+          set -euo pipefail
+          node --test tests/prediction_revision_receipt.test.js tests/persist_prediction_revision.test.js
+          git fetch origin main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          test -z "$(git status --porcelain)"
+          receipt_result=$(node scripts/record_committed_prediction_revision.js "$DATE" v1)
+          echo "$receipt_result"
+          receipt=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).file)' "$receipt_result")
+          git add -- "$receipt"
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: preserve $DATE V1 prediction revision evidence"
+          for attempt in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
+
       - name: Mark V1 generation failure
         if: steps.dates.outputs.run == 'true' && steps.generate.outputs.exit_code != '0'
         run: exit 1
@@ -488,6 +513,31 @@ jobs:
           if git diff --cached --quiet; then echo "No V2 or viewer changes"; exit 0; fi
           git commit -m "feat: publish ${{ steps.source.outputs.date }} V2 with shared market environment"
           test -z "$(git status --porcelain)" || { git status --short; exit 1; }
+          for attempt in 1 2 3 4 5; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
+
+      - name: Record committed V2 revision evidence
+        if: steps.source.outputs.date != ''
+        shell: bash
+        env:
+          DATE: ${{ steps.source.outputs.date }}
+        run: |
+          set -euo pipefail
+          node --test tests/prediction_revision_receipt.test.js tests/persist_prediction_revision.test.js
+          git fetch origin main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          test -z "$(git status --porcelain)"
+          receipt_result=$(node scripts/record_committed_prediction_revision.js "$DATE" v2)
+          echo "$receipt_result"
+          receipt=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).file)' "$receipt_result")
+          git add -- "$receipt"
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: preserve $DATE V2 prediction revision evidence"
           for attempt in 1 2 3 4 5; do
             if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
             git rebase --abort 2>/dev/null || true
