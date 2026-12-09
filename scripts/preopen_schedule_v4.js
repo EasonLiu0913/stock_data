@@ -1,6 +1,7 @@
 'use strict';
 const {resolveScheduledCollectionDate}=require('./resolve_scheduled_collection_date');
 const {resolveExplicitForecastDate, isTradingDate, loadHolidaySet}=require('./resolve_forecast_dates');
+const {getTradingDayStatus}=require('./lib/twse_trading_day');
 const bands=[1303,1200,1100,1000,900,800,700,600,500,400,300,240,180,120,90,60,30,0];
 const environmentSlots=[
   {
@@ -411,10 +412,12 @@ function resolveSlot({slots,schedule,createdAt,now=Date.now(),holidays=loadHolid
  const d=p.target_date, iso=d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8);
  const intended=new Date(p.intended_collection_at_utc);
  const cutoff=Date.parse(iso+'T09:00:00+08:00');
- const trading=isTradingDate(iso,holidays);
+ const official=getTradingDayStatus(d);
+ if(!official.calendarCovered)throw Error('Trading calendar coverage unavailable for '+d);
+ const trading=official.isTradingDay&&isTradingDate(iso,holidays);
  const status=!trading?'NON_TRADING_DATE':now>=cutoff?'CUTOFF_EXCEEDED':now<intended.getTime()?'WAITING_DATA':'DUE';
  const dates=trading?resolveExplicitForecastDate(d,intended,holidays):{};
- return {...p,...dates,collection_due:status==='DUE',status,anchor_index:slot.anchorIndex,repair_candidate:slot.anchorIndex===0,cutoff_at:new Date(cutoff).toISOString()};
+ return {...p,...dates,is_trading_date:trading,collection_due:status==='DUE',status,anchor_index:slot.anchorIndex,repair_candidate:slot.anchorIndex===0,cutoff_at:new Date(cutoff).toISOString()};
 }
 async function runMetadata(){
  if(!process.env.GITHUB_TOKEN||!process.env.GITHUB_RUN_ID)throw Error('Missing run identity or token');
