@@ -37,6 +37,7 @@ on:
       - '.github/workflows/publish-daily-gainers-ai-analysis.yml'
       - '.github/workflows/prepare-market-environment.yml'
       - 'scripts/market_environment_schedule_v3.js'
+      - 'scripts/preopen_schedule_v4.js'
       - 'scripts/dispatch_market_environment_recovery.js'
       - 'scripts/market_environment_recovery_state.js'
       - '.github/workflows/crawl-external-market-indicators.yml'
@@ -218,11 +219,12 @@ jobs:
           grep -q 'generate_market_risk_snapshot.js --date' "$news"
           grep -q 'scheduled_at_utc' "$environment"
           grep -q 'market_environment_schedule_v3.js' "$environment"
-          grep -q 'resolve_scheduled_collection_date' scripts/market_environment_schedule_v3.js
+          grep -q 'preopen_schedule_v4' scripts/market_environment_schedule_v3.js
+          grep -q 'resolve_scheduled_collection_date' scripts/preopen_schedule_v4.js
           grep -q 'collection_due' "$environment"
           grep -q 'dispatch_market_environment_recovery.js' "$environment"
           grep -q 'market_environment_recovery_state' scripts/dispatch_market_environment_recovery.js
-          test "$(grep -c '^[[:space:]]*- cron:' "$environment")" = 21
+          node --test tests/market_environment_schedule_v3.test.js
           python3 - <<'PY'
           from pathlib import Path
           text = Path('.github/workflows/prepare-market-environment.yml').read_text()
@@ -231,7 +233,7 @@ jobs:
           assert 'steps.existing.outputs.skip' in text
           assert '--scope environment' in text and '--scope stock-universe' in text
           PY
-          echo 'Verified five second-wave workflow contracts including environment V3.'
+          echo 'Verified five second-wave workflow contracts including environment V4.'
 
       - name: Verify third-wave workflow semantics
         shell: bash
