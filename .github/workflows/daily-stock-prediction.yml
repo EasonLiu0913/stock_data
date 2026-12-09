@@ -2,11 +2,37 @@ name: '[04 預測覆盤] 每日產生股票預測'
 
 on:
   schedule:
-    # Intended Taipei weekdays 04:50 / 08:30; original 220-minute gap.
-    # Early probe may fail readiness; second follows Market Environment 07:55.
-    # Advance 1303 minutes; never start a scheduled live capture after market open.
-    - cron: '7 23 * * 6,0-3'
-    - cron: '47 2 * * 0-4'
+    # Taipei Mon-Fri target dates; per-slot advance, see schedule contract.
+    - cron: '47 2 * * 0,1,2,3,4' # advance 1303 min; anchor 8:30
+    - cron: '30 4 * * 0,1,2,3,4' # advance 1200 min; anchor 8:30
+    - cron: '10 6 * * 0,1,2,3,4' # advance 1100 min; anchor 8:30
+    - cron: '50 7 * * 0,1,2,3,4' # advance 1000 min; anchor 8:30
+    - cron: '30 9 * * 0,1,2,3,4' # advance 900 min; anchor 8:30
+    - cron: '10 11 * * 0,1,2,3,4' # advance 800 min; anchor 8:30
+    - cron: '50 12 * * 0,1,2,3,4' # advance 700 min; anchor 8:30
+    - cron: '30 14 * * 0,1,2,3,4' # advance 600 min; anchor 8:30
+    - cron: '10 16 * * 0,1,2,3,4' # advance 500 min; anchor 8:30
+    - cron: '50 17 * * 0,1,2,3,4' # advance 400 min; anchor 8:30
+    - cron: '30 19 * * 0,1,2,3,4' # advance 300 min; anchor 8:30
+    - cron: '30 20 * * 0,1,2,3,4' # advance 240 min; anchor 8:30
+    - cron: '30 21 * * 0,1,2,3,4' # advance 180 min; anchor 8:30
+    - cron: '30 22 * * 0,1,2,3,4' # advance 120 min; anchor 8:30
+    - cron: '0 23 * * 0,1,2,3,4' # advance 90 min; anchor 8:30
+    - cron: '30 23 * * 0,1,2,3,4' # advance 60 min; anchor 8:30
+    - cron: '0 0 * * 1,2,3,4,5' # advance 30 min; anchor 8:30
+    - cron: '30 0 * * 1,2,3,4,5' # advance 0 min; anchor 8:30
+    - cron: '17 2 * * 0,1,2,3,4' # advance 1303 min; anchor 8:00
+    - cron: '30 11 * * 0,1,2,3,4' # advance 750 min; anchor 8:00
+    - cron: '40 15 * * 0,1,2,3,4' # advance 500 min; anchor 8:00
+    - cron: '50 19 * * 0,1,2,3,4' # advance 250 min; anchor 8:00
+    - cron: '0 22 * * 0,1,2,3,4' # advance 120 min; anchor 8:00
+    - cron: '7 23 * * 0,1,2,3,6' # advance 1303 min; anchor 4:50
+    - cron: '20 8 * * 0,1,2,3,4' # advance 750 min; anchor 4:50
+    - cron: '30 12 * * 0,1,2,3,4' # advance 500 min; anchor 4:50
+    - cron: '40 16 * * 0,1,2,3,4' # advance 250 min; anchor 4:50
+    - cron: '50 18 * * 0,1,2,3,4' # advance 120 min; anchor 4:50
+    - cron: '20 20 * * 0,1,2,3,4' # advance 30 min; anchor 4:50
+    - cron: '50 20 * * 0,1,2,3,4' # advance 0 min; anchor 4:50
   workflow_dispatch:
     inputs:
       forecast_date:
@@ -31,6 +57,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
   pages: write
   id-token: write
 
@@ -76,15 +103,17 @@ jobs:
           FORCE_ENVIRONMENT: ${{ inputs.force_environment }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
 
           if [ "$EVENT_NAME" = schedule ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
+            resolved=$(node scripts/preopen_schedule_v4.js)
             anchor=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).intended_collection_at_utc)' "$resolved")
             if ! node -e 'const p=JSON.parse(process.argv[1]); const date=p.target_date; const cutoff=Date.parse(`${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)}T09:00:00+08:00`); process.exit(p.collection_due && p.is_trading_date && Date.now()<cutoff ? 0 : 1)' "$resolved"; then
               echo "run=false" >> "$GITHUB_OUTPUT"
-              echo "::notice::WAITING_DATA or outside intended pre-open session: $resolved"
+              echo "::notice::Schedule skipped: $resolved"
+              echo "- Schedule decision: $(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$resolved")" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             echo "PREDICTION_SCHEDULE_ANCHOR=$anchor" >> "$GITHUB_ENV"

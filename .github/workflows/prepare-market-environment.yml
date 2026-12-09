@@ -2,29 +2,43 @@ name: "[03 市場環境] Prepare Market Environment"
 
 on:
   schedule:
-    # Intended Taipei Tue-Sat 06:55 / 07:25 / 07:55; 15 minutes after upstream probes.
-    # Seven advance bands per anchor; durable recovery deduplication.
-    - cron: '12 1 * * 1-5' # advance 1303 min
-    - cron: '15 6 * * 1-5' # advance 1000 min
-    - cron: '25 10 * * 1-5' # advance 750 min
-    - cron: '35 14 * * 1-5' # advance 500 min
-    - cron: '45 18 * * 1-5' # advance 250 min
-    - cron: '55 20 * * 1-5' # advance 120 min
-    - cron: '55 22 * * 1-5' # advance 0 min
-    - cron: '42 1 * * 1-5' # advance 1303 min
-    - cron: '45 6 * * 1-5' # advance 1000 min
-    - cron: '55 10 * * 1-5' # advance 750 min
-    - cron: '5 15 * * 1-5' # advance 500 min
-    - cron: '15 19 * * 1-5' # advance 250 min
-    - cron: '25 21 * * 1-5' # advance 120 min
-    - cron: '25 23 * * 1-5' # advance 0 min
-    - cron: '12 2 * * 1-5' # advance 1303 min
-    - cron: '15 7 * * 1-5' # advance 1000 min
-    - cron: '25 11 * * 1-5' # advance 750 min
-    - cron: '35 15 * * 1-5' # advance 500 min
-    - cron: '45 19 * * 1-5' # advance 250 min
-    - cron: '55 21 * * 1-5' # advance 120 min
-    - cron: '55 23 * * 1-5' # advance 0 min
+    # Taipei Mon-Fri target dates; per-slot advance, see schedule contract.
+    - cron: '12 1 * * 0,1,2,3,4' # advance 1303 min; anchor 6:55
+    - cron: '55 2 * * 0,1,2,3,4' # advance 1200 min; anchor 6:55
+    - cron: '35 4 * * 0,1,2,3,4' # advance 1100 min; anchor 6:55
+    - cron: '15 6 * * 0,1,2,3,4' # advance 1000 min; anchor 6:55
+    - cron: '55 7 * * 0,1,2,3,4' # advance 900 min; anchor 6:55
+    - cron: '35 9 * * 0,1,2,3,4' # advance 800 min; anchor 6:55
+    - cron: '15 11 * * 0,1,2,3,4' # advance 700 min; anchor 6:55
+    - cron: '55 12 * * 0,1,2,3,4' # advance 600 min; anchor 6:55
+    - cron: '35 14 * * 0,1,2,3,4' # advance 500 min; anchor 6:55
+    - cron: '15 16 * * 0,1,2,3,4' # advance 400 min; anchor 6:55
+    - cron: '55 17 * * 0,1,2,3,4' # advance 300 min; anchor 6:55
+    - cron: '55 18 * * 0,1,2,3,4' # advance 240 min; anchor 6:55
+    - cron: '55 19 * * 0,1,2,3,4' # advance 180 min; anchor 6:55
+    - cron: '55 20 * * 0,1,2,3,4' # advance 120 min; anchor 6:55
+    - cron: '25 21 * * 0,1,2,3,4' # advance 90 min; anchor 6:55
+    - cron: '55 21 * * 0,1,2,3,4' # advance 60 min; anchor 6:55
+    - cron: '25 22 * * 0,1,2,3,4' # advance 30 min; anchor 6:55
+    - cron: '55 22 * * 0,1,2,3,4' # advance 0 min; anchor 6:55
+    - cron: '42 1 * * 0,1,2,3,4' # advance 1303 min; anchor 7:25
+    - cron: '55 10 * * 0,1,2,3,4' # advance 750 min; anchor 7:25
+    - cron: '5 15 * * 0,1,2,3,4' # advance 500 min; anchor 7:25
+    - cron: '15 19 * * 0,1,2,3,4' # advance 250 min; anchor 7:25
+    - cron: '25 23 * * 0,1,2,3,4' # advance 0 min; anchor 7:25
+    - cron: '12 2 * * 0,1,2,3,4' # advance 1303 min; anchor 7:55
+    - cron: '25 11 * * 0,1,2,3,4' # advance 750 min; anchor 7:55
+    - cron: '35 15 * * 0,1,2,3,4' # advance 500 min; anchor 7:55
+    - cron: '45 19 * * 0,1,2,3,4' # advance 250 min; anchor 7:55
+    - cron: '55 23 * * 0,1,2,3,4' # advance 0 min; anchor 7:55
+    - cron: '32 2 * * 0,1,2,3,4' # advance 1303 min; anchor 8:15
+    - cron: '45 11 * * 0,1,2,3,4' # advance 750 min; anchor 8:15
+    - cron: '55 15 * * 0,1,2,3,4' # advance 500 min; anchor 8:15
+    - cron: '5 20 * * 0,1,2,3,4' # advance 250 min; anchor 8:15
+    - cron: '15 22 * * 0,1,2,3,4' # advance 120 min; anchor 8:15
+    - cron: '15 23 * * 0,1,2,3,4' # advance 60 min; anchor 8:15
+    - cron: '45 23 * * 0,1,2,3,4' # advance 30 min; anchor 8:15
+    - cron: '15 0 * * 1,2,3,4,5' # advance 0 min; anchor 8:15
   workflow_dispatch:
     inputs:
       forecast_date:
@@ -83,11 +97,12 @@ jobs:
             occurrence_json="$(node scripts/market_environment_schedule_v3.js)"
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$occurrence_json"; then
               echo "run=false" >> "$GITHUB_OUTPUT"
-              echo "::notice::WAITING_DATA: intended environment preparation time has not arrived."
+              echo "::notice::Schedule skipped: $occurrence_json"
+              echo "- Schedule decision: `$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$occurrence_json")`" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             scheduled_at="$(printf '%s' "$occurrence_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).intended_collection_at_utc))')"
-            args+=(--now "$scheduled_at")
+            args+=(--target-date "$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$occurrence_json")" --now "$scheduled_at")
             original_scheduled_at="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).scheduled_at_utc)' "$occurrence_json")"
             echo "Original scheduled_at_utc: $original_scheduled_at"
             echo "Scheduled forecast resolver anchor: $scheduled_at"
