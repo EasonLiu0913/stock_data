@@ -1,0 +1,13 @@
+'use strict';
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const {decision,handoff}=require('../scripts/dispatch_preopen_prediction');
+const now=Date.parse('2026-12-09T07:55:00+08:00');
+const state={date:'20261209',base:'20261208',environment:{snapshot_hash:'abc',generated_at:'2026-12-09T07:00:00+08:00'}};
+test('valid preopen environment ready',()=>assert.equal(decision({...state,now}),'READY'));
+test('after cutoff and future date skipped',()=>{assert.equal(decision({...state,now:Date.parse('2026-12-09T09:00:00+08:00')}),'OUTSIDE_LIVE_WINDOW');assert.equal(decision({...state,now:now-86400000}),'OUTSIDE_LIVE_WINDOW');});
+test('historical and post-cutoff snapshots rejected',()=>{assert.equal(decision({...state,now,environment:{...state.environment,historical_reconstruction:true}}),'INVALID_ENVIRONMENT');assert.equal(decision({...state,now,environment:{...state.environment,generated_at:'2026-12-09T09:01:00+08:00'}}),'INVALID_ENVIRONMENT');});
+test('both matching versions complete',()=>{const m={forecast_date_compact:state.date,generated_reports:1,market_environment:{snapshot_hash:'abc'}};assert.equal(decision({...state,now,v1:m,v2:m,v1Status:'success'}),'ALREADY_COMPLETE');assert.equal(decision({...state,now,v1:m,v1Status:'success'}),'READY');});
+test('active or reserved runs do not dispatch',async()=>{const dispatch=()=>{throw Error('unexpected dispatch');};assert.equal((await handoff({state,clock:()=>now,readRuns:async()=>true,reserve:async()=>true,dispatch})).status,'ACTIVE_PREDICTION_EXISTS');assert.equal((await handoff({state,clock:()=>now,readRuns:async()=>false,reserve:async()=>false,dispatch})).status,'ALREADY_RESERVED');});
+test('only allowlisted main prediction request with exact date and no force',async()=>{const r=await handoff({state,clock:()=>now,readRuns:async()=>false,reserve:async()=>true,dispatch:async r=>{assert.deepEqual(r,{workflow:'daily-stock-prediction.yml',inputs:{forecast_date:'20261209',force_v1:'false',force_v2:'false',force_environment:'false'}});return {status:'DISPATCHED'};}});assert.equal(r.status,'DISPATCHED');});
+test('cutoff after reservation prevents POST',async()=>{let i=0;const r=await handoff({state,clock:()=>++i<3?now:Date.parse('2026-12-09T09:00:00+08:00'),readRuns:async()=>false,reserve:async()=>true,dispatch:()=>{throw Error('unexpected');}});assert.equal(r.status,'CUTOFF_AFTER_RESERVATION');});
+test('ambiguous POST does not retry',async()=>{let n=0;const r=await handoff({state,clock:()=>now,readRuns:async()=>false,reserve:async()=>true,dispatch:async()=>{n++;throw Error('timeout');}});assert.equal(r.status,'UNCERTAIN');assert.equal(n,1);});

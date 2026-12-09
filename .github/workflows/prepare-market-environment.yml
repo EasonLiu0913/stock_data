@@ -78,7 +78,7 @@ jobs:
           node-version: '24'
 
       - name: Validate schedule and recovery guard before any dispatch
-        run: node --test tests/market_environment_schedule_v3.test.js tests/market_environment_recovery_state.test.js tests/dispatch_market_environment_recovery.test.js
+        run: node --test tests/market_environment_schedule_v3.test.js tests/market_environment_recovery_state.test.js tests/dispatch_market_environment_recovery.test.js tests/dispatch_preopen_prediction.test.js
 
       - name: Resolve forecast and base dates
         id: dates
@@ -97,6 +97,7 @@ jobs:
             occurrence_json="$(node scripts/market_environment_schedule_v3.js)"
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$occurrence_json"; then
               echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "decision=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$occurrence_json")" >> "$GITHUB_OUTPUT"
               echo "::notice::Schedule skipped: $occurrence_json"
               echo "- Schedule decision: `$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$occurrence_json")`" >> "$GITHUB_STEP_SUMMARY"
               exit 0
@@ -287,6 +288,27 @@ jobs:
           done
           exit 1
 
+      - name: Verify durable environment and hand off to live prediction
+        if: success() && steps.dates.outputs.run == 'true'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Never hand off historical dates, even if the environment verifier permits reconstruction.
+          if [ "$FORECAST_TARGET_DATE" != "$(TZ=Asia/Taipei date +%Y%m%d)" ]; then
+            echo "- Prediction handoff: OUTSIDE_LIVE_WINDOW" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! node -e 'const d=process.env.FORECAST_TARGET_DATE;process.exit(Date.now()<Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8)+"T09:00:00+08:00")?0:1)'; then
+            echo "- Prediction handoff: CUTOFF_EXCEEDED" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git fetch origin main
+          git reset --hard origin/main
+          node scripts/verify_market_environment.js --forecast-date "$FORECAST_TARGET_DATE" --base-date "$FORECAST_BASE_DATE"
+          node scripts/dispatch_preopen_prediction.js
+
       - name: Build independent FINRA shadow sidecar
         if: success() && steps.dates.outputs.run == 'true'
         continue-on-error: true
@@ -318,14 +340,14 @@ jobs:
             echo "- Forecast date: \`$FORECAST_TARGET_DATE\`"
             echo "- Base trade date: \`$FORECAST_BASE_DATE\`"
             if [ "${{ steps.dates.outputs.run }}" = "false" ]; then
-              echo "- Result: WAITING_DATA — no collection or repair dispatch."
-            elif [ "${{ steps.upstream.conclusion }}" = "failure" ]; then
-              echo "- Result: FAIL — required upstream data missing or invalid; independent repair workflows requested where permitted."
+              echo "- Result: ${{ steps.dates.outputs.decision }} — no collection or repair dispatch."
+            elif [ "${{ job.status }}" != "success" ]; then
+              echo "- Result: FAILED — see failed step and recovery receipts."
               echo "- Continuation: only the existing scheduled [03] runs recheck; this run will not be resumed."
             elif [ "${{ steps.existing.outputs.skip }}" = "true" ]; then
-              echo "- Result: existing snapshot passed full integrity validation; generation skipped."
+              echo "- Result: ALREADY_COMPLETE — existing snapshot passed full integrity validation."
             else
-              echo "- Result: existing snapshot was not reusable; regeneration path executed."
+              echo "- Result: PASS — environment generation and required validation completed."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
       # schedule-timing-summary:v2
