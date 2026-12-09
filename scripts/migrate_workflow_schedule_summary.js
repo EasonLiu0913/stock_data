@@ -184,7 +184,7 @@ function selfTest() {
 
   const dashboard = path.join(tempDir, 'build-tsmc-equipment-demand-dashboard.yml');
   const downstream = '\n  deploy-pages:\n    uses: ./.github/workflows/deploy-pages.yml\n';
-  const dashboardFixture = 'name: sample\non:\n  schedule:\n    - cron: '0 0 * * *'\n\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok' + STEP + '\n' + downstream;
+  const dashboardFixture = 'name: sample\non:\n  schedule:\n    - cron: \'0 0 * * *\'\n\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok' + STEP + '\n' + downstream;
   fs.writeFileSync(dashboard, dashboardFixture, 'utf8');
   migrateFile(dashboard);
   const dashboardMigrated = fs.readFileSync(dashboard, 'utf8');
