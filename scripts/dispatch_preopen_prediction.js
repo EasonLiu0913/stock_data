@@ -24,6 +24,28 @@ async function handoff({state,readRuns,reserve,dispatch,clock=Date.now}){
  try{return await dispatch({workflow:'daily-stock-prediction.yml',inputs:{forecast_date:state.date,force_v1:'false',force_v2:'false',force_environment:'false'}});}
  catch(error){return {status:'UNCERTAIN',error:error.message};}
 }
+// A legacy date-only reservation blocks only its own snapshot.
+// Invalid legacy evidence fails closed rather than risking a duplicate dispatch.
+async function reserveSnapshot({date,base,runId,snapshotHash,request,clock=()=>new Date()}){
+ if(!/^20\d{6}$/.test(date)||!/^20\d{6}$/.test(base)||!/^\d+$/.test(runId)||! /^[a-f0-9]{64}$/.test(snapshotHash))throw Error('Invalid handoff reservation identity');
+ const prefix='/contents/runtime/market-environment/prediction-handoff/';
+ const legacy=await request(prefix+date+'.json?ref=main');
+ if(legacy.ok){
+  const p=await legacy.json();
+  if(p.encoding!=='base64'||typeof p.content!=='string')throw Error('Invalid legacy handoff receipt encoding');
+  const old=JSON.parse(Buffer.from(p.content,'base64').toString('utf8'));
+  if(old.date!==date||old.base!==base||! /^[a-f0-9]{64}$/.test(old.snapshotHash||''))throw Error('Invalid legacy handoff receipt identity');
+  if(old.snapshotHash===snapshotHash)return false;
+ }else if(legacy.status!==404)throw Error('Legacy handoff receipt lookup HTTP '+legacy.status);
+ const path=prefix+date+'/'+snapshotHash+'.json';
+ const existing=await request(path+'?ref=main');
+ if(existing.ok)return false;
+ if(existing.status!==404)throw Error('Handoff receipt lookup HTTP '+existing.status);
+ const r=await request(path,'PUT',{branch:'main',message:'chore: reserve preopen prediction handoff '+date+' '+snapshotHash.slice(0,12),content:Buffer.from(JSON.stringify({schema_version:2,date,base,runId,snapshotHash,reservedAt:clock().toISOString()},null,2)+'\n').toString('base64')});
+ if(r.status===409||r.status===422)return false;
+ if(!r.ok)throw Error('Handoff receipt write HTTP '+r.status);
+ const p=await r.json();if(!p.commit?.sha)throw Error('Unconfirmed handoff reservation');return true;
+}
 async function main(){
  const {GITHUB_REPOSITORY:repo,GITHUB_TOKEN:token,GITHUB_API_URL:api,GITHUB_RUN_ID:runId,FORECAST_TARGET_DATE:date,FORECAST_BASE_DATE:base}=process.env;
  if(!repo||!token||!api||!runId||!/^20\d{6}$/.test(date||''))throw Error('Missing handoff identity');
@@ -40,18 +62,11 @@ async function main(){
    const p=await r.json();if(!Number.isInteger(p.total_count))throw Error('Invalid run lookup');if(p.total_count>0)return true;
   }return false;
  };
- const reserve=async()=>{
-  const path='/contents/runtime/market-environment/prediction-handoff/'+date+'.json';
-  const existing=await request(path+'?ref=main');if(existing.ok)return false;if(existing.status!==404)throw Error('Handoff receipt lookup HTTP '+existing.status);
-  const r=await request(path,'PUT',{branch:'main',message:'chore: reserve preopen prediction handoff '+date,content:Buffer.from(JSON.stringify({date,base,runId,snapshotHash:state.environment.snapshot_hash,reservedAt:new Date().toISOString()},null,2)+'\n').toString('base64')});
-  if(r.status===409||r.status===422)return false;
-  if(!r.ok)throw Error('Handoff receipt write HTTP '+r.status);
-  const p=await r.json();if(!p.commit?.sha)throw Error('Unconfirmed handoff reservation');return true;
- };
+ const reserve=()=>reserveSnapshot({date,base,runId,snapshotHash:state.environment.snapshot_hash,request});
  const result=await handoff({state,readRuns,reserve,dispatch:createDispatcher({repository:repo,token,api})});
  console.log('PREDICTION_HANDOFF',JSON.stringify(result));
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'- Prediction handoff: '+JSON.stringify(result)+'\n');
  if(result.status==='UNCERTAIN')process.exitCode=1;
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={decision,handoff};
+module.exports={decision,handoff,reserveSnapshot};
