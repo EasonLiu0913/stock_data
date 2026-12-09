@@ -443,3 +443,5 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - 保留現行高、中、低及零延遲 26 組排程、交易日與資料就緒 gate；無變更不重複部署。Summary 使用 build job 內嵌 v2，正規化不得刪除下游部署 job。
 - 驗收證據：20261208 資料 commit 592cf167b356d650331af841b6d247941e3c80c3；正式 build/deploy/artifact Run 48243906039 成功。Registry 修復 c50e86de764f002675e22b5e7057d4bb5777f9c6，Registry Run 48246761665 PASS；Node Run 48246761646 2135/2135 PASS，0 fail、0 skipped。Summary 修復 71e7c281654c89fc1e362bf545b8fdb942a23265，後續全域 Summary CI 尚待驗收。
 - 不得因 Dashboard 修復修改 YouTube 上傳鎖、觸發上傳或放寬 PIT 規則；公開 URL 的獨立驗證與後續排程實際執行須另有證據。
+
+- 最終 Summary 驗收：5450de74c438de7f9ce3ed161d50cf614d30a1cc，Run 48251424666 #909 PASS，changed_count=0、unchanged_count=277，工具回歸 12/12；Registry 48251424588 PASS、影片多日期安全 gates 48251424624 5/5 PASS、Node24 48251424627 PASS、Public Page Registry 48251424758 PASS。影片協調 YAML 僅新增 schedule-only summary job，無原始行刪除、無手動上傳 dispatch。無排程工作流不強制新增排程摘要，既有 canonical 摘要不重寫，非標準區塊須人工檢查。最新全量 Node Run 48251121755 與公開網站獨立驗證仍待確認，不以先前 2135/2135 代替新版驗收。
