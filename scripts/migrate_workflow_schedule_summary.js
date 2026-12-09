@@ -133,7 +133,17 @@ function migrateEmbedded(original, jobName) {
 }
 
 function migrateStandalone(original) {
-  if (original.includes(STEP_MARKER)) throw new Error('Existing embedded summary requires explicit target registration');
+  if (original.includes(STEP_MARKER)) {
+    // Accept an already canonical embedded summary without rewriting any job.
+    // Reject ambiguous or mixed layouts, including duplicate markers.
+    if (original.split(STEP_MARKER).length !== 2 ||
+        !original.includes(STEP.trimEnd()) ||
+        original.includes(JOB_MARKER) ||
+        original.includes('\n  schedule-timing-summary:\n')) {
+      throw new Error('Noncanonical embedded summary requires manual review');
+    }
+    return original;
+  }
   if (original.includes('\n  schedule-timing-summary:\n')) {
     removeManagedJob(original); // validate without rewriting an existing canonical job
     return original;
@@ -199,6 +209,14 @@ function selfTest() {
   fs.writeFileSync(dashboard, guarded);
   if (migrateFile(dashboard) || fs.readFileSync(dashboard, 'utf8') !== guarded) throw new Error('Existing safety step must remain unchanged');
 
+  const unregistered = path.join(tempDir, 'unregistered-scheduled.yml');
+  fs.writeFileSync(unregistered, guarded);
+  if (migrateFile(unregistered) || fs.readFileSync(unregistered, 'utf8') !== guarded) throw new Error('Canonical unregistered embedded summary must remain unchanged');
+  fs.writeFileSync(unregistered, guarded.replace('run: node scripts/write_workflow_schedule_summary.js', 'run: echo invalid'));
+  let rejected = false;
+  try { migrateFile(unregistered); } catch (error) { rejected = /manual review/.test(error.message); }
+  if (!rejected) throw new Error('Invalid embedded summary must fail closed');
+
   fs.rmSync(tempDir, { recursive: true, force: true });
   console.log('migrate_workflow_schedule_summary self-test passed');
 }
@@ -212,8 +230,12 @@ function main() {
   const unchanged = [];
   for (const name of files) {
     const file = path.join(WORKFLOW_DIR, name);
-    if (migrateFile(file)) changed.push(name);
-    else unchanged.push(name);
+    try {
+      if (migrateFile(file)) changed.push(name);
+      else unchanged.push(name);
+    } catch (error) {
+      throw new Error(name + ': ' + error.message, { cause: error });
+    }
   }
   console.log(JSON.stringify({
     workflow_count: files.length,
