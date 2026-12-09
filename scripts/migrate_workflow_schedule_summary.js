@@ -24,6 +24,7 @@ const EMBEDDED_TARGETS = new Map([
   ['momentum-history-replay.yml', 'validate'],
   ['backfill-oversold-rebound-coverage.yml', 'plan'],
   ['build-twse-market-chart.yml', 'route-and-daily-refresh'],
+  ['build-tsmc-equipment-demand-dashboard.yml', 'build'],
   ['crawl-fubon-broker-details.yml', 'validate-inputs'],
   ['crawl-sma.yml', 'crawl-sma'],
   ['daily-gainers-over-5.yml', 'generate'],
@@ -185,6 +186,15 @@ function selfTest() {
   const round2 = path.join(tempDir, round2Name);
   fs.writeFileSync(round2, `name: sample\n\njobs:\n  crawl:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - run: echo ok\n      ${STEP_MARKER}\n      - name: Write schedule timing summary\n        if: always() && github.event_name == 'schedule'\n        shell: bash\n        env:\n          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}\n        run: node scripts/write_workflow_schedule_summary.js\n`, 'utf8');
   if (migrateFile(round2)) throw new Error('Canonical Round 2 embedded target must be idempotent');
+
+  const dashboard = path.join(tempDir, 'build-tsmc-equipment-demand-dashboard.yml');
+  const downstream = '\n  deploy-pages:\n    uses: ./.github/workflows/deploy-pages.yml\n';
+  const dashboardFixture = 'name: sample\n\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok' + STEP + '\n' + downstream;
+  fs.writeFileSync(dashboard, dashboardFixture, 'utf8');
+  migrateFile(dashboard);
+  const dashboardMigrated = fs.readFileSync(dashboard, 'utf8');
+  if (!dashboardMigrated.includes(downstream.trim()) || !dashboardMigrated.includes(STEP_MARKER) || dashboardMigrated.includes('  schedule-timing-summary:')) throw new Error('Dashboard embedded summary must preserve downstream deployment job');
+  if (migrateFile(dashboard)) throw new Error('Dashboard summary must be idempotent');
 
   fs.rmSync(tempDir, { recursive: true, force: true });
   console.log('migrate_workflow_schedule_summary self-test passed');
