@@ -57,7 +57,7 @@ on:
 
 permissions:
   contents: write
-  actions: read
+  actions: write # Allow only the established upstream recovery dispatcher in this workflow.
   pages: write
   id-token: write
 
@@ -204,23 +204,23 @@ jobs:
         if: steps.dates.outputs.run == 'true'
         id: external_market
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           expected_us_date=$(node -e 'process.stdout.write(require("./scripts/generate_market_environment").expectedUsMarketDate(process.env.FORECAST_BASE_DATE,new Date()))')
           [[ "$expected_us_date" =~ ^20[0-9]{6}$ ]] || exit 1
           external_file="data_external_market/$expected_us_date/external_market_indicators.json"
           risk_file="data_market_risk/$expected_us_date/market_risk_snapshot.json"
-          crawled=false
-          external_ready=false
-          if [ -s "$external_file" ] && node scripts/validate_external_market_snapshot.js --expected-date "$expected_us_date" --file "$external_file" --strict; then
-            external_ready=true
+          # Readiness and recovery are shared with [03]; never crawl directly from predictions.
+          # The durable dispatcher reserves forecast date + dataset + source date before POST.
+          if [ ! -s "$external_file" ] || ! node scripts/validate_external_market_snapshot.js --expected-date "$expected_us_date" --file "$external_file" --strict || [ ! -s "$risk_file" ]; then
+            node --test tests/market_environment_recovery_state.test.js tests/dispatch_market_environment_recovery.test.js
+            node -e 'if(Date.now()>=Date.parse(process.env.PREDICTION_LIVE_CUTOFF))throw Error("External recovery cutoff exceeded")'
+            node scripts/dispatch_market_environment_recovery.js "$FORECAST_TARGET_DATE" "$FORECAST_BASE_DATE" "$expected_us_date" external
+            echo "::error::External market or risk snapshot not ready; retry only on a later scheduled prediction opportunity."
+            exit 1
           fi
-          if [ "$external_ready" != "true" ]; then
-            node scripts/crawl_external_market_indicators.js --date "$expected_us_date"
-            node scripts/validate_external_market_snapshot.js --expected-date "$expected_us_date" --file "$external_file" --strict
-            crawled=true
-          fi
-          if [ "$crawled" = "true" ] || [ ! -s "$risk_file" ]; then node scripts/generate_market_risk_snapshot.js --date "$expected_us_date"; fi
           node scripts/generate_file_lists.js --only data_external_market,data_market_risk
 
       - name: Capture immutable prediction market context
