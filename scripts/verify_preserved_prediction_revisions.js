@@ -15,18 +15,26 @@ function verifyPreserved({date,git=execFileSync,read=readCommittedReceipt}){
   const prefix=(version==='v1'?'data_predictions/':'data_predictions_v2/')+date;
   const files=invoke(['ls-tree','-r','--name-only',head,'--',prefix]).split('\n').filter(Boolean);
   if(!files.length){results.push({version,status:'NO_ARTIFACT'});continue;}
-  const paths=[prefix+'/manifest.json',prefix+'/generation-status.txt',prefix+'/prediction-data-readiness.json','data_market_environment/'+date+'/market_environment.json'];
-  const commit=invoke(['log','-1','--format=%H',head,'--',...paths]);
-  if(!/^[a-f0-9]{40}$/.test(commit))throw Error('Missing artifact commit for '+version);
-  if(invoke(['diff','--name-only',commit,head,'--',prefix,paths[3]]))throw Error('Artifact changed since evidence commit for '+version);
-  git('git',['merge-base','--is-ancestor',commit,head],{stdio:'ignore'});
-  const receiptPath='runtime/prediction-revisions/'+date+'/'+version+'/'+commit+'.json';
-  const stored=JSON.parse(invoke(['show',head+':'+receiptPath]));
-  const {recorded_by_run,...evidence}=stored;
-  if(!/^\d+:\d+$/.test(recorded_by_run||''))throw Error('Invalid receipt run identity for '+version);
-  const expected=read({date,version,commit,git});
-  if(!isDeepStrictEqual(evidence,expected))throw Error('Receipt evidence mismatch for '+version);
-  results.push({version,status:'PRESERVED',commit,receiptPath});
+  // Match the complete committed prediction directory, not the mutable current environment.
+  // A previous environment may have been replaced before the next prediction run completed.
+  const receiptDir='runtime/prediction-revisions/'+date+'/'+version;
+  const candidates=invoke(['ls-tree','-r','--name-only',head,'--',receiptDir]).split('\n').filter(Boolean);
+  let match=null;
+  for(const receiptPath of candidates){
+   const commit=receiptPath.slice(receiptDir.length+1,-5);
+   if(receiptPath!==receiptDir+'/'+commit+'.json'||! /^[a-f0-9]{40}$/.test(commit))throw Error('Invalid receipt path for '+version);
+   git('git',['merge-base','--is-ancestor',commit,head],{stdio:'ignore'});
+   if(invoke(['diff','--name-only',commit,head,'--',prefix]))continue;
+   const stored=JSON.parse(invoke(['show',head+':'+receiptPath]));
+   const {recorded_by_run,...evidence}=stored;
+   if(!/^\d+:\d+$/.test(recorded_by_run||''))throw Error('Invalid receipt run identity for '+version);
+   const expected=read({date,version,commit,git});
+   if(!isDeepStrictEqual(evidence,expected))throw Error('Receipt evidence mismatch for '+version);
+   match={version,status:'PRESERVED',commit,receiptPath};
+   break;
+  }
+  if(!match)throw Error('No matching preserved prediction artifact for '+version);
+  results.push(match);
  }
  return {status:'PRESERVATION_VERIFIED',checked_main:head,date,results};
 }
