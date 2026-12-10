@@ -319,6 +319,39 @@ jobs:
           done
           exit 1
 
+      - name: Preserve verified derived prediction revision
+        if: github.workflow == '[04 預測覆盤] 每日產生股票預測'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          git reset --hard origin/main
+          date="$TARGET_DATE"
+          prefix="data_predictions/$date"
+          source_commit=$(git log -1 --format=%H HEAD -- "$prefix/manifest.json" "$prefix/generation-status.txt" "$prefix/prediction-data-readiness.json")
+          test -s "runtime/prediction-revisions/$date/v1/$source_commit.json"
+          derived_commit=$(git log -1 --format=%H HEAD -- "$prefix")
+          # If the latest change preceded the original receipt, use the current
+          # committed tree instead, which includes that receipt.
+          if ! git cat-file -e "$derived_commit:runtime/prediction-revisions/$date/v1/$source_commit.json" 2>/dev/null; then
+            derived_commit=$(git rev-parse HEAD)
+          fi
+          result=$(node scripts/persist_prediction_derived_revision.js "$date" "$source_commit" "$derived_commit")
+          echo "$result"
+          receipt=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).file)' "$result")
+          git add -- "$receipt"
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: preserve derived prediction revision $date"
+          for attempt in 1 2 3 4 5; do
+            if git pull --rebase origin main; then
+              test -z "$(git diff --name-only "$derived_commit" HEAD -- "$prefix")"
+              if git push origin HEAD:main; then exit 0; fi
+            fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
+
   deploy_pages:
     name: Deploy enriched prediction data to Pages
     needs: apply
