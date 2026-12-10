@@ -54,5 +54,16 @@ function fingerprintCommittedV1({date,commit,git=require('node:child_process').e
  }
  return {schema_version:1,forecast_date:date,report_count:names.length,sha256:hash.digest('hex')};
 }
+// Validate lineage independently of the current worktree; callers still check current data.
+function verifyV2Source({date,manifest,git=require('node:child_process').execFileSync}){
+ parseDate(date);
+ const commit=manifest?.v1_source_commit;
+ if(!/^[a-f0-9]{40}$/.test(commit||''))throw Error('Missing or invalid V2 source commit');
+ git('git',['merge-base','--is-ancestor',commit,'origin/main'],{stdio:'ignore'});
+ const fingerprint=fingerprintCommittedV1({date,commit,git});
+ require('node:assert/strict').deepEqual(manifest.v1_source_fingerprint,fingerprint,'V2 committed source fingerprint mismatch');
+ if(manifest.generated_reports!==fingerprint.report_count)throw Error('V2 source report count mismatch');
+ return {commit,fingerprint};
+}
 if(require.main===module){try{console.log(JSON.stringify(fingerprintV1({date:process.argv[2]})));}catch(e){console.error(e.message);process.exitCode=1;}}
-module.exports={fingerprintV1,fingerprintCommittedV1};
+module.exports={fingerprintV1,fingerprintCommittedV1,verifyV2Source};
