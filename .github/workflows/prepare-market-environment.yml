@@ -100,7 +100,7 @@ jobs:
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "decision=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$occurrence_json")" >> "$GITHUB_OUTPUT"
               echo "::notice::Schedule skipped: $occurrence_json"
-              echo "- Schedule decision: `$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$occurrence_json")`" >> "$GITHUB_STEP_SUMMARY"
+              printf -- '- Schedule decision: `%s`\n' "$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$occurrence_json")" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             scheduled_at="$(printf '%s' "$occurrence_json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).intended_collection_at_utc))')"
@@ -147,7 +147,18 @@ jobs:
             args+=(--allow-historical-reconstruction)
           fi
 
+          # Only assess dynamic freshness during the live window; historical verification stays unchanged.
           if node scripts/verify_market_environment.js "${args[@]}"; then
+            live_decision=$(node -e 'const fs=require("fs");const {assessLiveEnvironment}=require("./scripts/live_environment_freshness");const date=process.env.FORECAST_TARGET_DATE;const base=process.env.FORECAST_BASE_DATE;const snapshot=JSON.parse(fs.readFileSync("data_market_environment/"+date+"/market_environment.json"));console.log(JSON.stringify(assessLiveEnvironment({snapshot,forecastDate:date,baseDate:base})));')
+            echo "Live freshness: $live_decision"
+            if node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.status==="US_SESSION_CHANGED"&&p.refreshAllowed?0:1)' "$live_decision"; then
+              # Do not overwrite old environment until both original prediction revisions are durable.
+              node scripts/verify_preserved_prediction_revisions.js "$FORECAST_TARGET_DATE"
+              echo "skip=false" >> "$GITHUB_OUTPUT"
+              echo "live_refresh=true" >> "$GITHUB_OUTPUT"
+              echo "Existing environment is complete but its US session has advanced."
+              exit 0
+            fi
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Existing market environment snapshot passed the full integrity gate; retry is unnecessary."
           else
@@ -241,6 +252,9 @@ jobs:
           STRICT: ${{ toJSON(inputs.strict) }}
         run: |
           set -euo pipefail
+          if [ "${{ steps.existing.outputs.live_refresh }}" = "true" ]; then
+            node -e 'const d=process.env.FORECAST_TARGET_DATE;const cutoff=Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8)+"T09:00:00+08:00");if(Date.now()>=cutoff)throw Error("Live environment refresh cutoff exceeded")'
+          fi
           # The integrity gate already failed (or manual force was requested), so force replacement
           # to avoid generate_market_environment.js silently reusing an invalid existing file.
           args=(--forecast-date "$FORECAST_TARGET_DATE" --base-date "$FORECAST_BASE_DATE" --force)
@@ -275,6 +289,9 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "${{ steps.existing.outputs.live_refresh }}" = "true" ]; then
+            node -e 'const d=process.env.FORECAST_TARGET_DATE;const cutoff=Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8)+"T09:00:00+08:00");if(Date.now()>=cutoff)throw Error("Live environment publication cutoff exceeded")'
+          fi
           git add data_market_environment public/prediction-dashboard.html
           if git diff --cached --quiet; then
             echo "No market environment changes"
