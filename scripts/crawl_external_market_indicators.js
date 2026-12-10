@@ -340,6 +340,17 @@ async function main() {
   }
 
   const existingFile = path.join(OUTPUT_DIR, targetDate, 'external_market_indicators.json');
+  if (args.has('check-final')) {
+    const payload = existingSnapshotIsFinal(existingFile, targetDate) ? JSON.parse(fs.readFileSync(existingFile, 'utf8')) : null;
+    const primary = (payload?.indicators || []).filter(item => PRIMARY_MARKET_INDICATOR_IDS.has(item.id));
+    const complete = Boolean(payload && primary.length === PRIMARY_MARKET_INDICATOR_IDS.size &&
+      new Set(primary.map(item => item.id)).size === PRIMARY_MARKET_INDICATOR_IDS.size &&
+      primary.every(item => item.market_date === targetDate && Number.isFinite(item.close)) &&
+      (payload.errors || []).length === 0);
+    process.stdout.write(complete ? 'true' : 'false');
+    return;
+  }
+
   if (args.has('skip-existing') && existingSnapshotIsFinal(existingFile, targetDate)) {
     const existing = JSON.parse(fs.readFileSync(existingFile, 'utf8'));
     const primary = (existing.indicators || []).filter(item => PRIMARY_MARKET_INDICATOR_IDS.has(item.id));
@@ -358,6 +369,16 @@ async function main() {
     }
   }
 
+  // Scheduled/recovery workflow requests must have a durable reservation before network I/O.
+  // Local diagnostic usage is unchanged unless the guard is explicitly required.
+  if (args.has('require-request-reservation')) {
+    if (process.env.EXTERNAL_MARKET_REQUEST_ALLOWED !== 'true') {
+      writeGitHubOutput('skipped', 'true');
+      writeGitHubOutput('cooldown_skipped', 'true');
+      console.log('SKIPPED_REQUEST_GUARD: no confirmed external market request reservation for ' + targetDate);
+      return;
+    }
+  }
   const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
   const indicators = [];
   const errors = [];
