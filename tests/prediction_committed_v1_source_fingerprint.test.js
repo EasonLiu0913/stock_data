@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {fingerprintV1,fingerprintCommittedV1}=require('../scripts/prediction_v1_source_fingerprint');
+const {fingerprintV1,fingerprintCommittedV1,verifyV2Source}=require('../scripts/prediction_v1_source_fingerprint');
 const date='20261209';
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'committed-v1-'));
@@ -31,3 +31,17 @@ test('incorrect stock identity in committed source fails',t=>{const f=fixture(t)
 test('unsuccessful committed generation fails',t=>{const f=fixture(t);f.write('generation-status.txt','failed');const later=f.commit();assert.throws(()=>fingerprintCommittedV1({date,commit:later,git:f.git}),/generation not successful/);});
 test('invalid commit identity rejected before git',()=>{assert.throws(()=>fingerprintCommittedV1({date,commit:'HEAD',git:()=>{throw Error('unexpected git invocation');}}),/Invalid V1 source commit/);});
 test('unknown commit fails without modifying working tree',t=>{const f=fixture(t);assert.throws(()=>fingerprintCommittedV1({date,commit:'f'.repeat(40),git:f.git}));assert.equal(f.run('status','--porcelain'),'');assert.equal(f.run('rev-parse','HEAD'),f.initial);});
+
+function lineage(t){
+ const f=fixture(t);
+ f.run('update-ref','refs/remotes/origin/main',f.initial);
+ const manifest={v1_source_commit:f.initial,v1_source_fingerprint:f.original(),generated_reports:2};
+ return {...f,manifest,verify:(m=manifest)=>verifyV2Source({date,manifest:m,git:f.git})};
+}
+test('verified V2 lineage resolves source on origin/main',t=>{const f=lineage(t);assert.deepEqual(f.verify(),{commit:f.initial,fingerprint:f.original()});});
+test('V2 lineage remains verifiable after later enrichment',t=>{const f=lineage(t);f.write('2330.json',{stock_code:'2330',forecast_date:'2026-12-09',direction_score:3,fundamental_signal:{score:5}});const later=f.commit();f.run('update-ref','refs/remotes/origin/main',later);assert.deepEqual(f.verify().fingerprint,f.original());assert.notDeepEqual(f.verify().fingerprint,f.current());});
+test('V2 missing source commit fails closed',t=>{const f=lineage(t);assert.throws(()=>f.verify({...f.manifest,v1_source_commit:undefined}),/Missing or invalid V2 source commit/);});
+test('V2 altered source digest rejected',t=>{const f=lineage(t);assert.throws(()=>f.verify({...f.manifest,v1_source_fingerprint:{...f.original(),sha256:'0'.repeat(64)}}),/committed source fingerprint mismatch/);});
+test('V2 altered source report count rejected',t=>{const f=lineage(t);assert.throws(()=>f.verify({...f.manifest,generated_reports:3}),/source report count mismatch/);});
+test('V2 source commit not reachable on origin/main rejected',t=>{const f=lineage(t);f.write('2330.json',{stock_code:'2330',forecast_date:'2026-12-09',direction_score:6});const later=f.commit();assert.throws(()=>f.verify({...f.manifest,v1_source_commit:later,v1_source_fingerprint:f.current()}));});
+test('V2 missing source fingerprint rejected',t=>{const f=lineage(t);assert.throws(()=>f.verify({...f.manifest,v1_source_fingerprint:undefined}),/committed source fingerprint mismatch/);});
