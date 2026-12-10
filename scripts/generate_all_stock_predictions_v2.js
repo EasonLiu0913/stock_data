@@ -48,6 +48,7 @@ function parseArgs(argv) {
   const args = {};
   for (let index = 0; index < argv.length; index += 1) {
     if (argv[index] === '--date') args.date = compactDate(argv[++index]);
+    else if (argv[index] === '--require-source-fingerprint') args.requireSourceFingerprint = true;
     else if (argv[index] === '--help' || argv[index] === '-h') args.help = true;
   }
   return args;
@@ -260,6 +261,7 @@ function main() {
   if (compactDate(sourceManifest.forecast_date_compact || sourceManifest.forecast_date) !== date) {
     throw new Error('V1 manifest forecast date mismatch');
   }
+  const sourceFingerprint = args.requireSourceFingerprint ? require('./prediction_v1_source_fingerprint').fingerprintV1({date}) : null;
   const outputDir = path.join(V2_DIR, date);
 
   const stockList = readJson(STOCK_LIST, {});
@@ -275,6 +277,7 @@ function main() {
   }
 
   if (!transformed.length) throw new Error(`No valid V1 predictions for ${date}`);
+  if (sourceFingerprint && require('./prediction_v1_source_fingerprint').fingerprintV1({date}).sha256 !== sourceFingerprint.sha256) throw new Error('V1 source changed during V2 generation');
   // Validate all source scores before replacing any existing output.
   fs.rmSync(outputDir, { recursive: true, force: true });
   fs.mkdirSync(outputDir, { recursive: true });
@@ -331,6 +334,7 @@ function main() {
     available_dates: availableDates,
     total_stocks: transformed.length,
     generated_reports: transformed.length,
+    ...(sourceFingerprint ? {v1_source_fingerprint: sourceFingerprint} : {}),
     source_directory: `data_predictions/${date}`,
     output_directory: `data_predictions_v2/${date}`,
     latest_summary: `data_predictions_v2/${date}/summary-v2.json`,
