@@ -8,7 +8,7 @@ function fixture(over={}){
  const evidence=version=>({forecast_date:date,version,source_commit:commit,prediction_allowed:null,publication_verified:false});
  const git=(cmd,args)=>{
   calls.push(args);
-  const version=args.join(' ').includes('data_predictions_v2/')||args.join(' ').includes('/v2/')?'v2':'v1';
+  const version=args.join(' ').includes('data_predictions_v2/')||(/\/v2(?:\/|$)/.test(args.join(' ')))?'v2':'v1';
   switch(args[0]){
    case 'rev-parse':return args[1]==='HEAD'?head:(over.remote||head);
    case 'ls-tree':{
