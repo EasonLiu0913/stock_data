@@ -1,0 +1,38 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const os=require('node:os');
+const path=require('node:path');
+const {fingerprintV1}=require('../scripts/prediction_v1_source_fingerprint');
+const date='20261209';
+function fixture(t){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'v1-fingerprint-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,'data_predictions',date);
+ fs.mkdirSync(dir,{recursive:true});
+ const write=(name,value)=>fs.writeFileSync(path.join(dir,name),typeof value==='string'?value:JSON.stringify(value));
+ const manifest={forecast_date_compact:date,generated_reports:2,market_environment:{snapshot_hash:'a'.repeat(64)}};
+ const report=code=>({stock_code:code,forecast_date:'2026-12-09',direction_score:3});
+ write('manifest.json',manifest);write('generation-status.txt','success\n');write('prediction-data-readiness.json',{ready:true,forecast_date:date});write('2330.json',report('2330'));write('1101.json',report('1101'));
+ return {root,dir,write,manifest,report,hash:()=>fingerprintV1({date,root})};
+}
+test('stable source fingerprint and dynamic count',t=>{const f=fixture(t);const a=f.hash();assert.deepEqual(a,f.hash());assert.equal(a.report_count,2);assert.equal(a.forecast_date,date);assert.equal(a.schema_version,1);assert.match(a.sha256,/^[a-f0-9]{64}$/);});
+test('directory insertion order does not affect digest',t=>{const f=fixture(t),a=f.hash();fs.unlinkSync(path.join(f.dir,'2330.json'));fs.unlinkSync(path.join(f.dir,'1101.json'));f.write('1101.json',f.report('1101'));f.write('2330.json',f.report('2330'));assert.deepEqual(f.hash(),a);});
+test('changed individual score changes hash with unchanged environment',t=>{const f=fixture(t),a=f.hash();f.write('2330.json',{...f.report('2330'),direction_score:5});assert.notEqual(f.hash().sha256,a.sha256);});
+test('manifest change changes hash',t=>{const f=fixture(t),a=f.hash();f.write('manifest.json',{...f.manifest,methodology_version:'new'});assert.notEqual(f.hash().sha256,a.sha256);});
+test('readiness change changes hash',t=>{const f=fixture(t),a=f.hash();f.write('prediction-data-readiness.json',{ready:true,forecast_date:date,checked_at:'new'});assert.notEqual(f.hash().sha256,a.sha256);});
+test('report byte formatting change changes hash',t=>{const f=fixture(t),a=f.hash();f.write('2330.json',JSON.stringify(f.report('2330'),null,2));assert.notEqual(f.hash().sha256,a.sha256);});
+test('unrelated noninput file does not change hash',t=>{const f=fixture(t),a=f.hash();f.write('summary.json',{changed:true});assert.deepEqual(f.hash(),a);});
+test('missing report fails count check',t=>{const f=fixture(t);fs.unlinkSync(path.join(f.dir,'2330.json'));assert.throws(f.hash,/report count mismatch/);});
+test('unexpected additional report fails count check',t=>{const f=fixture(t);f.write('2303.json',f.report('2303'));assert.throws(f.hash,/report count mismatch/);});
+test('dynamic universe grows when manifest agrees',t=>{const f=fixture(t),a=f.hash();f.write('2303.json',f.report('2303'));f.write('manifest.json',{...f.manifest,generated_reports:3});assert.equal(f.hash().report_count,3);assert.notEqual(f.hash().sha256,a.sha256);});
+test('manifest date mismatch fails',t=>{const f=fixture(t);f.write('manifest.json',{...f.manifest,forecast_date_compact:'20261208'});assert.throws(f.hash,/manifest date mismatch/);});
+test('wrong stock identity fails',t=>{const f=fixture(t);f.write('2330.json',f.report('2303'));assert.throws(f.hash,/report identity mismatch/);});
+test('wrong report date fails',t=>{const f=fixture(t);f.write('2330.json',{...f.report('2330'),forecast_date:'2026-12-08'});assert.throws(f.hash,/report identity mismatch/);});
+test('invalid report JSON fails',t=>{const f=fixture(t);f.write('2330.json','{');assert.throws(f.hash);});
+test('failed generation rejected',t=>{const f=fixture(t);f.write('generation-status.txt','failed');assert.throws(f.hash,/generation not successful/);});
+test('missing readiness evidence rejected',t=>{const f=fixture(t);fs.unlinkSync(path.join(f.dir,'prediction-data-readiness.json'));assert.throws(f.hash);});
+test('symlink report rejected',t=>{const f=fixture(t);fs.unlinkSync(path.join(f.dir,'2330.json'));fs.symlinkSync('1101.json',path.join(f.dir,'2330.json'));assert.throws(f.hash,/Invalid V1 report file/);});
+test('symlink readiness evidence rejected',t=>{const f=fixture(t);fs.unlinkSync(path.join(f.dir,'prediction-data-readiness.json'));fs.symlinkSync('manifest.json',path.join(f.dir,'prediction-data-readiness.json'));assert.throws(f.hash,/Invalid V1 evidence file/);});
+test('invalid date rejected',t=>{const f=fixture(t);assert.throws(()=>fingerprintV1({date:'20260230',root:f.root}));});
