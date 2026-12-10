@@ -12,6 +12,7 @@ function fixture(over={}){
   switch(args[0]){
    case 'rev-parse':return args[1]==='HEAD'?head:(over.remote||head);
    case 'ls-tree':{
+    if(args.at(-1).startsWith('runtime/prediction-derived-revisions/'))return '';
     if(args.at(-1).startsWith('runtime/prediction-revisions/')){
      if(over.missing===version||over.commit==='')return '';
      return (over.candidates||[commit]).map(k=>args.at(-1)+'/'+k+'.json').join('\n');
