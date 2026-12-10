@@ -175,6 +175,17 @@ jobs:
             fi
           fi
 
+          # Compare against the actually completed US session, not the cron anchor.
+          if [ -s "$env_file" ] && [ "$FORECAST_TARGET_DATE" = "$(TZ=Asia/Taipei date +%Y%m%d)" ]; then
+            live_decision=$(node -e 'const fs=require("fs");const {assessLiveEnvironment}=require("./scripts/live_environment_freshness");console.log(JSON.stringify(assessLiveEnvironment({snapshot:JSON.parse(fs.readFileSync(process.argv[1])),forecastDate:process.env.FORECAST_TARGET_DATE,baseDate:process.env.FORECAST_BASE_DATE})));' "$env_file")
+            echo "Live environment freshness: $live_decision"
+            if node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.status==="US_SESSION_CHANGED"&&p.refreshAllowed?0:1)' "$live_decision"; then
+              node scripts/verify_preserved_prediction_revisions.js "$FORECAST_TARGET_DATE"
+              reusable=false
+              echo "LIVE_ENVIRONMENT_REFRESH=true" >> "$GITHUB_ENV"
+            fi
+          fi
+
           if [ "$reusable" = "true" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "V1 complete and environment hash is current; reuse $manifest"
@@ -195,26 +206,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          expected_us_date=$(node <<'NODE'
-          const { usMarketTradingDayAtOrBefore } = require('./scripts/market_environment_lib');
-          function zonedParts(date, timeZone) {
-            const parts = new Intl.DateTimeFormat('en-CA', {timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);
-            return Object.fromEntries(parts.map((part) => [part.type, part.value]));
-          }
-          function previousCalendarDate(compact) {
-            const date = new Date(Date.UTC(Number(compact.slice(0,4)),Number(compact.slice(4,6))-1,Number(compact.slice(6,8))));
-            date.setUTCDate(date.getUTCDate()-1);
-            return date.toISOString().slice(0,10).replaceAll('-','');
-          }
-          const baseDate=String(process.env.FORECAST_BASE_DATE||'');
-          if(!/^20\d{6}$/.test(baseDate)) throw new Error(`Invalid FORECAST_BASE_DATE: ${baseDate}`);
-          const now=new Date(process.env.PREDICTION_SCHEDULE_ANCHOR || Date.now()); const ny=zonedParts(now,'America/New_York'); const nyDate=`${ny.year}${ny.month}${ny.day}`;
-          const hour=Number(ny.hour), minute=Number(ny.minute); const closed=hour>16||(hour===16&&minute>=30);
-          const latestCompleted=usMarketTradingDayAtOrBefore(closed?nyDate:previousCalendarDate(nyDate));
-          const expectedFromBase=usMarketTradingDayAtOrBefore(baseDate);
-          process.stdout.write(expectedFromBase<latestCompleted?expectedFromBase:latestCompleted);
-          NODE
-          )
+          expected_us_date=$(node -e 'process.stdout.write(require("./scripts/generate_market_environment").expectedUsMarketDate(process.env.FORECAST_BASE_DATE,new Date()))')
           [[ "$expected_us_date" =~ ^20[0-9]{6}$ ]] || exit 1
           external_file="data_external_market/$expected_us_date/external_market_indicators.json"
           risk_file="data_market_risk/$expected_us_date/market_risk_snapshot.json"
@@ -251,7 +243,8 @@ jobs:
         run: |
           set -euo pipefail
           args=(--forecast-date "$FORECAST_TARGET_DATE" --base-date "$FORECAST_BASE_DATE" --strict)
-          if [ "$FORCE_ENVIRONMENT" = "true" ]; then args+=(--force); fi
+          if [ "$FORCE_ENVIRONMENT" = "true" ] || [ "${LIVE_ENVIRONMENT_REFRESH:-false}" = "true" ]; then args+=(--force); fi
+          node -e 'if(Date.now()>=Date.parse(process.env.PREDICTION_LIVE_CUTOFF))throw Error("Live environment cutoff exceeded")'
           node scripts/generate_market_environment.js "${args[@]}"
 
       - name: Verify immutable market environment snapshot
@@ -331,6 +324,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node -e 'const d=process.argv[1];const t=Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8)+"T09:00:00+08:00");if(!Number.isFinite(t)||Date.now()>=t)throw Error("Live prediction publication cutoff exceeded")' "$FORECAST_TARGET_DATE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data_normalized data_external_market data_market_risk data_market_environment data_predictions data_prediction_context data_prediction_ui public/index.html public/prediction-version-dashboard.html public/prediction-dashboard.html
@@ -339,7 +333,10 @@ jobs:
           git commit -m "$message"
           test -z "$(git status --porcelain)" || { git status --short; exit 1; }
           for attempt in 1 2 3 4 5; do
-            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            if git pull --rebase origin main; then
+            node -e 'const d=process.argv[1];const t=Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8)+"T09:00:00+08:00");if(!Number.isFinite(t)||Date.now()>=t)throw Error("Live prediction publication cutoff exceeded")' "$FORECAST_TARGET_DATE"
+              if git push origin HEAD:main; then exit 0; fi
+            fi
             git rebase --abort 2>/dev/null || true
             sleep 5
           done
@@ -508,6 +505,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node -e 'const d=process.argv[1];const t=Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8)+"T09:00:00+08:00");if(!Number.isFinite(t)||Date.now()>=t)throw Error("Live prediction publication cutoff exceeded")' "${{ steps.source.outputs.date }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data_predictions_v2 data_prediction_ui data_market_environment public/index.html public/prediction-version-dashboard.html public/prediction-dashboard.html
@@ -515,7 +513,10 @@ jobs:
           git commit -m "feat: publish ${{ steps.source.outputs.date }} V2 with shared market environment"
           test -z "$(git status --porcelain)" || { git status --short; exit 1; }
           for attempt in 1 2 3 4 5; do
-            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            if git pull --rebase origin main; then
+            node -e 'const d=process.argv[1];const t=Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6,8)+"T09:00:00+08:00");if(!Number.isFinite(t)||Date.now()>=t)throw Error("Live prediction publication cutoff exceeded")' "${{ steps.source.outputs.date }}"
+              if git push origin HEAD:main; then exit 0; fi
+            fi
             git rebase --abort 2>/dev/null || true
             sleep 5
           done
