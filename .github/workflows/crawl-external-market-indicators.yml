@@ -131,23 +131,43 @@ jobs:
           echo "Current New York time: $(TZ='America/New_York' date '+%Y-%m-%d %H:%M:%S %Z')"
           echo "The crawler will run regardless of market phase; provisional/intraday data is persisted and refreshed later."
 
-      - name: Crawl external market indicators
+      - name: Reserve external market network request window
         if: steps.target.outputs.run == 'true'
+        id: request_guard
+        shell: bash
+        env:
+          TARGET_DATE: ${{ steps.target.outputs.target_date }}
+          FORCE_OVERWRITE: ${{ steps.target.outputs.force }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          git reset --hard origin/main
+          if [ "$FORCE_OVERWRITE" != "true" ] && [ "$(node scripts/crawl_external_market_indicators.js --date "$TARGET_DATE" --check-final)" = "true" ]; then
+            echo "allowed=true" >> "$GITHUB_OUTPUT"
+            echo "status=ALREADY_FINAL" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/external_market_request_guard.js "$TARGET_DATE"
+          fi
+
+      - name: Crawl external market indicators
+        if: steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true'
         id: crawl
         shell: bash
         env:
           TARGET_DATE: ${{ steps.target.outputs.target_date }}
           FORCE_OVERWRITE: ${{ steps.target.outputs.force }}
+          EXTERNAL_MARKET_REQUEST_ALLOWED: ${{ steps.request_guard.outputs.status == 'RESERVED' }}
         run: |
           set -euo pipefail
-          args=(--date "$TARGET_DATE")
+          args=(--date "$TARGET_DATE" --require-request-reservation)
           if [ "$FORCE_OVERWRITE" != "true" ]; then
             args+=(--skip-existing)
           fi
           node scripts/crawl_external_market_indicators.js "${args[@]}"
 
       - name: Validate five primary indicators, market date and finality
-        if: steps.target.outputs.run == 'true'
+        if: steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true'
         id: validate
         shell: bash
         env:
@@ -160,7 +180,7 @@ jobs:
             --file "$OUTPUT_FILE"
 
       - name: Report provisional snapshot
-        if: steps.target.outputs.run == 'true' && steps.validate.outputs.ready != 'true'
+        if: steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true' && steps.validate.outputs.ready != 'true'
         shell: bash
         run: |
           echo "External-market snapshot saved but is not final yet."
@@ -174,7 +194,7 @@ jobs:
 
       - name: Generate market risk snapshot if needed
         id: risk
-        if: steps.target.outputs.run == 'true' && steps.validate.outputs.ready == 'true'
+        if: steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true' && steps.validate.outputs.ready == 'true'
         shell: bash
         env:
           MARKET_DATE: ${{ steps.validate.outputs.actual_date }}
@@ -191,11 +211,11 @@ jobs:
           echo "skipped=false" >> "$GITHUB_OUTPUT"
 
       - name: Generate relevant files.json if needed
-        if: steps.target.outputs.run == 'true' && (steps.crawl.outputs.skipped != 'true' || steps.risk.outputs.skipped != 'true')
+        if: steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true' && (steps.crawl.outputs.skipped != 'true' || steps.risk.outputs.skipped != 'true')
         run: node scripts/generate_file_lists.js --only data_external_market,data_market_risk
 
       - name: Run external market and market environment tests
-        if: steps.target.outputs.run == 'true'
+        if: steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true'
         run: node --test tests/external_market_snapshot_status.test.js tests/market_environment.test.js
 
       - name: Write crawl summary
@@ -204,6 +224,7 @@ jobs:
         run: |
           {
             echo "## External Market Crawl"
+            echo "- Request guard: ${{ steps.request_guard.outputs.status || 'NOT_RUN' }}"
             echo ""
             echo "- Target market date: \`${{ steps.target.outputs.target_date }}\`"
             echo "- Resolution source: \`${{ steps.target.outputs.resolution_source }}\`"
@@ -220,7 +241,7 @@ jobs:
 
       - name: Snapshot validated external market artifact outside worktree
         id: snapshot
-        if: success() && steps.target.outputs.run == 'true'
+        if: success() && steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true'
         shell: bash
         env:
           OUTPUT_FILE: ${{ steps.crawl.outputs.output_file }}
@@ -237,7 +258,7 @@ jobs:
           echo "Preserved validated external-market artifact outside the repository worktree: $SNAPSHOT_FILE"
 
       - name: Commit and race-safe push changes
-        if: success() && steps.target.outputs.run == 'true'
+        if: success() && steps.target.outputs.run == 'true' && steps.request_guard.outputs.allowed == 'true'
         shell: bash
         env:
           TARGET_DATE: ${{ steps.target.outputs.target_date }}
