@@ -87,7 +87,24 @@ function updatePayload(payload, night, latest) {
   };
 }
 
+// V2 is an experimental aggregate, not a V1 dashboard summary.
+// Keep the original V2 artifact immutable until a separately verified
+// derived-data contract and consumer exist.
+function inspectV2Summary(summary, date) {
+  if (!summary) return { skipped: true, reason: 'missing_v2_summary' };
+  if (compactDate(summary.forecast_date) !== date ||
+      !Number.isInteger(summary.total_predictions) || summary.total_predictions <= 0) {
+    return { skipped: true, reason: 'invalid_v2_summary' };
+  }
+  return { skipped: true, reason: 'v2_dashboard_enrichment_not_supported',
+    total_predictions: summary.total_predictions, original_preserved: true };
+}
+
 function applyToRoot(date, rootDir, latest, night) {
+  if (rootDir === 'data_predictions_v2') {
+    const summary = readJson(path.join(ROOT, rootDir, date, 'summary-v2.json'), null);
+    return { root_dir: rootDir, ...inspectV2Summary(summary, date) };
+  }
   const summaryFile = path.join(ROOT, rootDir, date, 'summary.json');
   const summary = readJson(summaryFile, null);
   if (!summary) return { root_dir: rootDir, skipped: true, reason: 'missing_summary' };
@@ -152,6 +169,7 @@ module.exports = {
   compactDate,
   nightCondition,
   updatePayload,
+  inspectV2Summary,
   applyPredictionContextToReadiness,
   main,
 };
