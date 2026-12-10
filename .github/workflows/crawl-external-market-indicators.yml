@@ -160,7 +160,8 @@ jobs:
           EXTERNAL_MARKET_REQUEST_ALLOWED: ${{ steps.request_guard.outputs.status == 'RESERVED' }}
         run: |
           set -euo pipefail
-          args=(--date "$TARGET_DATE" --require-request-reservation)
+          args=(--date "$TARGET_DATE")
+          args+=(--require-request-reservation)
           if [ "$FORCE_OVERWRITE" != "true" ]; then
             args+=(--skip-existing)
           fi
