@@ -262,6 +262,18 @@ function main() {
     throw new Error('V1 manifest forecast date mismatch');
   }
   const sourceFingerprint = args.requireSourceFingerprint ? require('./prediction_v1_source_fingerprint').fingerprintV1({date}) : null;
+  let sourceCommit = null;
+  if (sourceFingerprint) {
+    const {execFileSync} = require('node:child_process');
+    const git = args => execFileSync('git', args, {cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024}).trim();
+    sourceCommit = git(['rev-parse', 'HEAD']);
+    if (!/^[a-f0-9]{40}$/.test(sourceCommit)) throw new Error('Invalid V1 source commit');
+    git(['merge-base', '--is-ancestor', sourceCommit, 'origin/main']);
+    const sourcePrefix = 'data_predictions/' + date;
+    if (git(['status', '--porcelain', '--untracked-files=all', '--', sourcePrefix])) throw new Error('V1 source must be committed before V2 generation');
+    const committed = require('./prediction_v1_source_fingerprint').fingerprintCommittedV1({date,commit:sourceCommit});
+    require('node:assert/strict').deepEqual(committed, sourceFingerprint, 'Committed V1 source fingerprint mismatch');
+  }
   const outputDir = path.join(V2_DIR, date);
 
   const stockList = readJson(STOCK_LIST, {});
@@ -334,7 +346,7 @@ function main() {
     available_dates: availableDates,
     total_stocks: transformed.length,
     generated_reports: transformed.length,
-    ...(sourceFingerprint ? {v1_source_fingerprint: sourceFingerprint} : {}),
+    ...(sourceFingerprint ? {v1_source_fingerprint: sourceFingerprint, v1_source_commit: sourceCommit} : {}),
     source_directory: `data_predictions/${date}`,
     output_directory: `data_predictions_v2/${date}`,
     latest_summary: `data_predictions_v2/${date}/summary-v2.json`,
