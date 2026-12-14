@@ -39,7 +39,7 @@ async function main(){
  const store=createStore({repository:process.env.GITHUB_REPOSITORY,token:process.env.GITHUB_TOKEN,api:process.env.GITHUB_API_URL});
  const result=await runSourceRound({targetDate,runId:process.env.GITHUB_RUN_ID+':'+process.env.GITHUB_RUN_ATTEMPT,store,
   probe:()=>execute('detect_latest_sma_date.js',[],true),
-  crawl:date=>execute('crawl_sma_data.js',['--date',date])});
+  crawl:date=>{process.env.SMA_PERSIST_CHECKPOINT='1';return execute('crawl_sma_data.js',['--date',date]);}});
  console.log(JSON.stringify(result));
 }
 if(require.main===module)main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});

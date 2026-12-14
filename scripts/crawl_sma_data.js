@@ -209,6 +209,23 @@ const MAX_CONCURRENCY = 5; // 最大並發數
  let successCount = 0;
  let failCount = 0;
  const failedStocks = [];
+ let checkpointCount=0;
+ const atomicWrite=(file,data)=>{
+  const tmp=file+'.tmp';
+  fs.writeFileSync(tmp,JSON.stringify(data,null,2),'utf8');
+  fs.renameSync(tmp,file);
+ };
+ const saveCheckpoint=()=>{
+  if(Object.keys(result).length) atomicWrite(outputFilePath,result);
+  const failures=new Map(failedStocks.map(x=>[x.stock,x]));
+  const missing=stockNumbers.filter(stock=>!validRow(result[stock]?.[targetDateKey])).map(stock=>failures.get(stock)||{stock,error:'Pending checkpoint'});
+  if(missing.length) atomicWrite(failedListFile,missing);
+  else if(fs.existsSync(failedListFile)) fs.unlinkSync(failedListFile);
+  if(process.env.SMA_PERSIST_CHECKPOINT==='1'){
+   const p=require('node:child_process').spawnSync('bash',[path.join(__dirname,'persist_sma_main_checkpoint.sh'),targetDateStr],{stdio:'inherit'});
+   if(p.error||p.status!==0)throw p.error||Error('Remote SMA checkpoint failed: '+p.status);
+  }
+ };
  const queue = [...stockNumbersToProcess];
  const total = stockNumbersToProcess.length;
  let processedCount = 0;
@@ -485,14 +502,15 @@ const MAX_CONCURRENCY = 5; // 最大並發數
     const stockNumber = queue.shift();
     if (stockNumber) {
      await processStock(page, stockNumber);
+     if(++checkpointCount%100===0) saveCheckpoint();
     }
    }
    await page.close();
   })());
  }
 
- await Promise.all(workers);
- await browser.close();
+ try { await Promise.all(workers); } finally { await browser.close(); }
+ saveCheckpoint();
 
  // 輸出統計資訊
  console.log('\n\n=== 處理完成 ===');

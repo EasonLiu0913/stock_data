@@ -183,8 +183,8 @@ jobs:
           fi
           after=$(node scripts/sma_incremental_plan.js "$target_date")
           echo "SMA post-crawl plan: $after"
-          valid=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).valid))' "$after")
-          if [ "$valid" -ge 100 ]; then
+          remaining=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pending.length))' "$after")
+          if [ "$remaining" -eq 0 ]; then
             echo "downstream_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "downstream_ready=false" >> "$GITHUB_OUTPUT"
