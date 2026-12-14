@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const {evaluateMarginQuality}=require('./twse_margin_quality_gate');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const OUTPUT_DIR = path.join(ROOT_DIR, 'data_twse_margin_maintenance');
@@ -241,7 +242,10 @@ async function main() {
     // A missing price on an included financed position makes the full ratio unknown.
     // Keep the observed subtotal for diagnostics, never publish it as a full valuation.
     const unresolvedIncludedPrices = records.filter(record => record.marginBalanceLots > 0 && record.valuationPrice === null && !excludedCodes.has(record.code));
-    const maintenanceRatio = financingAmount > 0 && unresolvedIncludedPrices.length === 0 ? numerator / financingAmount * 100 : null;
+    const market = JSON.parse(fs.readFileSync(path.join(ROOT_DIR,'data_twse_mi_index',date+'_twse_mi_index.json'),'utf8'));
+    const quality = evaluateMarginQuality({date,market,records,excludedCodes,financingAmount,numerator});
+    // Keep the exact ratio null until every included position is valued.
+    const maintenanceRatio = quality.valuationStatus === 'COMPLETE' ? quality.observedRatioLowerBound : null;
     const missingPrices = records
         .filter(record => record.marginBalanceLots > 0 && record.valuationPrice === null)
         .map(record => ({ code: record.code, name: record.name, marginBalanceLots: record.marginBalanceLots }));
@@ -254,6 +258,7 @@ async function main() {
         maintenanceRatio,
         numerator: unresolvedIncludedPrices.length ? null : numerator,
         observedNumeratorSubtotal: numerator,
+        usableMaintenanceRatio: quality.valuationStatus === 'PARTIAL' ? null : quality.observedRatioLowerBound,
         denominator: financingAmount,
         baseline: {
             stockMarketValue: baselineMarketValue,
@@ -264,7 +269,7 @@ async function main() {
             ky
         },
         valuationEvidence: records.filter(record => record.close === null && record.marginBalanceLots > 0).map(({code, close, valuationPrice, valuationMethod, valuationSourceDate, valuationSource, statusEvidence}) => ({code, close, valuationPrice, valuationMethod, valuationSourceDate, valuationSource, statusEvidence})),
-        dataQuality: { missingPrices, unresolvedIncludedPriceCount: unresolvedIncludedPrices.length, valuationStatus: maintenanceRatio === null ? 'PARTIAL' : 'COMPLETE' },
+        dataQuality: { missingPrices, ...quality },
         sources: {
             marginSummary: marginSummaryUrl,
             stockMargin: stockMarginUrl,
