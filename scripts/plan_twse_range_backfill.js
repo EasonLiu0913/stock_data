@@ -14,6 +14,7 @@ const {
   readJson
 } = require('./lib/range_backfill');
 
+const {validRow}=require('./sma_incremental_plan');
 const ASSERTION_CODES = ['1101', '1102', '3231'];
 
 function rocDateToCompact(value) {
@@ -48,7 +49,7 @@ function validateTwt49u(file, date) {
   return errors;
 }
 
-function validateSmaDaily(file, date, minimumRecords = 100) {
+function validateSmaDaily(file, date, minimumRecords = 100, codes = null) {
   if (!fs.existsSync(file) || fs.statSync(file).size === 0) return ['missing or empty file'];
   let payload;
   try { payload = readJson(file); } catch (error) { return [`invalid JSON: ${error.message}`]; }
@@ -58,14 +59,15 @@ function validateSmaDaily(file, date, minimumRecords = 100) {
   if (entries.length < minimumRecords) errors.push(`stock count too low: ${entries.length}`);
   for (const code of ASSERTION_CODES) if (!payload[code]) errors.push(`reference stock missing: ${code}`);
   const dateKey = compactToSlash(date);
-  for (const [code, stock] of entries.slice(0, 100)) {
+  if(codes){const missing=codes.filter(code=>!validRow(payload[code]?.[dateKey]));if(missing.length)errors.push(`unresolved universe: ${missing.length}; ${missing.slice(0,20).join(',')}`);}
+  for (const [code, stock] of entries) {
     const point = stock?.[dateKey];
     if (!point || typeof point !== 'object') {
       errors.push(`${code}: date key ${dateKey} missing`);
       break;
     }
-    for (const field of ['Price', 'Open', 'High', 'Low', 'Volume', 'SMA5', 'SMA20']) {
-      if (point[field] === null || point[field] === undefined || point[field] === '') {
+    for (const field of ['Price', 'Open', 'High', 'Low', 'Volume', 'SMA5']) {
+      if (point[field] == null || !/^\d+(?:\.\d+)?$/.test(String(point[field])) || (field==='Price' && Number(point[field])<=0)) {
         errors.push(`${code}: ${field} missing`);
         break;
       }
@@ -77,12 +79,10 @@ function validateSmaDaily(file, date, minimumRecords = 100) {
 
 function readStockCodes(csvFile = path.join(ROOT, 'data_twse', 'twse_industry.csv')) {
   const lines = fs.readFileSync(csvFile, 'utf8').trim().split(/\r?\n/);
-  return lines.slice(1)
-    .map((line) => String(line.split(',')[0] || '').trim())
-    .filter(Boolean);
+  return require('./sma_incremental_plan').stockCodes(lines.join('\n'));
 }
 
-function inspectSmaHistory(codes, dates, historyDir = path.join(ROOT, 'data_history_sma')) {
+function inspectSmaHistory(codes, dates, historyDir = path.join(ROOT, 'data_history_sma'), daily = {}) {
   const coverage = Object.fromEntries(dates.map((date) => [date, 0]));
   const missingIndexes = [];
   for (const [index, code] of codes.entries()) {
@@ -91,8 +91,7 @@ function inspectSmaHistory(codes, dates, historyDir = path.join(ROOT, 'data_hist
     let completeForRange = true;
     for (const date of dates) {
       const point = history?.[compactToSlash(date)];
-      if (point && ['price', 'open', 'high', 'low', 'volume', 'sma5', 'sma20']
-        .every((field) => point[field] !== null && point[field] !== undefined && point[field] !== '')) {
+      if (validRow(daily[date]?.[code]?.[compactToSlash(date)]) || (point && validRow({Price:point.price,Open:point.open,High:point.high,Low:point.low,Volume:point.volume,SMA5:point.sma5}))) {
         coverage[date] += 1;
       } else completeForRange = false;
     }
@@ -158,16 +157,19 @@ function buildPlan(options) {
 
   if (dataset !== 'sma') throw new Error(`Unsupported TWSE dataset: ${dataset}`);
   const minimumRecords = Number(options.minimumRecords || 100);
+  const codes = options.codes || readStockCodes(options.csvFile);
+  if(!codes.length)throw Error('Empty SMA universe');
+  const daily={};
   for (const date of dates) {
     const file = path.join(options.outputDir || path.join(ROOT, 'data_fubon'), `fubon_${date}_sma.json`);
-    const errors = force ? ['forced'] : validateSmaDaily(file, date, minimumRecords);
+    daily[date]=readJson(file,{});
+    const errors = force ? ['forced'] : validateSmaDaily(file, date, minimumRecords, codes);
     if (errors.length) invalid.push({ date, errors }); else valid.push(date);
   }
   const pendingDates = invalid.map((item) => item.date);
-  const codes = options.codes || readStockCodes(options.csvFile);
-  const history = inspectSmaHistory(codes, pendingDates, options.historyDir);
-  const reconstructableDates = pendingDates.filter((date) => history.coverage[date] >= minimumRecords);
-  const datesNeedingCrawl = pendingDates.filter((date) => history.coverage[date] < minimumRecords);
+  const history = inspectSmaHistory(codes, pendingDates, options.historyDir,daily);
+  const reconstructableDates = pendingDates.filter((date) => history.coverage[date] === codes.length);
+  const datesNeedingCrawl = pendingDates.filter((date) => history.coverage[date] < codes.length);
   const missingIndexes = datesNeedingCrawl.length ? history.missingIndexes : [];
   const matrix = stockBatchMatrix(codes, missingIndexes, options.stockBatchSize || 100, start, end);
   return {

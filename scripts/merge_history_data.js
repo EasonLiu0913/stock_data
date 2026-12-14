@@ -13,6 +13,7 @@ const {
   writeJsonAtomic
 } = require('./lib/range_backfill');
 
+const {validRow}=require('./sma_incremental_plan');
 const INSTITUTIONAL_DIR = path.join(ROOT, 'data_institutional');
 const SMA_DIR = path.join(ROOT, 'data_history_sma');
 const OUTPUT_DIR = path.join(ROOT, 'data_fubon');
@@ -130,9 +131,15 @@ function mergeRange(options = {}) {
 
   for (const date of dates) {
     const sma = buildDailySma(stockMap, smaCache, date);
-    const smaCount = Object.keys(sma).length;
     const smaFile = path.join(outputDir, `fubon_${date}_sma.json`);
-    if (smaCount > 0) writeJsonAtomic(smaFile, sma);
+    const key=compactToSlash(date);
+    const existing=readJson(smaFile,{});
+    const merged={...existing};
+    for(const [code,row] of Object.entries(sma)){
+      if(!validRow(existing[code]?.[key]) && validRow(row[key])) merged[code]={...existing[code],...row};
+    }
+    const smaCount=Object.values(merged).filter(row=>validRow(row?.[key])).length;
+    if(smaCount>0)writeJsonAtomic(smaFile,merged);
 
     let institutionalCount = 0;
     let institutionalFile = null;

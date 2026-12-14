@@ -42,3 +42,5 @@ test('SMA can rebuild missing daily files from per-stock history without crawlin
   assert.equal(plan.rebuild_only, true);
   assert.equal(plan.stock_batch_count, 0);
 });
+
+test('partial history above minimum remains pending and schedules missing stocks',()=>{const dailyDir=temp(),historyDir=temp();fs.writeFileSync(path.join(historyDir,'1101.json'),JSON.stringify({'2025/12/24':{price:1,open:1,high:1,low:1,volume:1,sma5:1}}));const p=buildPlan({dataset:'sma',start:'20251224',end:'20251224',calendar,outputDir:dailyDir,historyDir,codes:['1101','1102'],minimumRecords:1,stockBatchSize:1});assert.equal(p.rebuild_only,false);assert.equal(p.stock_batch_count,1);assert.equal(p.matrix.include[0].first_stock_code,'1102');});
