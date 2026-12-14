@@ -85,7 +85,7 @@ jobs:
           node scripts/sma_incremental_plan.js --self-test
           node --check scripts/crawl_sma_data.js
           node --check scripts/retry_sma_failed.js
-          node --test tests/sma_main_schedule_v3.test.js tests/sma_main_request_state.test.js tests/run_sma_main_source_round.test.js
+          node --test tests/sma_main_schedule_v3.test.js tests/sma_main_request_state.test.js tests/run_sma_main_source_round.test.js tests/sma_quality_gate.test.js
 
       - name: Resolve target date and run SMA crawler
         id: crawl
@@ -150,6 +150,12 @@ jobs:
           pending=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pending.length))' "$plan")
           failed_file="data_fubon/fubon_${target_date}_sma_failedList.json"
           if [ "$pending" -eq 0 ]; then
+            if ! node -e 'process.exit(JSON.parse(process.argv[1]).quality.pass===true?0:1)' "$plan"; then
+              echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "skip_reason=quality_gate_blocked" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
             echo "available_sma_date=$target_date" >> "$GITHUB_OUTPUT"
             if [ -f "$failed_file" ]; then
@@ -180,12 +186,16 @@ jobs:
           if [ "$ready" != "true" ]; then
             echo "skip_reason=$skip_reason" >> "$GITHUB_OUTPUT"
             echo "::notice::SMA source round skipped: $skip_reason"
+            if node -e 'process.exit(JSON.parse(process.argv[1]).quality.pass===true?0:1)' "$plan" && { [ ! -s "data_daily_gain_over_5/${target_date}.json" ] || [ ! -s "data_daily_gain_over_5/market-summary/${target_date}.json" ]; }; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              echo "downstream_ready=true" >> "$GITHUB_OUTPUT"
+              echo "available_sma_date=$target_date" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           after=$(node scripts/sma_incremental_plan.js "$target_date")
           echo "SMA post-crawl plan: $after"
-          remaining=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).pending.length))' "$after")
-          if [ "$remaining" -eq 0 ]; then
+          if node -e 'process.exit(JSON.parse(process.argv[1]).quality.pass===true?0:1)' "$after"; then
             echo "downstream_ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "downstream_ready=false" >> "$GITHUB_OUTPUT"

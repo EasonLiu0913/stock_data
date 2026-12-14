@@ -23,7 +23,7 @@ function read(root,date) {
   const codes=stockCodes(fs.readFileSync(path.join(root,'data_twse/twse_industry.csv'),'utf8'));
   const data=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{};
   const failed=fs.existsSync(failedFile)?JSON.parse(fs.readFileSync(failedFile,'utf8')):[];
-  return {...plan(codes,data,failed,date),file_exists:fs.existsSync(file),failed_file_exists:fs.existsSync(failedFile)};
+  return {...plan(codes,data,failed,date),quality:require('./sma_quality_gate').readGate(root,date,codes,data),file_exists:fs.existsSync(file),failed_file_exists:fs.existsSync(failedFile)};
 }
 module.exports={validRow,stockCodes,plan,read};
 if(require.main===module) {
