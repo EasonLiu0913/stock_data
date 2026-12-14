@@ -167,6 +167,7 @@ jobs:
             exit 0
           fi
 
+          echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
           round_json=$(node scripts/run_sma_main_source_round.js "$target_date")
           available_sma_date=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).availableDate)' "$round_json")
           ready=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).ready))' "$round_json")
@@ -248,6 +249,16 @@ jobs:
 
           echo "Failed to push SMA data after 5 attempts."
           exit 1
+      - name: Preserve failed SMA checkpoint artifact
+        if: failure() && steps.crawl.outputs.target_date != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sma-checkpoint-${{ steps.crawl.outputs.target_date }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            data_fubon/fubon_${{ steps.crawl.outputs.target_date }}_sma.json
+            data_fubon/fubon_${{ steps.crawl.outputs.target_date }}_sma_failedList.json
+          if-no-files-found: warn
+          retention-days: 7
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
