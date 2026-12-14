@@ -47,18 +47,36 @@ function finish({state,runId,targetDate,status,now}){
  if(!['SUCCESS','FAILED'].includes(status)||t<time(s.lastAttemptAt))throw Error('Invalid completion');
  return validate({...s,status,nextAllowedAt:stamp(Math.max(time(s.nextAllowedAt),t+HOUR))});
 }
-function createStore({repository,token,api='https://api.github.com',fetcher=fetch}){
+function createStore({repository,token,api='https://api.github.com',fetcher=fetch,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
  if(!/^[\w.-]+\/[\w.-]+$/.test(repository||'')||!token)throw Error('Missing repository credentials');
- const url=api+'/repos/'+repository+'/contents/'+FILE;
+ const root=api+'/repos/'+repository, url=root+'/contents/'+FILE;
  const headers={Authorization:'Bearer '+token,Accept:'application/vnd.github+json','Content-Type':'application/json','X-GitHub-Api-Version':'2022-11-28'};
- async function request(method,body){return fetcher(url+(method==='GET'?'?ref=main':''),{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000),redirect:'error'});}
+ const transient=c=>[429,500,502,503,504].includes(c);
+ async function pause(i,r){const raw=r?.headers?.get('retry-after');const delay=raw?(/^\d+$/.test(raw)?Number(raw)*1000:Math.max(0,Date.parse(raw)-Date.now())):1000*2**i;if(!Number.isFinite(delay)||delay>60000)throw Error('Retry-After exceeds bounded retry budget');await sleep(delay);}
+ async function request(method,where,body){return fetcher(where,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000),redirect:'error'});}
+ async function get(where,label){for(let i=0;i<3;i++){let r;try{r=await request('GET',where);}catch(e){if(i===2)throw e;await pause(i);continue;}if(r.ok)return r.json();if(!transient(r.status)||i===2)throw Error(label+' HTTP '+r.status);await pause(i,r);}}
+ const same=(a,b)=>require('node:util').isDeepStrictEqual(a,b);
+ async function read(){const p=await get(url+'?ref=main','SMA state read');if(!/^[a-f0-9]{40}$/.test(p.sha||'')||p.encoding!=='base64'||typeof p.content!=='string')throw Error('Invalid state response');return {sha:p.sha,state:validate(JSON.parse(Buffer.from(p.content,'base64').toString('utf8')))};}
  return {
- async read(){const r=await request('GET');if(!r.ok)throw Error('SMA state read HTTP '+r.status);const p=await r.json();if(!/^[a-f0-9]{40}$/.test(p.sha||'')||p.encoding!=='base64'||typeof p.content!=='string')throw Error('Invalid state response');return {sha:p.sha,state:validate(JSON.parse(Buffer.from(p.content,'base64').toString('utf8')))};},
- async write(sha,state){const r=await request('PUT',{branch:'main',sha,message:'chore: persist SMA main guard',content:Buffer.from(JSON.stringify(validate(state),null,2)+'\n').toString('base64')});if(!r.ok)throw Error('SMA state write HTTP '+r.status);const p=await r.json();if(!/^[a-f0-9]{40}$/.test(p.commit?.sha||''))throw Error('Unconfirmed state commit');return p.commit.sha;}
+ read,
+ async ownerCompletion(id){const m=/^(\d+):(\d+)$/.exec(id);if(!m)return null;const p=await get(root+'/actions/runs/'+m[1],'SMA owner run');if(String(p.id)!==m[1]||String(p.run_attempt)!==m[2]||p.status!=='completed'||!['failure','cancelled','success','timed_out'].includes(p.conclusion)||p.path!=='.github/workflows/crawl-sma.yml')return null;const t=Date.parse(p.updated_at);return Number.isFinite(t)?t:null;},
+ async write(sha,state){const desired=validate(state);const body={branch:'main',sha,message:'chore: persist SMA main guard',content:Buffer.from(JSON.stringify(desired,null,2)+'\n').toString('base64')};
+ for(let i=0;i<3;i++){let r,err;try{r=await request('PUT',url,body);if(r.ok){const p=await r.json();if(/^[a-f0-9]{40}$/.test(p.commit?.sha||''))return p.commit.sha;err=Error('Unconfirmed state commit');}else{err=Error('SMA state write HTTP '+r.status);if(!transient(r.status)&&![409,422].includes(r.status))throw err;}}catch(e){if(r&&!r.ok&&!transient(r.status)&&![409,422].includes(r.status))throw e;err=e;}
+ const observed=await read();if(same(observed.state,desired)){console.log('SMA state write reconciled: '+observed.sha);return null;}if(observed.sha!==sha)throw Error('SMA state CAS conflict');if(r&&[409,422].includes(r.status))throw err;if(i===2)throw err;await pause(i,r);
+ }}
  };
 }
 async function transition({store,action,targetDate,runId,status,now=Date.now()}){
- const current=await store.read();
+ let current=await store.read();
+ if(action==='reserve'&&current.state.status==='RESERVED'&&current.state.lastRunId!==runId&&typeof store.ownerCompletion==='function'){
+  const completed=await store.ownerCompletion(current.state.lastRunId);
+  if(completed!==null&&completed>=time(current.state.lastAttemptAt)&&completed+HOUR<=time(now)&&time(current.state.nextAllowedAt)<=time(now)){
+   const recovered=finish({state:current.state,runId:current.state.lastRunId,targetDate:current.state.targetDate,status:'FAILED',now:completed});
+   await store.write(current.sha,recovered);
+   current=await store.read();
+   if(!require('node:util').isDeepStrictEqual(current.state,recovered))throw Error('SMA recovery state changed');
+  }
+ }
  if(action==='reserve'){const r=reserve({state:current.state,targetDate,runId,now});if(!r.allowed)return {allowed:false,reason:r.reason};return {allowed:true,reason:r.reason,commit:await store.write(current.sha,r.state)};}
  if(action==='promote'){const next=promote({state:current.state,targetDate,runId,now});return {phase:next.phase,commit:await store.write(current.sha,next)};}
  if(action!=='finish')throw Error('Invalid action');
