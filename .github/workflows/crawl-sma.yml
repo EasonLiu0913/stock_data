@@ -261,7 +261,7 @@ jobs:
           exit 1
       - name: Preserve failed SMA checkpoint artifact
         if: failure() && steps.crawl.outputs.target_date != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sma-checkpoint-${{ steps.crawl.outputs.target_date }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
