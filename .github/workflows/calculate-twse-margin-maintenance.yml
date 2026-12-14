@@ -113,7 +113,7 @@ jobs:
           echo "target_date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "output_file=$OUTPUT_FILE" >> "$GITHUB_OUTPUT"
 
-          if [ -f "$OUTPUT_FILE" ] && node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(p.date!==process.argv[2]||p.valuationPolicyVersion!=="article54-evidence-v1"||p.dataQuality?.valuationStatus!=="COMPLETE"||!Number.isFinite(p.maintenanceRatio)||!Number.isFinite(p.denominator)||p.denominator<=0||!Array.isArray(p.dataQuality?.missingPrices)||p.dataQuality.missingPrices.length) process.exit(1);' "$OUTPUT_FILE" "$TARGET_DATE"; then
+          if [ -f "$OUTPUT_FILE" ] && node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(p.date!==process.argv[2]||p.valuationPolicyVersion!=="article54-evidence-v1"||!((p.dataQuality?.valuationStatus==="COMPLETE"&&Number.isFinite(p.maintenanceRatio))||(p.dataQuality?.valuationStatus==="ACCEPTABLE_PARTIAL"&&p.dataQuality?.ratioKind==="LOWER_BOUND"&&p.dataQuality?.rankingVerified===true&&p.dataQuality?.coverage>=0.95&&p.dataQuality?.importantCoverage>=0.98&&Array.isArray(p.dataQuality?.coreMissing)&&p.dataQuality.coreMissing.length===0&&Number.isFinite(p.usableMaintenanceRatio)))||!Number.isFinite(p.denominator)||p.denominator<=0||!Array.isArray(p.dataQuality?.missingPrices)) process.exit(1);' "$OUTPUT_FILE" "$TARGET_DATE"; then
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             echo "Result already exists: $OUTPUT_FILE"
             exit 0
@@ -145,7 +145,7 @@ jobs:
         if: steps.check.outputs.should_run == 'true'
         run: |
           node --check scripts/calculate_twse_margin_maintenance.js
-          node --test tests/twse_margin_valuation.test.js
+          node --test tests/twse_margin_valuation.test.js tests/twse_important_stocks.test.js tests/twse_margin_quality_gate.test.js
       - name: Calculate TWSE margin maintenance ratio
         if: steps.check.outputs.should_run == 'true'
         run: |
@@ -176,7 +176,7 @@ jobs:
         env:
           OUTPUT_FILE: ${{ steps.check.outputs.output_file }}
         run: |
-          node -e 'const p=require("./"+process.env.OUTPUT_FILE); if(p.dataQuality?.valuationStatus!=="COMPLETE" || !Number.isFinite(p.maintenanceRatio)) {console.error("PARTIAL: unresolved valuation; see committed diagnostics");process.exit(1)}'
+          node -e 'const p=require("./"+process.env.OUTPUT_FILE); if(!((p.dataQuality?.valuationStatus==="COMPLETE"&&Number.isFinite(p.maintenanceRatio))||(p.dataQuality?.valuationStatus==="ACCEPTABLE_PARTIAL"&&p.dataQuality?.ratioKind==="LOWER_BOUND"&&p.dataQuality?.rankingVerified===true&&p.dataQuality?.coverage>=0.95&&p.dataQuality?.importantCoverage>=0.98&&Array.isArray(p.dataQuality?.coreMissing)&&p.dataQuality.coreMissing.length===0&&Number.isFinite(p.usableMaintenanceRatio)))||!Number.isFinite(p.denominator)||p.denominator<=0||!Array.isArray(p.dataQuality?.missingPrices)) {console.error("PARTIAL: quality gate rejected valuation; see committed diagnostics");process.exit(1)}'
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
