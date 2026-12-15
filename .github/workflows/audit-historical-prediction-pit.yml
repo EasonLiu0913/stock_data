@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       forecast_date:
-        description: '歷史預測交易日 YYYYMMDD'
+        description: '延遲或歷史預測交易日 YYYYMMDD（唯讀稽核）'
         required: true
         type: string
 permissions:
@@ -23,6 +23,8 @@ jobs:
       - name: Validate scripts and run focused regression tests
         run: |
           node --check scripts/plan_historical_prediction_pit.js
+          node --check scripts/audit_delayed_prediction_inputs.js
+          node --test tests/preopen_early_readiness.test.js tests/prediction_execution_policy.test.js
           node --check scripts/generate_all_stock_predictions.js
           node --check scripts/generate_all_stock_predictions_v2.js
           node --test tests/market_environment.test.js tests/prediction_dashboard_backfill.test.js
@@ -32,7 +34,7 @@ jobs:
           FORECAST_DATE: ${{ inputs.forecast_date }}
         run: |
           set -euo pipefail
-          node scripts/plan_historical_prediction_pit.js "$FORECAST_DATE" > "$RUNNER_TEMP/pit-inventory.json"
+          node scripts/audit_delayed_prediction_inputs.js "$FORECAST_DATE" > "$RUNNER_TEMP/pit-inventory.json"
           cat "$RUNNER_TEMP/pit-inventory.json"
           node -e 'const p=require(process.argv[1]);const fs=require("fs");fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,["## Historical prediction PIT inventory","- Forecast: "+p.forecast_date,"- Base: "+p.base_trade_date,"- Status: "+p.status,"- Prediction allowed: "+p.prediction_allowed,...p.sources.map(s=>"- "+s.dataset+": "+s.status)].join("\n")+"\n")' "$RUNNER_TEMP/pit-inventory.json"
       - name: Reconstruct historical news risk without publishing
