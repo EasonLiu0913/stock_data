@@ -185,7 +185,15 @@ function main() {
   const force = args.has('force');
   const dryRun = args.has('dry-run');
   const strict = args.has('strict');
-  const outputDir = environmentOutputDir(forecastDate);
+  const research=process.env.PREDICTION_DELAYED_RESEARCH==='1';
+  let reconstructed=null;
+  if(research){
+    const execution=require('./prediction_execution_policy').classifyExecution({forecastDate:compactToIso(forecastDate)});
+    if(!['delayed_reconstruction','historical_reconstruction'].includes(execution.prediction_mode)||baseDate>=forecastDate)throw Error('Invalid delayed environment dates');
+    reconstructed=require('./reconstruct_historical_news_risk').reconstruct(forecastDate);
+    if(reconstructed.base_trade_date!==baseDate||reconstructed.status!=='RISK_RECONSTRUCTED')throw Error('Pinned risk reconstruction unavailable');
+  }
+  const outputDir = research ? path.join(ROOT,'data_market_environment_delayed_research',forecastDate) : environmentOutputDir(forecastDate);
   const outputFile = path.join(outputDir, 'market_environment.json');
 
   if (!force && fs.existsSync(outputFile) && fs.statSync(outputFile).size > 0) {
@@ -198,11 +206,19 @@ function main() {
   }
 
   const expectedUsDate = expectedUsMarketDate(baseDate);
-  const externalSource = latestDatedFileInDirectories(
+  let externalSource = latestDatedFileInDirectories(
     path.join(ROOT, 'data_external_market'),
     baseDate,
     'external_market_indicators.json',
   );
+  if(research){
+    const inventory=require('./plan_historical_prediction_pit').plan(forecastDate);
+    const source=inventory.sources.find(s=>s.dataset==='external');
+    if(!source?.pre_cutoff_blob||inventory.pre_cutoff_anchor!==reconstructed.pre_cutoff_anchor)throw Error('Missing pinned external evidence');
+    const payload=JSON.parse(require('node:child_process').execFileSync('git',['show',inventory.pre_cutoff_anchor+':'+source.file],{cwd:ROOT,encoding:'utf8',maxBuffer:64*1024*1024}));
+    require('./reconstruct_historical_news_risk').validatePinnedExternal(payload,baseDate,inventory.decision_cutoff);
+    externalSource={payload,date:baseDate,file:path.join(ROOT,source.file)};
+  }
   const external = externalSource?.payload || null;
   const externalValidation = primaryExternalValidation(external, expectedUsDate);
   const actualUsDate = externalValidation.actual_date;
@@ -215,7 +231,7 @@ function main() {
     baseDate,
     'market_risk_snapshot.json',
   );
-  const marketRisk = marketRiskSource?.payload || {};
+  const marketRisk = research ? reconstructed : marketRiskSource?.payload || {};
   const twseHistory = loadTwseHistory(baseDate);
   const twseCurrent = [...twseHistory].reverse().find((item) => item.date === baseDate) || twseHistory.at(-1) || null;
   const twseThreeBack = twseHistory.length >= 4 ? twseHistory.at(-4) : null;
@@ -290,7 +306,8 @@ function main() {
     forecast_date_compact: forecastDate,
     base_trade_date: compactToIso(baseDate),
     base_trade_date_compact: baseDate,
-    information_cutoff: generatedAt,
+    information_cutoff: research ? reconstructed.decision_cutoff : generatedAt,
+    ...(research?{research_only:true,pit_verified:false,eligible_for_preopen_performance:false,prediction_mode:forecastDate===taipeiToday()?'delayed_reconstruction':'historical_reconstruction',pre_cutoff_anchor:reconstructed.pre_cutoff_anchor,external_source_blob:reconstructed.external_source_blob}:{}),
     historical_reconstruction: historical,
     mode: 'shadow',
     data_freshness: {
@@ -307,7 +324,7 @@ function main() {
     },
     source_files: {
       external_market: externalSource ? path.relative(ROOT, externalSource.file).replaceAll(path.sep, '/') : null,
-      market_risk: marketRiskSource ? path.relative(ROOT, marketRiskSource.file).replaceAll(path.sep, '/') : null,
+      market_risk: research ? null : marketRiskSource ? path.relative(ROOT, marketRiskSource.file).replaceAll(path.sep, '/') : null,
       twse_index: twseCurrent ? path.relative(ROOT, twseCurrent.file).replaceAll(path.sep, '/') : null,
       foreign_futures: futuresCurrent ? path.relative(ROOT, futuresCurrent.file).replaceAll(path.sep, '/') : null,
       previous_actual_environment: previousActual ? path.relative(ROOT, previousActual.file).replaceAll(path.sep, '/') : null,
@@ -347,7 +364,7 @@ function main() {
       'WTI／Brent 使用 Yahoo Finance 期貨作為即時市場風險參考；oil_trend／oil_shock 目前僅為 shadow context，不改正式環境分數。',
       '美股日期依紐約最近已完成的正常交易時段判定，盤中資料不會被誤認為缺漏。',
       '美股日期使用交易所共同休市日曆；若來源 requested directory 落在休市日，但 5/5 primary market date 與正確最近交易日一致，視為 fresh。',
-      historical ? '此檔為歷史重建，generated_at 不代表當時實際盤前取得時間。' : '此檔為目前流程產生的盤前環境快照。',
+      research || historical ? '此檔為重建研究，generated_at 不代表當時實際盤前取得時間。' : '此檔為目前流程產生的盤前環境快照。',
     ],
   };
   const payload = { ...payloadWithoutHash, snapshot_hash: sha256(payloadWithoutHash) };
@@ -358,7 +375,7 @@ function main() {
 
   if (!dryRun) {
     atomicWriteJson(outputFile, payload);
-    refreshEnvironmentIndexes(generatedAt);
+    if (!research) refreshEnvironmentIndexes(generatedAt);
   }
   console.log(JSON.stringify({
     forecast_date: forecastDate,
