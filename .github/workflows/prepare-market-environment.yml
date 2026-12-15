@@ -68,6 +68,8 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-24.04
+    outputs:
+      delayed_date: ${{ steps.dates.outputs.delayed_date }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,6 +98,13 @@ jobs:
             args+=(--target-date "$INPUT_DATE")
           elif [ "$EVENT_NAME" = "schedule" ]; then
             occurrence_json="$(node scripts/market_environment_schedule_v3.js)"
+            delayed=$(node -e 'const p=JSON.parse(process.argv[1]);const today=process.argv[2];if(p.status==="CUTOFF_EXCEEDED"&&p.is_trading_date&&p.target_date===today)process.stdout.write(p.target_date)' "$occurrence_json" "$(TZ=Asia/Taipei date +%Y%m%d)")
+            if [ -n "$delayed" ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "decision=DELAYED_RESEARCH" >> "$GITHUB_OUTPUT"
+              echo "delayed_date=$delayed" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$occurrence_json"; then
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "decision=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).status)' "$occurrence_json")" >> "$GITHUB_OUTPUT"
@@ -115,6 +124,12 @@ jobs:
           set -a
           source /tmp/environment-dates.env
           set +a
+          if [ "$FORECAST_TARGET_DATE" = "$(TZ=Asia/Taipei date +%Y%m%d)" ] && [ "$(TZ=Asia/Taipei date +%H%M)" -ge 0900 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "decision=DELAYED_RESEARCH" >> "$GITHUB_OUTPUT"
+            echo "delayed_date=$FORECAST_TARGET_DATE" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "forecast_date=$FORECAST_TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "base_date=$FORECAST_BASE_DATE" >> "$GITHUB_OUTPUT"
@@ -358,7 +373,7 @@ jobs:
             echo "- Forecast date: \`$FORECAST_TARGET_DATE\`"
             echo "- Base trade date: \`$FORECAST_BASE_DATE\`"
             if [ "${{ steps.dates.outputs.run }}" = "false" ]; then
-              echo "- Result: ${{ steps.dates.outputs.decision }} — no collection or repair dispatch."
+              echo "- Result: ${{ steps.dates.outputs.decision }} — formal collection skipped; delayed research may run separately."
             elif [ "${{ job.status }}" != "success" ]; then
               echo "- Result: FAILED — see failed step and recovery receipts."
               echo "- Continuation: only the existing scheduled [03] runs recheck; this run will not be resumed."
@@ -375,3 +390,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/write_workflow_schedule_summary.js
+
+  delayed_research:
+    needs: prepare
+    if: needs.prepare.outputs.delayed_date != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/generate-delayed-prediction-research.yml
+    with:
+      forecast_date: ${{ needs.prepare.outputs.delayed_date }}
