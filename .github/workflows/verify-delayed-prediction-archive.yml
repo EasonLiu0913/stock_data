@@ -1,0 +1,35 @@
+name: Verify delayed prediction archive
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/delayed-prediction-dashboard.html'
+      - 'scripts/verify_delayed_prediction_archive.js'
+      - '.github/workflows/verify-delayed-prediction-archive.yml'
+      - 'data_delayed_prediction_archive/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /public/delayed-prediction-dashboard.html
+            /scripts/verify_delayed_prediction_archive.js
+            /data_delayed_prediction_archive/
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify actual archived research in page logic
+        run: |
+          node --check scripts/verify_delayed_prediction_archive.js
+          node scripts/verify_delayed_prediction_archive.js .
