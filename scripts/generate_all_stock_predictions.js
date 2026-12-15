@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { normalizeIsoDate } = require('./resolve_forecast_dates');
+const { parsePriceNumber, validPriceRow, priceReadiness } = require('./prediction_price_readiness');
 
 const ROOT = path.resolve(__dirname, '..');
 const STOCK_LIST = path.join(ROOT, 'data_twse', 'twse_industry_Stock.json');
@@ -20,7 +21,7 @@ const MARKET_FILE = path.join(ROOT, 'data_twse_market_chart', 'market_chart.json
 const HOLIDAY_FILE = path.join(ROOT, 'data_history_sma', 'non_trading_days.json');
 const JSON_DIR = path.join(ROOT, 'data_predictions');
 const INDEX_FILE = path.join(ROOT, 'public', 'index.html');
-const METHOD_VERSION = '1.1.0';
+const METHOD_VERSION = '1.1.1';
 const brokerFileCache = new Map();
 
 function readJson(file, fallback = null) {
@@ -29,11 +30,7 @@ function readJson(file, fallback = null) {
     return text ? JSON.parse(text) : fallback;
   } catch { return fallback; }
 }
-function num(v) {
-  if (v === null || v === undefined || v === '') return null;
-  const n = Number(String(v).replaceAll(',', '').replaceAll('"', '').trim());
-  return Number.isFinite(n) ? n : null;
-}
+function num(v) { return parsePriceNumber(v); }
 function round(v, d = 2) { return Number.isFinite(v) ? Number(v.toFixed(d)) : null; }
 function pct(a, b) { return Number.isFinite(a) && Number.isFinite(b) && b !== 0 ? (a / b - 1) * 100 : null; }
 function listFiles(dir, re) {
@@ -359,7 +356,7 @@ function main() {
         const r=item[dateKey]||{}; const iso=dateKey.replaceAll('/','-');
         if (requestedBaseIso && iso > requestedBaseIso) continue;
         const row={date:iso,close:num(r.Price??r.Close),open:num(r.Open),high:num(r.High),low:num(r.Low),volume:num(r.Volume),sma5:num(r.SMA5),sma20:num(r.SMA20),sma60:num(r.SMA60)};
-        if ([row.close,row.open,row.high,row.low,row.volume].every(Number.isFinite)) {
+        if (validPriceRow(row)) {
           if (!history.has(code)) history.set(code,new Map()); history.get(code).set(iso,row);
         }
       }
@@ -401,10 +398,15 @@ function main() {
       'data_twse_market_chart/market_chart.json'
     ]
   },null,2));
-  const missingStocks=[]; const predictions=[]; const generatedAt=new Date().toISOString();
+  const missingStocks=[]; const predictions=[]; let withheldPriceCount=0; const generatedAt=new Date().toISOString();
   for (const [code, meta] of Object.entries(stocks)) {
     const rows=[...(history.get(code)?.values()||[])].sort((a,b)=>a.date.localeCompare(b.date)); const t=rows.at(-1); const missing=[]; const missingFiles=[];
-    if (!t || t.date!==baseIso) { missing.push('個股價格與成交量'); missingFiles.push(`data_fubon/*${baseCompact}*_sma.json:${code}`); }
+    const readiness = priceReadiness(rows, baseIso);
+    if (!readiness.ready) {
+      withheldPriceCount++;
+      missingStocks.push({stock_code:code,stock_name:meta.Name,prediction_status:'WITHHELD_MISSING_BASE_PRICE',last_price_date:readiness.last_price_date,missing_data:['個股價格與成交量'],missing_files:[`data_fubon/*${baseCompact}*_sma.json:${code}`]});
+      continue;
+    }
     const prior=rows.at(-2), prior3=rows.at(-4); const closes=rows.map((r)=>r.close); const volumes=rows.map((r)=>r.volume);
     const r1=t&&prior?pct(t.close,prior.close):null; const r3=t&&prior3?pct(t.close,prior3.close):null; const intraday=t?pct(t.close,t.open):null;
     const vr1=t&&prior&&prior.volume?pct(t.volume,prior.volume)/100+1:null; const vr5=t&&rows.length>=6?t.volume/mean(volumes.slice(-6,-1)):null;
@@ -451,7 +453,7 @@ function main() {
     .filter((entry)=>entry.isDirectory()&&/^20\d{6}$/.test(entry.name))
     .map((entry)=>entry.name);
   const availableDates=[...new Set([...(previousManifest.available_dates||[]),...existingDateDirs,forecastCompact])].filter((date)=>/^20\d{6}$/.test(date)).sort();
-  const manifest={methodology_version:METHOD_VERSION,prediction_mode:predictionMode,decision_cutoff:decisionCutoff,generated_at:generatedAt,base_trade_date:baseIso,forecast_date:forecastDate,forecast_date_compact:forecastCompact,output_directory:`data_predictions/${forecastCompact}`,market_snapshot:`data_predictions/${forecastCompact}/market-snapshot.json`,market_risk_snapshot:marketRisk?.source_file??null,latest_date:forecastCompact,available_dates:availableDates,total_stocks:Object.keys(stocks).length,generated_reports:predictions.length,report_mode:'dynamic-json',missing_data_stocks:missingStocks.length};
+  const manifest={methodology_version:METHOD_VERSION,prediction_mode:predictionMode,decision_cutoff:decisionCutoff,generated_at:generatedAt,base_trade_date:baseIso,forecast_date:forecastDate,forecast_date_compact:forecastCompact,output_directory:`data_predictions/${forecastCompact}`,market_snapshot:`data_predictions/${forecastCompact}/market-snapshot.json`,market_risk_snapshot:marketRisk?.source_file??null,latest_date:forecastCompact,available_dates:availableDates,total_stocks:Object.keys(stocks).length,generated_reports:predictions.length,report_mode:'dynamic-json',missing_data_stocks:missingStocks.length,withheld_missing_base_price:withheldPriceCount};
   fs.writeFileSync(path.join(forecastJsonDir,'manifest.json'),JSON.stringify(manifest,null,2));
   fs.writeFileSync(path.join(JSON_DIR,'manifest.json'),JSON.stringify(updateLatest?{...manifest,latest_manifest:`data_predictions/${forecastCompact}/manifest.json`,latest_market_snapshot:`data_predictions/${forecastCompact}/market-snapshot.json`,latest_missing_data:`data_predictions/${forecastCompact}/missing-data-stocks.json`}:{...previousManifest,available_dates:availableDates},null,2));
   const dashboardResult = spawnSync(process.execPath, [path.join(__dirname, 'generate_prediction_dashboard_data.js'), '--date', forecastCompact], { stdio: 'inherit' });
