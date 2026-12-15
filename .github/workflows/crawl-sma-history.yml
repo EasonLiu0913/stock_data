@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           start="${START_DATE:0:4}/${START_DATE:4:2}/${START_DATE:6:2}"
           end="${END_DATE:0:4}/${END_DATE:4:2}/${END_DATE:6:2}"
-          node scripts/crawl_history_sma.js "$START_INDEX" "$LIMIT" --start "$start" --end "$end"
+          node scripts/crawl_history_sma.js "$START_INDEX" "$LIMIT" --start "$start" --end "$end" --failure-ledger "$RUNNER_TEMP/sma-history-failures.json"
       - name: Merge history data
         id: merge
         if: ${{ !cancelled() && steps.crawl.outcome != 'skipped' && steps.crawl.outcome != '' }}
@@ -101,13 +101,18 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/merge_history_data.js --sma-only --start "$START_DATE" --end "$END_DATE"
+          if [ -f "$RUNNER_TEMP/sma-history-failures.json" ]; then
+            node scripts/sma_history_failure_ledger.js "$RUNNER_TEMP/sma-history-failures.json"
+          fi
 
       - name: Commit and push changes
         if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add data_history_sma/ data_fubon/*_sma.json
+          git add data_history_sma/ data_fubon/
+          # Only SMA files may be modified by this job.
+          git diff --cached --name-only | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{if(s.trim().split("\n").some(p=>p&&!/^data_history_sma\/[\w-]+\.json$/.test(p)&&!/^data_fubon\/fubon_\d{8}_sma(?:_failedList)?\.json$/.test(p)))process.exitCode=1})'
           # Only commit if there are changes
           if ! git diff --staged --quiet; then
             git commit -m "chore: update bounded historical SMA data"
@@ -124,7 +129,7 @@ jobs:
               # Pop stash if it exists
               git stash pop || true
               # Re-add files in case stash affected them
-              git add data_history_sma/ data_fubon/*_sma.json
+              git add -u -- data_history_sma/ data_fubon/
               if git push origin main; then
                 success=true
                 break
@@ -175,6 +180,8 @@ jobs:
           path: |
             data_history_sma/*.json
             data_fubon/fubon_*_sma.json
+            data_fubon/fubon_*_sma_failedList.json
+            ${{ runner.temp }}/sma-history-failures.json
           if-no-files-found: warn
           retention-days: 7
 
