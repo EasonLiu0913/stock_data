@@ -11,7 +11,8 @@ const {
   sha256,
 } = require('./market_environment_lib');
 
-const SENTINEL_STOCKS = ['1101', '2330', '2317', '2882'];
+const { stockCodes: stockCodesFromCsv } = require('./sma_incremental_plan');
+const { evaluate: evaluateSmaQuality } = require('./sma_quality_gate');
 const PRIMARY_EXTERNAL_IDS = ['nasdaq', 'sp500', 'dow', 'sox', 'tsm_adr'];
 const REQUIRED_METRICS = [
   'sox_change_1d_pct',
@@ -171,41 +172,43 @@ function validateReferencedSources(payload, baseDate) {
   }
 }
 
+// Evaluate the shared crawler gate on rows that also satisfy the environment OHLC checks.
+function evaluateStockUniverse({date, codes, data, market}) {
+  const dateKey = `${date.slice(0, 4)}/${date.slice(4, 6)}/${date.slice(6, 8)}`;
+  const checked = Object.create(null);
+  const invalidOhlc = [];
+  for (const [code, stock] of Object.entries(data)) {
+    const row = stock?.[dateKey];
+    if (!row) continue;
+    try {
+      const [price, open, high, low, volume] = ['Price', 'Open', 'High', 'Low', 'Volume']
+        .map(key => assertFiniteNumber(row[key], `price_sma ${code}.${key}`));
+      if ([price, open, high, low].some(v => v <= 0) || volume < 0 ||
+          high < low || high < open || high < price || low > open || low > price) {
+        invalidOhlc.push(code);
+        continue;
+      }
+      checked[code] = {[dateKey]: row};
+    } catch {
+      invalidOhlc.push(code);
+    }
+  }
+  return {...evaluateSmaQuality({date, codes, data: checked, market}), invalid_ohlc: invalidOhlc};
+}
+
 function validateStockUniverse(baseDate) {
   const relativePath = `data_fubon/fubon_${baseDate}_sma.json`;
-  const absolutePath = assertExistingNonEmptyFile(relativePath, 'price_sma');
-  const sma = readJson(absolutePath, null);
+  const sma = readJson(assertExistingNonEmptyFile(relativePath, 'price_sma'), null);
   assertObject(sma, 'price_sma payload');
-
-  const stockCodes = Object.keys(sma).filter((code) => /^\d{4,6}$/.test(code));
-  if (stockCodes.length < 900) throw new Error(`price_sma stock universe is too small: ${stockCodes.length} < 900`);
-
-  const dateKey = `${baseDate.slice(0, 4)}/${baseDate.slice(4, 6)}/${baseDate.slice(6, 8)}`;
-  let validBaseDateRows = 0;
-  for (const code of stockCodes) {
-    const row = sma[code]?.[dateKey];
-    if (!row) continue;
-    const fields = ['Price', 'Open', 'High', 'Low', 'Volume'];
-    try {
-      const values = fields.map((key) => assertFiniteNumber(row[key], `price_sma ${code}.${key}`));
-      if (values.slice(0, 4).every(v => v > 0) && values[4] >= 0) validBaseDateRows += 1;
-    } catch { /* Missing or invalid rows do not count toward coverage. */ }
+  const csvPath = assertExistingNonEmptyFile('data_twse/twse_industry.csv', 'price_sma universe');
+  const codes = stockCodesFromCsv(fs.readFileSync(csvPath, 'utf8'));
+  const marketPath = `data_twse_mi_index/${baseDate}_twse_mi_index.json`;
+  const market = readJson(assertExistingNonEmptyFile(marketPath, 'price_sma official ranking'), null);
+  const quality = evaluateStockUniverse({date: baseDate, codes, data: sma, market});
+  if (!quality.pass) {
+    throw new Error(`price_sma shared quality gate rejected: ${JSON.stringify(quality)}`);
   }
-  if (validBaseDateRows < 900) throw new Error(`price_sma valid base-date rows are too few: ${validBaseDateRows} < 900`);
-
-  for (const code of SENTINEL_STOCKS) {
-    const stock = sma[code];
-    if (!stock) throw new Error(`price_sma sentinel stock is missing: ${code}`);
-    const row = stock[dateKey];
-    if (!row) throw new Error(`price_sma sentinel ${code} is missing base-date row ${dateKey}`);
-    const price = assertFiniteNumber(row.Price, `price_sma ${code}.Price`);
-    const open = assertFiniteNumber(row.Open, `price_sma ${code}.Open`);
-    const high = assertFiniteNumber(row.High, `price_sma ${code}.High`);
-    const low = assertFiniteNumber(row.Low, `price_sma ${code}.Low`);
-    const volume = assertFiniteNumber(row.Volume, `price_sma ${code}.Volume`);
-    if (price <= 0 || open <= 0 || high <= 0 || low <= 0 || volume < 0) throw new Error(`price_sma sentinel ${code} has invalid price/volume values`);
-    if (high < low || high < open || high < price || low > open || low > price) throw new Error(`price_sma sentinel ${code} has invalid OHLC relationship`);
-  }
+  return quality;
 }
 
 function assertPostCutoffSnapshotIsLeakageSafe(payload, forecastDate, baseDate) {
@@ -244,9 +247,9 @@ function main() {
   }
   // Stock-universe readiness is independently checkable before a snapshot exists.
   if (scope === 'stock-universe') {
-    validateStockUniverse(baseDate);
+    const quality = validateStockUniverse(baseDate);
     writeOutput('stock_universe_valid', 'true');
-    console.log(JSON.stringify({valid: true, scope, base_date: baseDate, stock_universe_minimum: 900, sentinel_stocks: SENTINEL_STOCKS}));
+    console.log(JSON.stringify({valid: true, scope, base_date: baseDate, stock_universe_quality: quality}));
     return;
   }
   const file = path.join(ROOT, 'data_market_environment', forecastDate, 'market_environment.json');
@@ -270,7 +273,7 @@ function main() {
   validateExternalMarket(payload, baseDate);
   validateMarketRisk(payload, baseDate);
   validateReferencedSources(payload, baseDate);
-  if (scope === 'full') validateStockUniverse(baseDate);
+  const stockUniverseQuality = scope === 'full' ? validateStockUniverse(baseDate) : null;
 
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -302,8 +305,7 @@ function main() {
     base_date: baseDate,
     environment: payload.environment.code,
     freshness: payload.data_freshness.status,
-    stock_universe_minimum: 900,
-    sentinel_stocks: SENTINEL_STOCKS,
+    stock_universe_quality: stockUniverseQuality,
     snapshot_hash: payload.snapshot_hash,
   }));
 }
@@ -317,4 +319,5 @@ module.exports = {
   validateMarketRisk,
   validateReferencedSources,
   validateStockUniverse,
+  evaluateStockUniverse,
 };
