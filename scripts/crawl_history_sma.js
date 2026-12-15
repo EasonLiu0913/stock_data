@@ -14,6 +14,12 @@ function getArg(flag) {
 const DEFAULT_TARGET_DATE_STR = '2025/11/02';
 const argStart = getArg('--start');
 const TARGET_DATE_STR = argStart || DEFAULT_TARGET_DATE_STR;
+const END_DATE_STR = getArg('--end');
+const rangeMode = Boolean(END_DATE_STR);
+const { validRow } = require('./sma_incremental_plan');
+const { loadTwseTradingCalendar } = require('./lib/range_backfill');
+const validPoint = p => !!p && validRow({Price:p.price,Open:p.open,High:p.high,Low:p.low,Volume:p.volume,SMA5:p.sma5});
+if(rangeMode && (!argStart || !/^\d{4}\/\d{2}\/\d{2}$/.test(argStart) || !/^\d{4}\/\d{2}\/\d{2}$/.test(END_DATE_STR) || argStart > END_DATE_STR)) throw Error('Invalid explicit SMA range');
 const OUTPUT_DIR = path.join(__dirname, '../data_history_sma');
 const DAILY_SMA_DIR = path.join(__dirname, '../data_fubon');
 const TRADING_DAYS_FILE = path.join(__dirname, '../data_history_sma/trading_days.json');
@@ -72,6 +78,9 @@ const REGEX_PATTERNS = {
         console.log(`ℹ️  No limit specified, processing all remaining stocks.`);
     }
 
+    const requestedDates = rangeMode ? (() => { const cal=loadTwseTradingCalendar(); const start=TARGET_DATE_STR.replaceAll('/',''),end=END_DATE_STR.replaceAll('/',''); if(start<cal.firstDate||end>cal.lastDate) throw Error('Range outside official trading calendar'); return cal.dates.filter(d=>d>=start&&d<=end).map(filenameDateToKey); })() : [];
+    if(rangeMode && !requestedDates.length) throw Error('No trading dates in range');
+    const dailyCache = new Map(requestedDates.map(d=>{const f=path.join(DAILY_SMA_DIR,`fubon_${d.replaceAll('/','')}_sma.json`);return [d,fs.existsSync(f)?JSON.parse(fs.readFileSync(f,'utf8')):{}];}));
     const tradingCalendar = loadTradingCalendar();
     const nonTradingCalendar = loadNonTradingCalendar();
     addKnownDailySmaDates(tradingCalendar);
@@ -120,6 +129,10 @@ const REGEX_PATTERNS = {
             }
         }
 
+        if(rangeMode){
+            const pending=requestedDates.filter(d=>!validRow(dailyCache.get(d)?.[stock.code]?.[d])&&!validPoint(existingData[d]));
+            crawlPlan={shouldCrawl:pending.length>0,stopDate:pending[0]||TARGET_DATE_STR,reason:`explicit range: ${pending.length} missing dates`,pending};
+        }
         if (!crawlPlan.shouldCrawl) {
             saveTradingCalendar(tradingCalendar);
             saveNonTradingCalendar(nonTradingCalendar);
@@ -131,15 +144,16 @@ const REGEX_PATTERNS = {
 
         try {
             const page = await getPage();
-            const crawlResult = await crawlStock(page, stock.code, crawlPlan.stopDate);
+            const crawlResult = await crawlStock(page, stock.code, crawlPlan.stopDate, rangeMode ? new Set(crawlPlan.pending) : null);
             const crawledData = crawlResult.data;
-            learnTradingDaysFromTradingDates(tradingCalendar, crawlResult.visitedDates);
-            learnNonTradingDaysFromTradingDates(nonTradingCalendar, [
+            if(!rangeMode) learnTradingDaysFromTradingDates(tradingCalendar, crawlResult.visitedDates);
+            if(!rangeMode) learnNonTradingDaysFromTradingDates(nonTradingCalendar, [
                 ...crawlResult.visitedDates
             ], tradingCalendar);
 
             // Merge data
-            const mergedData = { ...existingData, ...crawledData };
+            const mergedData = { ...existingData };
+            for(const [date,point] of Object.entries(crawledData)) if(validPoint(point)&&!validPoint(mergedData[date])) mergedData[date]=point;
 
             // Sort data by date (descending: newest first)
             const sortedData = {};
@@ -210,7 +224,7 @@ const REGEX_PATTERNS = {
 
 })();
 
-async function crawlStock(page, stockCode, stopDate) {
+async function crawlStock(page, stockCode, stopDate, requested = null) {
     const url = `https://fubon-ebrokerdj.fbs.com.tw/z/zc/zcw/zcw1_${stockCode}.djhtm`;
     // console.log(`Navigating to ${url}...`);
     try {
@@ -270,7 +284,7 @@ async function crawlStock(page, stockCode, stopDate) {
         previousDate = currentDate;
 
         // Stop condition
-        if (currentDate <= stopDate) {
+        if (!isDateKey(currentDate) || (requested ? currentDate < stopDate : currentDate <= stopDate)) {
             break;
         }
 
@@ -291,7 +305,8 @@ async function crawlStock(page, stockCode, stopDate) {
             sma240: extractValue(legendText, REGEX_PATTERNS.SMA240)
         };
 
-        collectedData[currentDate] = dataPoint;
+        if ((!requested || requested.has(currentDate)) && validPoint(dataPoint)) collectedData[currentDate] = dataPoint;
+        if(requested && currentDate===stopDate) break;
 
         // 3. Navigate to Previous Day
         const nextDate = await moveChartToPreviousDay(chartContext, currentDate, stockCode);
@@ -302,7 +317,7 @@ async function crawlStock(page, stockCode, stopDate) {
             consecutiveSameDateCount = 0;
         }
 
-        previousDate = nextDate || currentDate;
+        previousDate = currentDate;
     }
 
     return { data: collectedData, visitedDates };
@@ -369,12 +384,11 @@ async function moveChartToPreviousDay(context, currentDate, stockCode) {
             }
 
             const changed = await context.waitForFunction(
-                (selector, expectedDate) => {
+                ({selector, expectedDate}) => {
                     const el = document.querySelector(selector);
                     return !!(el && el.textContent && el.textContent.trim() !== expectedDate);
                 },
-                '.opsBtmTitleK',
-                currentDate,
+                {selector:'.opsBtmTitleK',expectedDate:currentDate},
                 { timeout: 3500 }
             ).then(() => true).catch(() => false);
 
