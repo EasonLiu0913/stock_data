@@ -1,0 +1,10 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {classifyExecution}=require('../scripts/prediction_execution_policy');
+const classify=time=>classifyExecution({forecastDate:'2026-12-15',now:Date.parse(time)});
+test('preopen execution is eligible for prospective classification',()=>{const p=classify('2026-12-15T08:59:59+08:00');assert.equal(p.prediction_mode,'prospective');assert.equal(p.eligible_for_preopen_performance,true);});
+test('exact cutoff and intraday execution require PIT',()=>{for(const t of ['09:00:00','12:00:00','13:30:00','23:59:59']){const p=classify('2026-12-15T'+t+'+08:00');assert.equal(p.prediction_mode,'delayed_reconstruction');assert.equal(p.requires_pit_verification,true);assert.equal(p.eligible_for_preopen_performance,false);assert.equal(p.decision_cutoff,'2026-12-15T01:00:00.000Z');}});
+test('next day is historical, not live',()=>assert.equal(classify('2026-12-16T00:00:00+08:00').prediction_mode,'historical_reconstruction'));
+test('before target day cannot count as preopen under this policy',()=>assert.equal(classify('2026-12-14T23:59:59+08:00').eligible_for_preopen_performance,false));
+test('invalid dates are rejected',()=>assert.throws(()=>classifyExecution({forecastDate:'2026-02-30',now:Date.now()})));
