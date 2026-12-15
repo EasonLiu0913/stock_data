@@ -3,6 +3,14 @@ name: "[06 回填修復] Crawl SMA History"
 on:
   workflow_dispatch:
     inputs:
+      start_date:
+        description: 'First trading date (YYYYMMDD)'
+        required: true
+        type: string
+      end_date:
+        description: 'Last trading date (YYYYMMDD)'
+        required: true
+        type: string
       start_index:
         description: 'Start Index (0-based)'
         required: true
@@ -11,6 +19,14 @@ on:
         description: 'Number of stocks to process (leave empty for all)'
         required: false
         default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: crawl-sma
+  cancel-in-progress: false
 
 jobs:
   crawl-history:
@@ -21,6 +37,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
         
       - name: Trust checked-out repository inside Playwright container
         shell: bash
@@ -44,19 +63,42 @@ jobs:
         run: |
           node -e 'const fs = require("node:fs"); const { chromium } = require("playwright"); const p = chromium.executablePath(); fs.accessSync(p, fs.constants.X_OK); console.log("Bundled Chromium ready: " + p);'
           
-      - name: Run Crawler
+      - name: Validate inputs and shared quality tests
+        shell: bash
+        env:
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+          START_INDEX: ${{ inputs.start_index }}
+          LIMIT: ${{ inputs.limit }}
         run: |
-          echo "🚀 Starting crawl from index ${{ inputs.start_index }} with limit ${{ inputs.limit }}..."
-          # Run the script with arguments
-          node scripts/crawl_history_sma.js ${{ inputs.start_index }} ${{ inputs.limit }}
+          set -euo pipefail
+          [[ "$START_DATE" =~ ^20[0-9]{6}$ && "$END_DATE" =~ ^20[0-9]{6}$ && ! "$START_DATE" > "$END_DATE" ]] || exit 1
+          [[ "$START_INDEX" =~ ^[0-9]+$ && ( -z "$LIMIT" || "$LIMIT" =~ ^[1-9][0-9]*$ ) ]] || exit 1
+          node --check scripts/crawl_history_sma.js
+          node scripts/sma_incremental_plan.js --self-test
+          node --test tests/sma_quality_gate.test.js
+      - name: Run Crawler
+        shell: bash
         env:
           CI: true
-
-      - name: Merge history data
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+          START_INDEX: ${{ inputs.start_index }}
+          LIMIT: ${{ inputs.limit }}
         run: |
-          echo "🔄 Merging historical SMA data into daily files..."
-          node scripts/merge_history_data.js --sma-only
-          
+          set -euo pipefail
+          start="${START_DATE:0:4}/${START_DATE:4:2}/${START_DATE:6:2}"
+          end="${END_DATE:0:4}/${END_DATE:4:2}/${END_DATE:6:2}"
+          node scripts/crawl_history_sma.js "$START_INDEX" "$LIMIT" --start "$start" --end "$end"
+      - name: Merge history data
+        shell: bash
+        env:
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+        run: |
+          set -euo pipefail
+          node scripts/merge_history_data.js --sma-only --start "$START_DATE" --end "$END_DATE"
+
       - name: Commit and push changes
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
@@ -64,7 +106,7 @@ jobs:
           git add data_history_sma/ data_fubon/*_sma.json
           # Only commit if there are changes
           if ! git diff --staged --quiet; then
-            git commit -m "chore: update historical SMA data (Index ${{ inputs.start_index }}-${{ inputs.limit }})"
+            git commit -m "chore: update bounded historical SMA data"
             
             # Retry loop for push to handle race conditions
             MAX_RETRIES=5
@@ -98,6 +140,28 @@ jobs:
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Evaluate shared SMA quality after preserving partial progress
+        shell: bash
+        env:
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+        run: |
+          node <<'NODE'
+          const {loadTwseTradingCalendar}=require('./scripts/lib/range_backfill');
+          const {read}=require('./scripts/sma_incremental_plan');
+          const fs=require('node:fs');
+          const dates=loadTwseTradingCalendar().dates.filter(d=>d>=process.env.START_DATE&&d<=process.env.END_DATE);
+          let failed=0;
+          for(const date of dates){
+            const p=read(process.cwd(),date),q=p.quality;
+            const line=JSON.stringify({date,valid:p.valid,total:p.total,pending:p.pending.length,quality:q});
+            console.log(line);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`- ${date}: ${q.pass?'PASS':'PARTIAL'} (${p.valid}/${p.total})\n`);
+            if(!q.pass)failed++;
+          }
+          if(!dates.length||failed)process.exitCode=1;
+          NODE
 
   schedule-timing-summary:
     # schedule-timing-summary:v1
