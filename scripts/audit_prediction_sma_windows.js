@@ -50,7 +50,15 @@ function audit(root,base){
   for(const [key,row] of Object.entries(results))counts[key][row.status]++;
  }
  if(!Object.keys(stocks).length)throw Error('No valid base-day rows');
- return {base_trade_date:base,source_files:files,stock_count:Object.keys(stocks).length,future_rows_excluded:excluded,tolerance:0.011,counts,stocks,calendar_basis:'repository holiday calendar; suspension/adjustment conventions not independently verified',independent_source_verified:false,prediction_allowed:false};
+ const marketFile=path.join(root,'data_twse_mi_index',base+'_twse_mi_index.json');
+ const ranking=fs.existsSync(marketFile)?require('./twse_important_stocks').rankImportantStocks({date:base,market:JSON.parse(fs.readFileSync(marketFile,'utf8'))}):{ok:false,reason:'official_ranking_file_missing'};
+ const tierSummary=codes=>{
+  const summary=Object.fromEntries(WINDOWS.map(n=>['SMA'+n,{MATCH:0,MISMATCH:0,INSUFFICIENT_SESSIONS:0,MISSING_REPORTED:0,NO_VALID_BASE_ROW:0}]));
+  for(const code of codes)for(const n of WINDOWS){const key='SMA'+n;summary[key][stocks[code]?.[key]?.status||'NO_VALID_BASE_ROW']++}
+  return {stock_count:codes.length,counts:summary};
+ };
+ const tiers=ranking.ok?{core:tierSummary(ranking.core),important:tierSummary(ranking.important)}:null;
+ return {base_trade_date:base,source_files:files,stock_count:Object.keys(stocks).length,future_rows_excluded:excluded,tolerance:0.011,counts,stocks,ranking_verified:ranking.ok,ranking_reason:ranking.reason||null,tiers,calendar_basis:'repository holiday calendar; suspension/adjustment conventions not independently verified',independent_source_verified:false,prediction_allowed:false};
 }
 if(require.main===module){try{console.log(JSON.stringify(audit(path.resolve(__dirname,'..'),process.argv[2]),null,2))}catch(e){console.error(e.message);process.exitCode=1}}
 module.exports={audit,auditWindows};
