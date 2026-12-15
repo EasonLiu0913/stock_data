@@ -32,7 +32,24 @@ function parseTar(bytes){
  }
  return files;
 }
-function checkResearch(p,date){if(!p||p.research_only!==true||p.pit_verified!==false||p.eligible_for_preopen_performance!==false||String(p.forecast_date_compact||p.forecast_date||'').replaceAll('-','')!==date)throw Error('研究標記或日期驗證失敗');}
+function checkResearch(p,date,label){
+ if(!p)throw Error(label+'：封存內找不到檔案');
+ if(p.research_only!==true||p.pit_verified!==false||p.eligible_for_preopen_performance!==false)throw Error(label+'：研究隔離標記不符');
+ if(String(p.forecast_date_compact||p.forecast_date||'').replaceAll('-','')!==date)throw Error(label+'：預測日期不符（'+String(p.forecast_date_compact||p.forecast_date||'缺少')+'）');
+}
+function normalizeArchivePaths(files,date){
+ // upload-artifact uses the common ancestor of workspace and RUNNER_TEMP.
+ // Accept only unique, exact dated suffixes; never substitute a different date.
+ const result=new Map();
+ for(const [key,p] of files){
+  const match=key.match(/(?:^|\/)(data_market_environment_delayed_research|data_predictions_delayed_research|data_predictions_v2_delayed_research)\/(20\d{6})\/([^/]+\.json)$/);
+  if(!match||match[2]!==date)continue;
+  const canonical=match.slice(1).join('/');
+  if(result.has(canonical))throw Error('封存內有重複資料：'+canonical);
+  result.set(canonical,p);
+ }
+ return result;
+}
 function render(){
  if(!bundle)return;
  const v=el('version').value;
@@ -61,12 +78,12 @@ async function load(){
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',compressed)),x=>x.toString(16).padStart(2,'0')).join('');
   if(digest!==expected)throw Error('SHA256 不符');
   const bytes=new Uint8Array(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-  const files=parseTar(bytes),environment=files.get('data_market_environment_delayed_research/'+date+'/market_environment.json');checkResearch(environment,date);
+  const files=normalizeArchivePaths(parseTar(bytes),date),environment=files.get('data_market_environment_delayed_research/'+date+'/market_environment.json');checkResearch(environment,date,'Market Environment');
   const next={environment,manifests:{}};
   for(const v of ['V1','V2']){
    const prefix=(v==='V1'?'data_predictions_delayed_research':'data_predictions_v2_delayed_research')+'/'+date+'/';
-   const m=files.get(prefix+'manifest.json');checkResearch(m,date);next.manifests[v]=m;
-   next[v]=Array.from(files).filter(([key])=>key.startsWith(prefix)&&/^\d{4,6}\.json$/.test(key.slice(prefix.length))).map(([key,p])=>{checkResearch(p,date);if(p.base_trade_date!==m.base_trade_date||String(p.stock_code)!==key.slice(prefix.length,-5))throw Error('個股資料不符');return p;});
+   const m=files.get(prefix+'manifest.json');checkResearch(m,date,v+' manifest');next.manifests[v]=m;
+   next[v]=Array.from(files).filter(([key])=>key.startsWith(prefix)&&/^\d{4,6}\.json$/.test(key.slice(prefix.length))).map(([key,p])=>{checkResearch(p,date,v+' '+key);if(p.base_trade_date!==m.base_trade_date||String(p.stock_code)!==key.slice(prefix.length,-5))throw Error('個股資料不符');return p;});
    if(!next[v].length||next[v].length!==m.generated_reports||m.base_trade_date!==environment.base_trade_date)throw Error('封存數量或基準日不符');
   }
   if(token!==request)return;bundle=next;el('download').href=url;el('download').hidden=false;el('status').textContent='SHA256 與研究標記驗證通過';render();
