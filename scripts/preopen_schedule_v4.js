@@ -426,6 +426,17 @@ async function runMetadata(){
  if(!r.ok)throw Error('Run metadata HTTP '+r.status);
  const p=await r.json();if(!p.created_at)throw Error('Missing run created_at');return p.created_at;
 }
-async function main(slots){console.log(JSON.stringify(resolveSlot({slots,schedule:process.env.EVENT_SCHEDULE,createdAt:await runMetadata()})));}
+function applyEarlyReadiness(result,now,check){
+ if(result.status!=='WAITING_DATA')return result;
+ let evidence;
+ try{evidence=check({forecastDate:result.forecast_target_date_compact,baseDate:result.base_trade_date_compact,now});}
+ catch(e){evidence={ready:false,reason:'READINESS_CHECK_FAILED'};}
+ return {...result,early_readiness:evidence,...(evidence.ready===true?{status:'EARLY_READY',collection_due:true}:{})};
+}
+async function main(slots){
+ const createdAt=await runMetadata(),now=Date.now();
+ const result=resolveSlot({slots,schedule:process.env.EVENT_SCHEDULE,createdAt,now});
+ console.log(JSON.stringify(applyEarlyReadiness(result,now,require('./preopen_early_readiness').checkEarlyReadiness)));
+}
 if(require.main===module)main(predictionSlots).catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={bands,environmentSlots,predictionSlots,resolveSlot,main};
+module.exports={bands,environmentSlots,predictionSlots,resolveSlot,main,applyEarlyReadiness};
