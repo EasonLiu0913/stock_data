@@ -83,6 +83,11 @@ const REGEX_PATTERNS = {
     const requestedDates = rangeMode ? (() => { const cal=loadTwseTradingCalendar(); const start=TARGET_DATE_STR.replaceAll('/',''),end=END_DATE_STR.replaceAll('/',''); if(start<cal.firstDate||end>cal.lastDate) throw Error('Range outside official trading calendar'); return cal.dates.filter(d=>d>=start&&d<=end).map(filenameDateToKey); })() : [];
     if(rangeMode && !requestedDates.length) throw Error('No trading dates in range');
     const dailyCache = new Map(requestedDates.map(d=>{const f=path.join(DAILY_SMA_DIR,`fubon_${d.replaceAll('/','')}_sma.json`);return [d,fs.existsSync(f)?JSON.parse(fs.readFileSync(f,'utf8')):{}];}));
+    const ledgerFile=getArg('--failure-ledger');
+    const ledger=Object.fromEntries(requestedDates.map(d=>[d.replaceAll('/',''),[]]));
+    const saveLedger=()=>{if(rangeMode&&ledgerFile)writeJsonAtomic(path.resolve(ledgerFile),ledger);};
+    saveLedger();
+    const recordFailures=(stock,dates,error)=>{for(const d of dates)ledger[d.replaceAll('/','')].push({stock,url:`https://fubon-ebrokerdj.fbs.com.tw/z/zc/zcw/zcw1_${stock}.djhtm`,error});saveLedger();};
     const tradingCalendar = loadTradingCalendar();
     const nonTradingCalendar = loadNonTradingCalendar();
     addKnownDailySmaDates(tradingCalendar);
@@ -192,8 +197,10 @@ const REGEX_PATTERNS = {
                 saveNonTradingCalendar(nonTradingCalendar);
                 console.log(`   🔸 [${stock.code}] No new data found.`);
             }
+            if(rangeMode)recordFailures(stock.code,crawlPlan.pending.filter(d=>!validPoint(mergedData[d])),'Target-date SMA unavailable or invalid');
 
         } catch (error) {
+            if(rangeMode)recordFailures(stock.code,crawlPlan.pending,error.message);
             console.error(`   ❌ [${stock.code}] Error crawling:`, error.message);
         }
     }
