@@ -458,3 +458,14 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - 保留真實缺漏及 failedList，後續僅增量補抓，不因小型股缺漏全量重抓，不填造數值。品質 gate PASS 不等同正式下游執行或全部21項 PASS。
 - 程式 Commit f0259774f941e0e3fbab34c8930b00a85d6d0a99；Node regression 49265094813 / 151568709979 SUCCESS，五項新 gate 測試均 PASS。Checkpoint artifact v7 修復 831c5f41b6654dbc89e8bd5671de49eb9f5e927d；Node24 49265863838、日期回歸 49265863938、Summary 49265863839、Public registry 49265863828、Scheduled registry 49265863871 均 SUCCESS。
 - 固定稽核 SHA b0b74a3a9e2ba572e1a98b13b34f8a2621c79fac：依現行 gate 欄位及同日排名獨立重算，20261209 1375/1389、核心51/51、重要200/200；20261211 1373/1389、核心51/51、重要200/200；20261214 1381/1389、核心52/52、重要200/200，三日覆蓋門檻 PASS。20261210 主檔 API 404，仍缺失。此次未派送補抓、未驗收所有下游、未修改或觸發 YouTube 上傳鎖。融資維持率分級另行驗證，不直接套用 SMA 欄位。
+
+
+## SMA History v4.1 共用品質與歷史區間驗收（2026-12-15）
+
+- [01] Crawl SMA Data 與 [06] Crawl SMA History 共用 sma_incremental_plan.validRow、stockCodes、twse_important_stocks、sma_quality_gate 及 sma_suspension_policy。品質門檻維持同日成交金額暫行核心100%、重要98%、整體95%；不代表市值排名或 PIT universe 已認證。
+- History 必須指定 start_date/end_date，以 TWSE market_chart 已觀測交易日為範圍，支援 start_index/limit 動態股票分批；批次內核心及重要股票優先。每日主檔及個股歷史有效列均可避免重複爬取，僅合併缺漏有效列。不得將個股停牌推論成市場休市，不得填造價格。
+- failedList 保留實際嘗試失敗或有證據分類的股票，pending 另由正式主檔及動態清單推導；未嘗試不冒充失敗。停牌/上市證據僅抑制重試，不視為有效列。已有效列移除失敗紀錄；一般失敗可升級為具證據分類。
+- 共用 crawl-sma concurrency 防同群組並行，但 pending run 仍可能被取代，尚非可靠 FIFO。Checkpoint 可選 resume_run_id，驗證同 repository/main/History completed run、未過期 Artifact，僅恢復指定日期有效個股歷史列，不覆蓋有效資料。真實 Artifact 恢復及強制取消保存尚未驗收。
+- 正式 Node Regression Run 49448983659 / job 152217410259 SUCCESS，11項 History 專屬測試均 PASS。正式 History Run 49452586356 / job 152229478562 SUCCESS；16/16 共用及 History 測試 PASS；start_index=0、limit=20、20261209~20261214，實際6檔爬取、4檔各新增2日歷史資料；合併四日、commit/push、品質 gate 全成功；resume 三步 skipped。
+- 固定資料 commit ac8cb4343957f876154ed2515f2837844c322039（2026-12-15 11:12:33 Taipei）。獨立重算：20261209 1379/1389、核心51/51、重要200/200，blob ce63258ba4030fe7185223f0ce1a0e1ee7b9bcf2；20261210 1380/1389、核心52/52、重要200/200，blob 2da32536f190c271faa207be0a967d74c88276e8；20261211 1377/1389、核心51/51、重要200/200，blob b15e6352bb28a26a5c019c49d404515ce8e095f2；20261214 1381/1389、核心52/52、重要200/200，blob d431af7a90dce07fffb18783ce0a57ab4aed3964。四日 gate PASS，合計5517/5556。
+- 四日 pending/failedList 筆數依序10/2、9/9、12/2、8/8；差額不得臆測為已嘗試失敗。需追蹤未列入清單之缺漏。分類升級專屬測試、可靠 FIFO、真實 Artifact 恢復及下游正式驗收仍未結案。不改變21項分母、不宣稱全資料完整、不觸發或修改 YouTube 上傳安全鎖。
