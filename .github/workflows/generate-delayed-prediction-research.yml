@@ -32,6 +32,7 @@ jobs:
       - name: Verify focused regression tests
         run: |
           node --test tests/prediction_execution_policy.test.js tests/preopen_early_readiness.test.js tests/historical_external_risk_pit.test.js tests/audit_sma_backfill_content.test.js
+          node --check scripts/generate_market_environment.js
           node --check scripts/generate_all_stock_predictions.js
           node --check scripts/generate_all_stock_predictions_v2.js
       - name: Resolve exact trading date and collect audit evidence
@@ -40,9 +41,10 @@ jobs:
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
           node scripts/audit_delayed_prediction_inputs.js "$TARGET" > "$RUNNER_TEMP/delayed-input-audit.json"
           node -e 'const p=require(process.argv[1]);if(p.forecast_date!==process.env.TARGET||p.base_trade_date>=p.forecast_date||!p.pre_cutoff_anchor)throw Error("Invalid research date or anchor");require("fs").appendFileSync(process.env.GITHUB_ENV,"FORECAST_BASE_DATE="+p.base_trade_date+"\nFORECAST_TARGET_DATE="+p.forecast_date+"\n")' "$RUNNER_TEMP/delayed-input-audit.json"
-      - name: Generate isolated V1 and V2
+      - name: Generate isolated Market Environment, V1 and V2
         run: |
           set -euo pipefail
+          node scripts/generate_market_environment.js --forecast-date "$TARGET" --base-date "$FORECAST_BASE_DATE" --strict --force
           node scripts/generate_all_stock_predictions.js
           node scripts/generate_all_stock_predictions_v2.js --date "$TARGET"
       - name: Verify research manifests and formal data isolation
@@ -51,6 +53,16 @@ jobs:
           node - <<'NODE'
           const fs=require('node:fs'),assert=require('node:assert/strict');
           const date=process.env.TARGET;
+          const e=JSON.parse(fs.readFileSync('data_market_environment_delayed_research/'+date+'/market_environment.json'));
+          assert.equal(e.forecast_date_compact,date);
+          assert.equal(e.base_trade_date_compact,process.env.FORECAST_BASE_DATE);
+          assert.equal(e.research_only,true);
+          assert.equal(e.pit_verified,false);
+          assert.equal(e.eligible_for_preopen_performance,false);
+          assert.equal(e.data_freshness.status,'fresh');
+          assert.notEqual(e.environment.code,'data_invalid');
+          assert.ok(Number.isFinite(e.metrics.market_risk_score));
+          console.log(JSON.stringify({research_environment:e.environment.code,score:e.environment.score,risk:e.metrics.market_risk_score,snapshot_hash:e.snapshot_hash}));
           for(const dir of ['data_predictions_delayed_research','data_predictions_v2_delayed_research']){
             const root=dir+'/'+date;
             const m=JSON.parse(fs.readFileSync(root+'/manifest.json'));
@@ -73,12 +85,13 @@ jobs:
           }
           NODE
           git diff --exit-code
-          git status --porcelain --untracked-files=all | awk '!/^\?\? data_predictions(_v2)?_delayed_research\// {print; bad=1} END {exit bad}'
+          git status --porcelain --untracked-files=all | awk '!/^\?\? (data_predictions(_v2)?|data_market_environment)_delayed_research\// {print; bad=1} END {exit bad}'
       - name: Save isolated research results
         uses: actions/upload-artifact@v7
         with:
           name: delayed-prediction-research-${{ inputs.forecast_date }}
           path: |
+            data_market_environment_delayed_research/
             data_predictions_delayed_research/
             data_predictions_v2_delayed_research/
             ${{ runner.temp }}/delayed-input-audit.json
