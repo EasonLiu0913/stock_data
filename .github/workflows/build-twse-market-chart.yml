@@ -400,9 +400,9 @@ jobs:
             echo "Market chart behind requested date: $latest < $TARGET_DATE" >&2
             exit 1
           fi
-          git sparse-checkout add --no-cone "/data_twse_mi_index/${latest}_twse_mi_index.json" "/data_fubon/fubon_${latest}_sma.json"
+          git -c core.sparseCheckoutCone=false sparse-checkout add "/data_twse_mi_index/${latest}_twse_mi_index.json" "/data_fubon/fubon_${latest}_sma.json"
           while IFS= read -r code; do
-            git sparse-checkout add --no-cone "/data_history_sma/${code}.json"
+            git -c core.sparseCheckoutCone=false sparse-checkout add "/data_history_sma/${code}.json"
           done < <(node -e 'for(const s of require("./scripts/build_tsmc_equipment_demand_dashboard_data").STOCKS)console.log(s.code)')
           LATEST="$latest" node - <<'NODE'
           const fs = require('node:fs');
