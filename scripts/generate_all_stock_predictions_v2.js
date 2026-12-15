@@ -283,6 +283,7 @@ function main() {
   for (const file of files) {
     const source = readJson(path.join(sourceDir, file), null);
     if (!source?.stock_code || String(source.stock_code) !== file.slice(0, -5) || compactDate(source.forecast_date) !== date) throw new Error(`Invalid V1 source identity/date: ${file}`);
+    if (source.base_trade_date !== sourceManifest.base_trade_date) throw new Error(`V1 source base date mismatch: ${file}`);
     const output = transformPrediction(source);
     output.industry = stockList?.[String(output.stock_code)]?.Industry || stockList?.[String(output.stock_code)]?.industry || null;
     transformed.push(output);
@@ -312,6 +313,7 @@ function main() {
     source_directory: `data_predictions/${date}`,
     output_directory: `data_predictions_v2/${date}`,
     total_predictions: transformed.length,
+    withheld_missing_base_price: sourceManifest.withheld_missing_base_price ?? null,
     changed_direction_count: changed.length,
     changed_direction_rate: round(transformed.length ? changed.length / transformed.length * 100 : null),
     direction_distribution: countBy(transformed, (row) => row.final_direction_label),
@@ -344,8 +346,9 @@ function main() {
     forecast_date_compact: date,
     latest_date: date,
     available_dates: availableDates,
-    total_stocks: transformed.length,
+    total_stocks: sourceManifest.total_stocks ?? transformed.length,
     generated_reports: transformed.length,
+    withheld_missing_base_price: sourceManifest.withheld_missing_base_price ?? null,
     ...(sourceFingerprint ? {v1_source_fingerprint: sourceFingerprint, v1_source_commit: sourceCommit} : {}),
     source_directory: `data_predictions/${date}`,
     output_directory: `data_predictions_v2/${date}`,
