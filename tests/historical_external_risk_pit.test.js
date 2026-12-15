@@ -1,0 +1,12 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {validatePinnedExternal}=require('../scripts/reconstruct_historical_news_risk');
+const ids=['nasdaq','sp500','dow','sox','tsm_adr','usd_twd','wti_crude_oil','brent_crude_oil'];
+const date='20261214',cutoff='2026-12-15T09:00:00+08:00';
+const capture='2026-12-15T05:27:53+08:00';
+const fixture=()=>({collection_date:date,generated_at:capture,snapshot_status:{is_final:true,is_market_closed:true,needs_refresh:false,captured_at:capture},errors:[],indicators:ids.map(id=>({id,market_date:date,close:100,change_percent:-1,rows:[{date,close:100}]}))});
+test('pinned final external risk is accepted',()=>assert.equal(validatePinnedExternal(fixture(),date,cutoff).indicator_count,8));
+test('post-cutoff capture and provisional snapshot rejected',()=>{for(const patch of [{captured_at:cutoff},{is_final:false},{is_market_closed:false}]){const p=fixture();Object.assign(p.snapshot_status,patch);assert.throws(()=>validatePinnedExternal(p,date,cutoff));}});
+test('missing risk indicator or invalid numeric value rejected',()=>{const p=fixture();p.indicators.pop();assert.throws(()=>validatePinnedExternal(p,date,cutoff));const q=fixture();q.indicators[0].change_percent=null;assert.throws(()=>validatePinnedExternal(q,date,cutoff));});
+test('future rows and duplicate indicators rejected',()=>{const p=fixture();p.indicators[0].rows.push({date:'20261215'});assert.throws(()=>validatePinnedExternal(p,date,cutoff));const q=fixture();q.indicators.push(q.indicators[0]);assert.throws(()=>validatePinnedExternal(q,date,cutoff));});
