@@ -11,6 +11,11 @@ on:
         description: 'Last trading date (YYYYMMDD)'
         required: true
         type: string
+      resume_run_id:
+        description: 'Optional completed History Run ID to restore'
+        required: false
+        type: string
+        default: ''
       start_index:
         description: 'Start Index (0-based)'
         required: true
@@ -76,7 +81,55 @@ jobs:
           [[ "$START_INDEX" =~ ^[0-9]+$ && ( -z "$LIMIT" || "$LIMIT" =~ ^[1-9][0-9]*$ ) ]] || exit 1
           node --check scripts/crawl_history_sma.js
           node scripts/sma_incremental_plan.js --self-test
-          node --test tests/sma_quality_gate.test.js
+          node --test tests/sma_quality_gate.test.js tests/sma_history_failure_ledger.test.js tests/restore_sma_history_checkpoint.test.js
+      - name: Validate checkpoint source
+        id: resume
+        if: inputs.resume_run_id != ''
+        shell: bash
+        env:
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs');
+          (async()=>{
+            const id=process.env.RESUME_RUN_ID;
+            if(!/^[1-9][0-9]*$/.test(id)||id===process.env.GITHUB_RUN_ID)throw Error('Invalid prior run ID');
+            const api=process.env.GITHUB_API_URL+'/repos/'+process.env.REPO+'/actions/runs/'+id;
+            async function get(url){
+              const r=await fetch(url,{headers:{Authorization:'Bearer '+process.env.GH_TOKEN,Accept:'application/vnd.github+json'}});
+              if(!r.ok)throw Error('GitHub API '+r.status);
+              return r.json();
+            }
+            const run=await get(api);
+            if(run.status!=='completed'||run.head_branch!=='main'||run.path!=='.github/workflows/crawl-sma-history.yml'||run.repository?.full_name!==process.env.REPO)throw Error('Not a completed main History run');
+            const name='sma-history-checkpoint-'+id+'-'+run.run_attempt;
+            const list=await get(api+'/artifacts?per_page=100');
+            if(!list.artifacts?.some(a=>a.name===name&&!a.expired))throw Error('Checkpoint missing or expired');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,'artifact_name='+name+'\n');
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          NODE
+      - name: Download verified checkpoint
+        if: inputs.resume_run_id != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ steps.resume.outputs.artifact_name }}
+          run-id: ${{ inputs.resume_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/sma-history-restore
+      - name: Restore only valid missing history points
+        if: inputs.resume_run_id != ''
+        shell: bash
+        env:
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+        run: |
+          set -euo pipefail
+          mapfile -t dirs < <(find "$RUNNER_TEMP/sma-history-restore" -type d -name data_history_sma)
+          [[ "${#dirs[@]}" -eq 1 ]] || { echo "Expected exactly one history directory"; exit 1; }
+          node scripts/restore_sma_history_checkpoint.js "${dirs[0]}" "$START_DATE" "$END_DATE"
       - name: Run Crawler
         id: crawl
         shell: bash
@@ -106,8 +159,10 @@ jobs:
           fi
 
       - name: Commit and push changes
+        shell: bash
         if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
         run: |
+          set -euo pipefail
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add data_history_sma/ data_fubon/
