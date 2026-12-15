@@ -23,6 +23,8 @@ jobs:
       actions: read
     outputs:
       generated: ${{ steps.saved.outputs.generated }}
+      reused_run: ${{ steps.dedupe.outputs.reused_run }}
+      reused_artifact: ${{ steps.dedupe.outputs.reused_artifact }}
     env:
       TARGET: ${{ inputs.forecast_date }}
       PREDICTION_DELAYED_RESEARCH: '1'
@@ -50,6 +52,8 @@ jobs:
               case "$workflow" in
                 .github/workflows/daily-stock-prediction.yml|.github/workflows/prepare-market-environment.yml|.github/workflows/generate-delayed-prediction-research.yml)
                   echo "reuse=true" >> "$GITHUB_OUTPUT"
+                  echo "reused_run=$run" >> "$GITHUB_OUTPUT"
+                  echo "reused_artifact=$artifact" >> "$GITHUB_OUTPUT"
                   echo "- Reused validated research artifact: https://github.com/$REPO/actions/runs/$run/artifacts/$artifact" >> "$GITHUB_STEP_SUMMARY"
                   exit 0 ;;
               esac
@@ -144,7 +148,7 @@ jobs:
         run: echo 'generated=true' >> "$GITHUB_OUTPUT"
   archive:
     needs: research
-    if: needs.research.outputs.generated == 'true'
+    if: needs.research.outputs.generated == 'true' || needs.research.outputs.reused_artifact != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -156,11 +160,34 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+      - name: Check durable archive before downloading
+        id: existing_archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
+          dest="data_delayed_prediction_archive/$TARGET"
+          if [ -e "$dest" ]; then
+            test -s "$dest/run-id.txt"
+            sha256sum -c "$dest/sha256.txt"
+            echo 'complete=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v7
+        if: steps.existing_archive.outputs.complete != 'true' && needs.research.outputs.generated == 'true'
         with:
           name: delayed-prediction-research-v2-${{ inputs.forecast_date }}
           path: ${{ runner.temp }}/delayed-research
+      - uses: actions/download-artifact@v7
+        if: steps.existing_archive.outputs.complete != 'true' && needs.research.outputs.generated != 'true'
+        with:
+          artifact-ids: ${{ needs.research.outputs.reused_artifact }}
+          run-id: ${{ needs.research.outputs.reused_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/delayed-research
       - name: Archive validated research only
+        if: steps.existing_archive.outputs.complete != 'true'
+        env:
+          SOURCE_RUN: ${{ needs.research.outputs.reused_run || github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -175,7 +202,7 @@ jobs:
           mkdir -p "$destination"
           tar -czf "$destination/research.tar.gz" -C "$src" .
           sha256sum "$destination/research.tar.gz" > "$destination/sha256.txt"
-          printf '%s\n' "$GITHUB_RUN_ID" > "$destination/run-id.txt"
+          printf '%s\n' "$SOURCE_RUN" > "$destination/run-id.txt"
           git add -- "$destination"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
