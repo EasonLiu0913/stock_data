@@ -52,11 +52,11 @@ permissions:
   id-token: write
 
 # Publication layer only: this workflow never commits repository data and always
-# rebuilds from the latest main. Newer publication requests may therefore cancel
-# stale Pages-only runs without losing committed data.
+# rebuilds from the latest main. Preserve the active deployment so frequent
+# data commits cannot starve publication; pending requests may be coalesced.
 concurrency:
   group: github-pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
