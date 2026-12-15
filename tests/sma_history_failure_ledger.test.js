@@ -1,0 +1,15 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {reconcile,apply}=require('../scripts/sma_history_failure_ledger');
+const date='20261210',key='2026/12/10';
+const row={Price:10,Open:9,High:11,Low:8,Volume:100,SMA5:9};
+const failure=stock=>({stock,error:'unavailable',url:'https://example.invalid'});
+test('unattempted stocks are not invented as failures',()=>assert.deepEqual(reconcile({date,data:{},previous:[],attempted:[failure('2330')]}),[failure('2330')]));
+test('existing classification survives repeat failure',()=>{const old={...failure('2431'),classification:'SUSPENDED_NO_RETRY'};assert.deepEqual(reconcile({date,data:{},previous:[old],attempted:[failure('2431')]}),[old]);});
+test('valid exact date clears previous and attempted failure',()=>assert.deepEqual(reconcile({date,data:{2330:{[key]:row}},previous:[failure('2330')],attempted:[failure('2330')]}),[]));
+test('wrong date and null SMA do not resolve failures',()=>assert.equal(reconcile({date,data:{2330:{'2026/12/14':row},2317:{[key]:{...row,SMA5:null}}},previous:[failure('2330'),failure('2317')],attempted:[]}).length,2));
+test('duplicate stock failure entries deduplicate',()=>assert.equal(reconcile({date,data:{},previous:[failure('2330')],attempted:[failure('2330'),failure('2330')]}).length,1));
+test('invalid ledger or path-like stock rejected',()=>{assert.throws(()=>reconcile({date,data:{},previous:{},attempted:[]}));assert.throws(()=>reconcile({date,data:{},previous:[],attempted:[failure('../2330')]}));});
+test('apply persists exact-date ledger and clears recovered stock',()=>{const root=fs.mkdtempSync(path.join(os.tmpdir(),'sma-ledger-'));try{const dir=path.join(root,'data_fubon');const f=path.join(dir,'fubon_'+date+'_sma_failedList.json');apply(root,{[date]:[failure('2330')]});assert.deepEqual(JSON.parse(fs.readFileSync(f)),[failure('2330')]);fs.writeFileSync(path.join(dir,'fubon_'+date+'_sma.json'),JSON.stringify({2330:{[key]:row}}));apply(root,{[date]:[]});assert.equal(fs.existsSync(f),false);}finally{fs.rmSync(root,{recursive:true,force:true});}});
