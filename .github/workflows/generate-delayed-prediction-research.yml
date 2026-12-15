@@ -1,0 +1,81 @@
+name: "[06 回填修復] Generate Delayed Prediction Research"
+on:
+  workflow_dispatch:
+    inputs:
+      forecast_date:
+        description: '預測交易日 YYYYMMDD'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      TARGET: ${{ inputs.forecast_date }}
+      PREDICTION_DELAYED_RESEARCH: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify focused regression tests
+        run: |
+          node --test tests/prediction_execution_policy.test.js tests/preopen_early_readiness.test.js tests/historical_external_risk_pit.test.js tests/audit_sma_backfill_content.test.js
+          node --check scripts/generate_all_stock_predictions.js
+          node --check scripts/generate_all_stock_predictions_v2.js
+      - name: Resolve exact trading date and collect audit evidence
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
+          node scripts/audit_delayed_prediction_inputs.js "$TARGET" > "$RUNNER_TEMP/delayed-input-audit.json"
+          node -e 'const p=require(process.argv[1]);if(p.forecast_date!==process.env.TARGET||p.base_trade_date>=p.forecast_date||!p.pre_cutoff_anchor)throw Error("Invalid research date or anchor");require("fs").appendFileSync(process.env.GITHUB_ENV,"FORECAST_BASE_DATE="+p.base_trade_date+"\nFORECAST_TARGET_DATE="+p.forecast_date+"\n")' "$RUNNER_TEMP/delayed-input-audit.json"
+      - name: Generate isolated V1 and V2
+        run: |
+          set -euo pipefail
+          node scripts/generate_all_stock_predictions.js
+          node scripts/generate_all_stock_predictions_v2.js --date "$TARGET"
+      - name: Verify research manifests and formal data isolation
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const date=process.env.TARGET;
+          for(const dir of ['data_predictions_delayed_research','data_predictions_v2_delayed_research']){
+            const root=dir+'/'+date;
+            const m=JSON.parse(fs.readFileSync(root+'/manifest.json'));
+            const files=fs.readdirSync(root).filter(f=>/^\d{4,6}\.json$/.test(f));
+            assert.equal(m.research_only,true);
+            assert.equal(m.pit_verified,false);
+            assert.equal(m.eligible_for_preopen_performance,false);
+            assert.equal(m.forecast_date_compact,date);
+            assert.equal(m.base_trade_date.replaceAll('-',''),process.env.FORECAST_BASE_DATE);
+            assert.ok(files.length>0);
+            assert.equal(files.length,m.generated_reports);
+            for(const file of files){
+              const p=JSON.parse(fs.readFileSync(root+'/'+file));
+              assert.equal(p.research_only,true);
+              assert.equal(p.pit_verified,false);
+              assert.equal(p.eligible_for_preopen_performance,false);
+              assert.equal(p.base_trade_date,m.base_trade_date);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'- '+dir+': '+files.length+' research reports; excluded from preopen performance\n');
+          }
+          NODE
+          git diff --exit-code
+          git status --porcelain --untracked-files=all | awk '!/^\?\? data_predictions(_v2)?_delayed_research\// {print; bad=1} END {exit bad}'
+      - name: Save isolated research results
+        uses: actions/upload-artifact@v7
+        with:
+          name: delayed-prediction-research-${{ inputs.forecast_date }}
+          path: |
+            data_predictions_delayed_research/
+            data_predictions_v2_delayed_research/
+            ${{ runner.temp }}/delayed-input-audit.json
+          if-no-files-found: error
+          retention-days: 14
