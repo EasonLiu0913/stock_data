@@ -1,0 +1,16 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {evaluateEarly}=require('../scripts/preopen_early_readiness');
+const {applyEarlyReadiness}=require('../scripts/preopen_schedule_v4');
+const {PRIMARY_IDS}=require('../scripts/market_environment_lib');
+const now=Date.parse('2026-12-15T06:00:00+08:00');
+const external={collection_date:'20261214',snapshot_status:{is_final:true,needs_refresh:false,captured_at:'2026-12-15T05:45:00+08:00'},indicators:PRIMARY_IDS.map(id=>({id,market_date:'20261214',rows:[{date:'20261214',close:100}]})),errors:[]};
+const opts={forecastDate:'20261215',baseDate:'20261214',now,completedUsDate:'20261214',expectedUsDate:'20261214',external,checkLocal:()=>true};
+test('complete final external and local sources permit early execution',()=>assert.deepEqual(evaluateEarly(opts),{ready:true,reason:'EARLY_READY'}));
+test('unfinished US session blocks early execution',()=>assert.equal(evaluateEarly({...opts,completedUsDate:'20261211'}).reason,'US_SESSION_NOT_COMPLETED'));
+test('provisional and stale external sources block early execution',()=>{for(const e of [{...external,snapshot_status:{...external.snapshot_status,is_final:false}},{...external,collection_date:'20261211'},{...external,indicators:external.indicators.slice(1)}])assert.equal(evaluateEarly({...opts,external:e}).reason,'US_FINAL_UNVERIFIED');});
+test('future capture or row cannot enter early readiness',()=>{assert.equal(evaluateEarly({...opts,external:{...external,snapshot_status:{...external.snapshot_status,captured_at:'2026-12-15T07:00:00+08:00'}}}).ready,false);assert.equal(evaluateEarly({...opts,external:{...external,indicators:[...external.indicators,{id:'extra',rows:[{date:'20261215'}]}]}}).reason,'FUTURE_EXTERNAL_ROWS');});
+test('missing local sources and thrown validator fail closed',()=>{for(const checkLocal of [()=>false,()=>{throw Error('missing');}])assert.equal(evaluateEarly({...opts,checkLocal}).reason,'LOCAL_DATA_NOT_READY');});
+test('outside target preopen window blocks early route',()=>{for(const time of ['2026-12-14T23:59:59+08:00','2026-12-15T09:00:00+08:00'])assert.equal(evaluateEarly({...opts,now:Date.parse(time)}).reason,'OUTSIDE_PREOPEN_WINDOW');});
+test('only WAITING_DATA can be promoted by early readiness',()=>{const r={status:'WAITING_DATA',collection_due:false,forecast_target_date_compact:'20261215',base_trade_date_compact:'20261214'};assert.equal(applyEarlyReadiness(r,now,()=>({ready:true})).status,'EARLY_READY');assert.equal(applyEarlyReadiness(r,now,()=>({ready:false})).collection_due,false);assert.equal(applyEarlyReadiness(r,now,()=>{throw Error('fail');}).early_readiness.reason,'READINESS_CHECK_FAILED');for(const status of ['CUTOFF_EXCEEDED','NON_TRADING_DATE','DUE']){const original={...r,status};assert.strictEqual(applyEarlyReadiness(original,now,()=>{throw Error('must not call');}),original);}});
