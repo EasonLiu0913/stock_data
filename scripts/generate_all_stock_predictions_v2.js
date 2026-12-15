@@ -5,8 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const V1_DIR = path.join(ROOT, 'data_predictions');
-const V2_DIR = path.join(ROOT, 'data_predictions_v2');
+const RESEARCH = process.env.PREDICTION_DELAYED_RESEARCH === '1';
+const V1_NAME = RESEARCH ? 'data_predictions_delayed_research' : 'data_predictions';
+const V2_NAME = RESEARCH ? 'data_predictions_v2_delayed_research' : 'data_predictions_v2';
+const V1_DIR = path.join(ROOT, V1_NAME);
+const V2_DIR = path.join(ROOT, V2_NAME);
 const STOCK_LIST = path.join(ROOT, 'data_twse', 'twse_industry_Stock.json');
 const METHOD_VERSION = '2.0.1-experimental';
 
@@ -261,6 +264,9 @@ function main() {
   if (compactDate(sourceManifest.forecast_date_compact || sourceManifest.forecast_date) !== date) {
     throw new Error('V1 manifest forecast date mismatch');
   }
+  if (RESEARCH && (!args.date || args.requireSourceFingerprint || sourceManifest.research_only!==true || sourceManifest.eligible_for_preopen_performance!==false || sourceManifest.pit_verified!==false || !['delayed_reconstruction','historical_reconstruction'].includes(sourceManifest.prediction_mode))) throw Error('Invalid isolated research source');
+  if (!RESEARCH && sourceManifest.research_only===true) throw Error('Research source cannot be published as formal V2');
+  const researchMetadata=RESEARCH?{research_only:true,pit_verified:false,eligible_for_preopen_performance:false}:{};
   const sourceFingerprint = args.requireSourceFingerprint ? require('./prediction_v1_source_fingerprint').fingerprintV1({date}) : null;
   let sourceCommit = null;
   if (sourceFingerprint) {
@@ -284,7 +290,8 @@ function main() {
     const source = readJson(path.join(sourceDir, file), null);
     if (!source?.stock_code || String(source.stock_code) !== file.slice(0, -5) || compactDate(source.forecast_date) !== date) throw new Error(`Invalid V1 source identity/date: ${file}`);
     if (source.base_trade_date !== sourceManifest.base_trade_date) throw new Error(`V1 source base date mismatch: ${file}`);
-    const output = transformPrediction(source);
+    if(RESEARCH && (source.research_only!==true || source.prediction_mode!==sourceManifest.prediction_mode || source.eligible_for_preopen_performance!==false || source.pit_verified!==false)) throw Error('Invalid research stock metadata: '+file);
+    const output = {...transformPrediction(source),...researchMetadata};
     output.industry = stockList?.[String(output.stock_code)]?.Industry || stockList?.[String(output.stock_code)]?.industry || null;
     transformed.push(output);
   }
@@ -296,7 +303,7 @@ function main() {
   fs.mkdirSync(outputDir, { recursive: true });
   for (const output of transformed) writeJson(path.join(outputDir, `${output.stock_code}.json`), output);
 
-  for (const supporting of ['market-snapshot.json', 'missing-data-stocks.json', 'input-validation.json', 'generation-status.txt', 'generation.log']) {
+  for (const supporting of ['market-snapshot.json', 'missing-data-stocks.json', 'input-validation.json', 'generation-status.txt', 'generation.log', 'reconstructed-risk.json']) {
     const source = path.join(sourceDir, supporting);
     if (fs.existsSync(source)) fs.copyFileSync(source, path.join(outputDir, supporting));
   }
@@ -306,12 +313,13 @@ function main() {
     methodology_version: METHOD_VERSION,
     generated_at: new Date().toISOString(),
     prediction_mode: sourceManifest.prediction_mode || 'unverified_legacy',
+    ...researchMetadata,
     decision_cutoff: sourceManifest.decision_cutoff || null,
     forecast_date: sourceManifest.forecast_date,
     base_trade_date: sourceManifest.base_trade_date,
     source_methodology_version: sourceManifest.methodology_version,
-    source_directory: `data_predictions/${date}`,
-    output_directory: `data_predictions_v2/${date}`,
+    source_directory: `${V1_NAME}/${date}`,
+    output_directory: `${V2_NAME}/${date}`,
     total_predictions: transformed.length,
     withheld_missing_base_price: sourceManifest.withheld_missing_base_price ?? null,
     changed_direction_count: changed.length,
@@ -340,6 +348,7 @@ function main() {
     methodology_version: METHOD_VERSION,
     generated_at: summary.generated_at,
     prediction_mode: summary.prediction_mode,
+    ...researchMetadata,
     decision_cutoff: summary.decision_cutoff,
     base_trade_date: sourceManifest.base_trade_date,
     forecast_date: sourceManifest.forecast_date,
@@ -350,9 +359,9 @@ function main() {
     generated_reports: transformed.length,
     withheld_missing_base_price: sourceManifest.withheld_missing_base_price ?? null,
     ...(sourceFingerprint ? {v1_source_fingerprint: sourceFingerprint, v1_source_commit: sourceCommit} : {}),
-    source_directory: `data_predictions/${date}`,
-    output_directory: `data_predictions_v2/${date}`,
-    latest_summary: `data_predictions_v2/${date}/summary-v2.json`,
+    source_directory: `${V1_NAME}/${date}`,
+    output_directory: `${V2_NAME}/${date}`,
+    latest_summary: `${V2_NAME}/${date}/summary-v2.json`,
   };
   writeJson(path.join(outputDir, 'manifest.json'), manifest);
   const previousLatest = compactDate(previous.latest_date || previous.forecast_date_compact);
