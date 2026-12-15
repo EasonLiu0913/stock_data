@@ -18,6 +18,7 @@ const END_DATE_STR = getArg('--end');
 const rangeMode = Boolean(END_DATE_STR);
 const { validRow, stockCodes } = require('./sma_incremental_plan');
 const { rankImportantStocks } = require('./twse_important_stocks');
+const { classifySuspendedRetry, classifyListingRetry } = require('./sma_suspension_policy');
 const { loadTwseTradingCalendar, writeJsonAtomic } = require('./lib/range_backfill');
 const validPoint = p => !!p && validRow({Price:p.price,Open:p.open,High:p.high,Low:p.low,Volume:p.volume,SMA5:p.sma5});
 if(rangeMode && (!argStart || !/^\d{4}\/\d{2}\/\d{2}$/.test(argStart) || !/^\d{4}\/\d{2}\/\d{2}$/.test(END_DATE_STR) || argStart > END_DATE_STR)) throw Error('Invalid explicit SMA range');
@@ -88,6 +89,20 @@ const REGEX_PATTERNS = {
     const saveLedger=()=>{if(rangeMode&&ledgerFile)writeJsonAtomic(path.resolve(ledgerFile),ledger);};
     saveLedger();
     const recordFailures=(stock,dates,error)=>{for(const d of dates)ledger[d.replaceAll('/','')].push({stock,url:`https://fubon-ebrokerdj.fbs.com.tw/z/zc/zcw/zcw1_${stock}.djhtm`,error});saveLedger();};
+    const readOptional=f=>fs.existsSync(f)?JSON.parse(fs.readFileSync(f,'utf8')):null;
+    const evidenceByDate=new Map(requestedDates.map(d=>{
+        const date=d.replaceAll('/','');
+        const previous=readOptional(path.join(DAILY_SMA_DIR,'fubon_'+date+'_sma_failedList.json'))||[];
+        return [d,{date,previous:new Map(previous.map(i=>[String(i.stock),i])),suspension:readOptional(path.join(__dirname,'../data_twse_suspension_evidence',date+'.json')),listing:readOptional(path.join(DAILY_SMA_DIR,'sma_listing_evidence',date+'.json'))}];
+    }));
+    const classifyMissing=(code,d)=>{
+        const e=evidenceByDate.get(d);
+        const item=e.previous.get(code)||{stock:code,url:`https://fubon-ebrokerdj.fbs.com.tw/z/zc/zcw/zcw1_${code}.djhtm`,error:'Target-date SMA unavailable or invalid'};
+        const suspension=classifySuspendedRetry(item,e.date,e.suspension);
+        if(suspension)return {...item,retryStatus:'SUSPENDED_NO_RETRY',suspension};
+        const listing=classifyListingRetry(item,e.date,e.listing);
+        return listing?{...item,retryStatus:listing.status,listing}:null;
+    };
     const tradingCalendar = loadTradingCalendar();
     const nonTradingCalendar = loadNonTradingCalendar();
     addKnownDailySmaDates(tradingCalendar);
@@ -152,7 +167,15 @@ const REGEX_PATTERNS = {
         }
 
         if(rangeMode){
-            const pending=requestedDates.filter(d=>!validRow(dailyCache.get(d)?.[stock.code]?.[d])&&!validPoint(existingData[d]));
+            const pending=requestedDates.filter(d=>{
+                if(validRow(dailyCache.get(d)?.[stock.code]?.[d])||validPoint(existingData[d]))return false;
+                const classified=classifyMissing(stock.code,d);
+                if(!classified)return true;
+                ledger[d.replaceAll('/','')].push(classified);
+                saveLedger();
+                console.log(`[${stock.code}] ${d} verified ${classified.retryStatus}; no crawl`);
+                return false;
+            });
             crawlPlan={shouldCrawl:pending.length>0,stopDate:pending[0]||TARGET_DATE_STR,reason:`explicit range: ${pending.length} missing dates`,pending};
         }
         if (!crawlPlan.shouldCrawl) {
