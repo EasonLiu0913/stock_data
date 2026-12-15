@@ -1,0 +1,14 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {compareSma}=require('../scripts/audit_sma_backfill_content');
+const date='2026/12/14',base='20261214';
+const row={Price:100,Open:99,High:102,Low:98,Volume:1000,SMA5:98,SMA20:95,SMA60:90};
+const data=r=>({'2330':{[date]:r}});
+test('valid historical additions are distinguished from revisions',()=>{const p=compareSma({},data(row),base);assert.equal(p.counts.added_valid,1);assert.equal(p.existing_valid_rows_preserved,true);assert.equal(p.prediction_allowed,false);});
+test('invalid historical rows can be repaired',()=>assert.equal(compareSma(data({...row,Price:null}),data(row),base).counts.repaired_invalid,1));
+test('numeric string formatting does not change values',()=>assert.equal(compareSma(data(row),data({...row,Price:'100.0'}),base).counts.unchanged,1));
+test('existing valid prices and moving averages cannot silently change',()=>{for(const patch of [{Price:101},{SMA20:96}]){const p=compareSma(data(row),data({...row,...patch}),base);assert.equal(p.counts.changed_valid,1);assert.equal(p.existing_valid_rows_preserved,false);}});
+test('removed or invalid existing rows are reported',()=>{assert.equal(compareSma(data(row),{},base).counts.removed_valid,1);assert.equal(compareSma(data(row),data({...row,High:1}),base).counts.removed_valid,1);});
+test('future rows excluded from historical counts',()=>{const p=compareSma({}, {'2330':{'2026/12/15':row}},base);assert.equal(p.counts.future_excluded,1);assert.equal(p.counts.added_valid,0);});
+test('invalid new OHLC rows do not qualify',()=>assert.equal(compareSma({},data({...row,Volume:-1}),base).counts.invalid,1));
