@@ -469,3 +469,10 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - 正式 Node Regression Run 49448983659 / job 152217410259 SUCCESS，11項 History 專屬測試均 PASS。正式 History Run 49452586356 / job 152229478562 SUCCESS；16/16 共用及 History 測試 PASS；start_index=0、limit=20、20261209~20261214，實際6檔爬取、4檔各新增2日歷史資料；合併四日、commit/push、品質 gate 全成功；resume 三步 skipped。
 - 固定資料 commit ac8cb4343957f876154ed2515f2837844c322039（2026-12-15 11:12:33 Taipei）。獨立重算：20261209 1379/1389、核心51/51、重要200/200，blob ce63258ba4030fe7185223f0ce1a0e1ee7b9bcf2；20261210 1380/1389、核心52/52、重要200/200，blob 2da32536f190c271faa207be0a967d74c88276e8；20261211 1377/1389、核心51/51、重要200/200，blob b15e6352bb28a26a5c019c49d404515ce8e095f2；20261214 1381/1389、核心52/52、重要200/200，blob d431af7a90dce07fffb18783ce0a57ab4aed3964。四日 gate PASS，合計5517/5556。
 - 四日 pending/failedList 筆數依序10/2、9/9、12/2、8/8；差額不得臆測為已嘗試失敗。需追蹤未列入清單之缺漏。分類升級專屬測試、可靠 FIFO、真實 Artifact 恢復及下游正式驗收仍未結案。不改變21項分母、不宣稱全資料完整、不觸發或修改 YouTube 上傳安全鎖。
+
+
+## 融資維持率分級品質驗收（2026-12-15）
+
+- P0-02 依 Owner 指示採分級驗收：同日官方成交金額排名須驗證，核心缺漏為零、重要覆蓋率至少98%、納入估值股票整體至少95%；正式 COMPLETE 與 ACCEPTABLE_PARTIAL 必須區分。後者只允許 ratioKind=LOWER_BOUND、有限 usableMaintenanceRatio、正分母與保留 missingPrices；不得把 maintenanceRatio=null 轉為零或完整估值。此為專案自訂公式，不是官方全市場維持率。
+- 20261214 正式 Run 49427901377 / job 152145050363 SUCCESS，測試、重算、push、品質 gate 均成功；資料 commit 322e804815，main blob 7cb769f483191c06cb46e11b4527ce7017782ef9。926/929=99.6771%，重要100%、coreMissing=[]、rankingVerified=true；6108/6141/7760 共3365張未估值。maintenanceRatio=null、usableMaintenanceRatio=126.8988753516474、ratioKind=LOWER_BOUND、valuationStatus=ACCEPTABLE_PARTIAL。下限只代表已觀測估值，不宣稱缺漏金額已知或完整精確比率。
+- 下游須明確保留品質及下限語義；不得用事後資料補造開盤前預測。此項正式品質 gate 通過不等於全部21項或所有下游已驗收。保留全部 YouTube 安全鎖。
