@@ -19,6 +19,7 @@ on:
       - "scripts/prepare_pages_site.sh"
       - "scripts/prepare_eps_valuation_pages_payload.js"
       - "scripts/scan_pages_dependencies.js"
+      - "scripts/verify_delayed_prediction_archive.js"
       - "scripts/trim_pages_artifact.js"
       - "scripts/apply_pages_size_budget.js"
       - "scripts/validate_pages_fubon_freshness.js"
@@ -208,6 +209,11 @@ jobs:
             echo 'Pages artifact is missing the requested 20260803 margin balance file.' >&2
             exit 1
           }
+
+          # Verify actual published research archives using the browser page logic.
+          if [ -d _site/data_delayed_prediction_archive ]; then
+            node scripts/verify_delayed_prediction_archive.js _site
+          fi
 
           node scripts/prepare_eps_valuation_pages_payload.js --site _site | tee /tmp/eps-pages-payload-summary.json
           test -s _site/data_prediction_analysis/eps-valuation/valuation-summary.json
