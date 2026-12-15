@@ -116,8 +116,8 @@ function audit(root = process.cwd()) {
   if (!hasCanonicalPagesGroup(deploy)) {
     errors.push(`${CANONICAL_DEPLOY}: concurrency group must be exactly github-pages`);
   }
-  if (!hasCancelTrue(deploy) || hasCancelFalse(deploy)) {
-    errors.push(`${CANONICAL_DEPLOY}: Pages publication layer must use cancel-in-progress: true so stale deployments are superseded`);
+  if (!hasCancelFalse(deploy) || hasCancelTrue(deploy)) {
+    errors.push(`${CANONICAL_DEPLOY}: Pages publication layer must use cancel-in-progress: false to prevent deployment starvation`);
   }
   if (!hasWorkflowCall(deploy)) {
     errors.push(`${CANONICAL_DEPLOY}: must expose workflow_call for explicit chaining`);
@@ -142,8 +142,8 @@ function audit(root = process.cwd()) {
 
     // Layering invariant:
     // 1. Repository/data writers must never be cancelled after partial work.
-    // 2. The canonical Pages publisher is intentionally cancelable because it
-    //    rebuilds from the latest committed main and does not mutate repository data.
+    // 2. The canonical Pages publisher must finish an active deployment;
+    //    pending requests may be superseded, and each run checks out main.
     if (name !== CANONICAL_DEPLOY && writer && cancelTrue) {
       errors.push(`${name}: repository/data write layer must use cancel-in-progress: false (or omit cancellation); committed progress must not be discarded`);
     }
@@ -164,9 +164,9 @@ function audit(root = process.cwd()) {
 
   // The canonical deploy workflow still supports push as a compatibility fallback.
   // Explicit workflow_call plus push fallback can request duplicate publications,
-  // but stale Pages-only runs are safe to cancel because each run checks out main.
+  // but pending requests may be superseded without cancelling active publication.
   if (hasPushDataPath(deploy)) {
-    warnings.push(`${CANONICAL_DEPLOY}: data/normalized push fallback is enabled; duplicate publication requests may occur, but stale Pages runs are superseded safely`);
+    warnings.push(`${CANONICAL_DEPLOY}: data/normalized push fallback is enabled; duplicate publication requests may occur; active publication is protected and pending requests may be superseded`);
   }
 
   return {
@@ -184,14 +184,14 @@ function selfTest() {
   const dir = path.join(root, '.github', 'workflows');
   fs.mkdirSync(dir, { recursive: true });
 
-  fs.writeFileSync(path.join(dir, CANONICAL_DEPLOY), `on:\n  workflow_call:\npermissions:\n  contents: read\n  pages: write\nconcurrency:\n  group: github-pages\n  cancel-in-progress: true\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: main\n      - uses: actions/deploy-pages@v4\n`);
+  fs.writeFileSync(path.join(dir, CANONICAL_DEPLOY), `on:\n  workflow_call:\npermissions:\n  contents: read\n  pages: write\nconcurrency:\n  group: github-pages\n  cancel-in-progress: false\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: main\n      - uses: actions/deploy-pages@v4\n`);
   fs.writeFileSync(path.join(dir, 'caller.yml'), `on:\n  workflow_dispatch:\npermissions:\n  contents: write\nconcurrency:\n  group: caller\n  cancel-in-progress: false\njobs:\n  write:\n    runs-on: ubuntu-latest\n    steps:\n      - run: git commit -am test && git push origin HEAD:main\n  deploy:\n    needs: write\n    uses: ./.github/workflows/deploy-pages.yml\n`);
   fs.writeFileSync(path.join(dir, 'analysis-only.yml'), `on:\n  workflow_dispatch:\nconcurrency:\n  group: analysis-only\n  cancel-in-progress: true\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo safe-to-cancel\n`);
 
   let result = audit(root);
   if (result.errors.length) throw new Error(`Expected clean layered self-test, got: ${result.errors.join('; ')}`);
   if (!result.repositoryWriters.includes('caller.yml')) throw new Error('Expected caller.yml to be classified as repository writer');
-  if (!result.cancelableWorkflows.includes(CANONICAL_DEPLOY)) throw new Error('Expected canonical Pages workflow to be cancelable');
+  if (result.cancelableWorkflows.includes(CANONICAL_DEPLOY)) throw new Error('Expected canonical Pages workflow to protect active publication');
 
   fs.writeFileSync(path.join(dir, 'caller.yml'), `on:\n  workflow_dispatch:\npermissions:\n  contents: write\nconcurrency:\n  group: caller\n  cancel-in-progress: true\njobs:\n  write:\n    runs-on: ubuntu-latest\n    steps:\n      - run: git commit -am test && git push origin HEAD:main\n  deploy:\n    needs: write\n    uses: ./.github/workflows/deploy-pages.yml\n`);
   result = audit(root);
@@ -200,10 +200,10 @@ function selfTest() {
   }
 
   fs.writeFileSync(path.join(dir, 'caller.yml'), `on:\n  workflow_dispatch:\npermissions:\n  contents: write\nconcurrency:\n  group: caller\n  cancel-in-progress: false\njobs:\n  write:\n    runs-on: ubuntu-latest\n    steps:\n      - run: git commit -am test && git push origin HEAD:main\n  deploy:\n    needs: write\n    uses: ./.github/workflows/deploy-pages.yml\n`);
-  fs.writeFileSync(path.join(dir, CANONICAL_DEPLOY), `on:\n  workflow_call:\npermissions:\n  contents: read\n  pages: write\nconcurrency:\n  group: github-pages\n  cancel-in-progress: false\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: main\n      - uses: actions/deploy-pages@v4\n`);
+  fs.writeFileSync(path.join(dir, CANONICAL_DEPLOY), `on:\n  workflow_call:\npermissions:\n  contents: read\n  pages: write\nconcurrency:\n  group: github-pages\n  cancel-in-progress: true\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: main\n      - uses: actions/deploy-pages@v4\n`);
   result = audit(root);
-  if (!result.errors.some((item) => item.includes('publication layer must use cancel-in-progress: true'))) {
-    throw new Error('Expected non-cancelable Pages publisher regression to be detected');
+  if (!result.errors.some((item) => item.includes('publication layer must use cancel-in-progress: false'))) {
+    throw new Error('Expected cancelable Pages publisher regression to be detected');
   }
 
   fs.rmSync(root, { recursive: true, force: true });
