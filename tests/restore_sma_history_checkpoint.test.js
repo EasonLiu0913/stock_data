@@ -1,0 +1,9 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {mergePoints,restore}=require('../scripts/restore_sma_history_checkpoint');
+const d='2026/12/10',other='2026/12/11',point={price:10,open:9,high:11,low:8,volume:100,sma5:9};
+test('restore preserves valid current point',()=>assert.deepEqual(mergePoints({[d]:point},{[d]:{...point,price:12}},[d]),{merged:{[d]:point},added:0}));
+test('restore fills invalid point only within requested dates',()=>assert.deepEqual(mergePoints({[d]:{price:null}},{[d]:point,[other]:point},[d]),{merged:{[d]:point},added:1}));
+test('restore rejects invalid incoming point and object',()=>{assert.equal(mergePoints({}, {[d]:{...point,sma5:null}},[d]).added,0);assert.throws(()=>mergePoints({},[],[d]));});
+test('restore uses trading calendar and current universe',()=>{const root=fs.mkdtempSync(path.join(os.tmpdir(),'sma-restore-'));try{const put=(p,v)=>{const f=path.join(root,p);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,JSON.stringify(v));};put('data_twse_market_chart/market_chart.json',{data:[{date:'20261210'},{date:'20261211'}]});fs.mkdirSync(path.join(root,'data_twse'));fs.writeFileSync(path.join(root,'data_twse/twse_industry.csv'),'code,name\n2330,A\n');put('source/2330.json',{[d]:point,[other]:point});put('source/9999.json',{[d]:point});assert.equal(restore(root,path.join(root,'source'),'20261210','20261210'),1);assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root,'data_history_sma/2330.json'))),{[d]:point});assert.equal(fs.existsSync(path.join(root,'data_history_sma/9999.json')),false);assert.equal(restore(root,path.join(root,'source'),'20261210','20261210'),0);assert.throws(()=>restore(root,path.join(root,'source'),'20261209','20261210'));}finally{fs.rmSync(root,{recursive:true,force:true});}});
