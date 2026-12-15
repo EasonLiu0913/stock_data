@@ -449,3 +449,12 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - Node Regression #956 Run 48251121755 / job 148121498733 completed SUCCESS: 2135 tests, 2135 pass, 0 fail, 0 skipped; syntax and tracked-tree cleanliness PASS; log timestamp 2026-12-09T07:27:59Z. Owner supplied dashboard JSON matching 20261208 repository snapshot, generated_at 2026-12-09T06:31:06.393Z, six unique stocks, six valid close prices and source fields. Public URL provenance of pasted payload and actual HTML rendering not independently confirmed; do not mark independent front-end verification PASS without evidence.
 
 - 2026-12-09 owner front-end acceptance: displayed `價格日：20261208｜TWSE 上市`, matching supplied dashboard JSON and repository snapshot. Owner-reported date/scope verification PASS; independent HTTP/browser inspection and per-row rendered values were not performed by assistant. Dashboard repair checklist closed 13/13 for agreed date/scope acceptance; subsequent scheduled refresh remains subject to normal freshness audit. No YouTube dispatch or lock changes.
+
+
+## SMA v4.1 分級品質驗收（2026-12-15）
+
+- P0-09 SMA 採分級品質門檻，不再要求所有非核心股票完整才可通過 SMA 品質 gate。此規則僅適用 SMA，不改變 21 項分母或其他資料來源的驗收條件。
+- 現行暫行 policy `sma-v4.1-turnover-provisional`：當日 TWSE 官方成交金額前50名普通四碼股票加固定代表股 1101、2330、2317、2882，核心有效率100%；前200名加核心，重要股票有效率至少98%；動態 CSV 股票清單整體至少95%。有效列依 validRow（Price/Open/High/Low/Volume/SMA5 數字且 Price>0）；其他均線可用性另列，不宣稱全部均線完整。官方排名必須同日、stat OK，至少900筆且排名列無重複或無效金額；歷史動態清單非已驗證 PIT universe。市值型核心清單尚待正式歷史來源，不得使用今日排名冒充歷史排名。
+- 保留真實缺漏及 failedList，後續僅增量補抓，不因小型股缺漏全量重抓，不填造數值。品質 gate PASS 不等同正式下游執行或全部21項 PASS。
+- 程式 Commit f0259774f941e0e3fbab34c8930b00a85d6d0a99；Node regression 49265094813 / 151568709979 SUCCESS，五項新 gate 測試均 PASS。Checkpoint artifact v7 修復 831c5f41b6654dbc89e8bd5671de49eb9f5e927d；Node24 49265863838、日期回歸 49265863938、Summary 49265863839、Public registry 49265863828、Scheduled registry 49265863871 均 SUCCESS。
+- 固定稽核 SHA b0b74a3a9e2ba572e1a98b13b34f8a2621c79fac：依現行 gate 欄位及同日排名獨立重算，20261209 1375/1389、核心51/51、重要200/200；20261211 1373/1389、核心51/51、重要200/200；20261214 1381/1389、核心52/52、重要200/200，三日覆蓋門檻 PASS。20261210 主檔 API 404，仍缺失。此次未派送補抓、未驗收所有下游、未修改或觸發 YouTube 上傳鎖。融資維持率分級另行驗證，不直接套用 SMA 欄位。
