@@ -11,6 +11,10 @@ on:
         description: '預測交易日 YYYYMMDD'
         required: true
         type: string
+      force_generate:
+        description: '重新計算研究預測（不覆寫永久封存）'
+        type: boolean
+        default: false
 permissions:
   contents: write
   actions: read
@@ -36,12 +40,40 @@ jobs:
           REPO: ${{ github.repository }}
           CURRENT_RUN: ${{ github.run_id }}
           EVENT: ${{ github.event_name }}
+          FORCE_GENERATE: ${{ inputs.force_generate || false }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
           echo "reuse=false" >> "$GITHUB_OUTPUT"
-          if [ "$EVENT" = workflow_dispatch ]; then exit 0; fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "$FORCE_GENERATE" = true ]; then exit 0; fi
+          # Durable archive takes precedence even when the original artifact expired.
+          archive_dir="data_delayed_prediction_archive/$TARGET"
+          tree=$(gh api "/repos/$REPO/git/trees/main")
+          archive_root=$(jq -r '.tree[] | select(.path=="data_delayed_prediction_archive" and .type=="tree") | .sha' <<< "$tree")
+          if [ -n "$archive_root" ]; then
+            dates=$(gh api "/repos/$REPO/git/trees/$archive_root")
+            dated_tree=$(jq -r --arg date "$TARGET" '.tree[] | select(.path==$date and .type=="tree") | .sha' <<< "$dates")
+            if [ -n "$dated_tree" ]; then
+              # Fetch exactly the archived tree from the immutable tree SHA.
+              temp=$(mktemp -d)
+              entries=$(gh api "/repos/$REPO/git/trees/$dated_tree")
+              for file in research.tar.gz sha256.txt run-id.txt; do
+                blob=$(jq -r --arg file "$file" '.tree[] | select(.path==$file and .type=="blob") | .sha' <<< "$entries")
+                [[ "$blob" =~ ^[a-f0-9]{40}$ ]]
+                gh api "/repos/$REPO/git/blobs/$blob" --jq .content | base64 -d > "$temp/$file"
+              done
+              test -s "$temp/run-id.txt"
+              [[ "$(cat "$temp/run-id.txt")" =~ ^[0-9]+$ ]]
+              expected=$(awk 'NR==1{print $1}' "$temp/sha256.txt")
+              [[ "$expected" =~ ^[a-f0-9]{64}$ ]]
+              printf '%s  %s\n' "$expected" "$temp/research.tar.gz" | sha256sum -c -
+              echo "reuse=true" >> "$GITHUB_OUTPUT"
+              echo "- Reused verified durable research archive: $archive_dir" >> "$GITHUB_STEP_SUMMARY"
+              rm -rf "$temp"
+              exit 0
+            fi
+          fi
           name="delayed-prediction-research-v2-$TARGET"
           pages=$(gh api --paginate "/repos/$REPO/actions/artifacts?name=$name&per_page=100" --jq '.artifacts[] | select(.expired == false and .size_in_bytes > 0) | [.id,.workflow_run.id] | @tsv')
           while read -r artifact run; do
@@ -203,6 +235,7 @@ jobs:
           tar -czf "$destination/research.tar.gz" -C "$src" .
           sha256sum "$destination/research.tar.gz" > "$destination/sha256.txt"
           printf '%s\n' "$SOURCE_RUN" > "$destination/run-id.txt"
+          sha256sum -c "$destination/sha256.txt"
           git add -- "$destination"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
