@@ -12,12 +12,17 @@ on:
         required: true
         type: string
 permissions:
-  contents: read
+  contents: write
   actions: read
 jobs:
   research:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      generated: ${{ steps.saved.outputs.generated }}
     env:
       TARGET: ${{ inputs.forecast_date }}
       PREDICTION_DELAYED_RESEARCH: '1'
@@ -133,3 +138,51 @@ jobs:
             ${{ runner.temp }}/delayed-input-audit.json
           if-no-files-found: error
           retention-days: 14
+      - name: Mark successful generation
+        id: saved
+        if: steps.dedupe.outputs.reuse != 'true'
+        run: echo 'generated=true' >> "$GITHUB_OUTPUT"
+  archive:
+    needs: research
+    if: needs.research.outputs.generated == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TARGET: ${{ inputs.forecast_date }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: delayed-prediction-research-v2-${{ inputs.forecast_date }}
+          path: ${{ runner.temp }}/delayed-research
+      - name: Archive validated research only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
+          src="$RUNNER_TEMP/delayed-research"
+          # Preserve the complete original bundle in an isolated dated directory.
+          destination="data_delayed_prediction_archive/$TARGET"
+          if [ -e "$destination" ]; then
+            echo "::notice::Existing immutable archive retained for $TARGET"
+            exit 0
+          fi
+          mkdir -p "$destination"
+          tar -czf "$destination/research.tar.gz" -C "$src" .
+          sha256sum "$destination/research.tar.gz" > "$destination/sha256.txt"
+          printf '%s\n' "$GITHUB_RUN_ID" > "$destination/run-id.txt"
+          git add -- "$destination"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: archive delayed research $TARGET"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
