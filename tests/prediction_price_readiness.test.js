@@ -1,0 +1,13 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {parsePriceNumber,validPriceRow,priceReadiness} = require('../scripts/prediction_price_readiness');
+const base='2026-12-14';
+const row={date:base,close:10,open:9,high:11,low:8,volume:100};
+test('base-date valid OHLCV is ready',()=>assert.deepEqual(priceReadiness([row],base),{ready:true,last_price_date:base}));
+test('stale price is withheld and last actual date retained',()=>assert.deepEqual(priceReadiness([{...row,date:'2026-12-11'}],base),{ready:false,last_price_date:'2026-12-11'}));
+test('missing prices are withheld',()=>assert.deepEqual(priceReadiness([],base),{ready:false,last_price_date:null}));
+test('future price cannot substitute for base date',()=>assert.equal(priceReadiness([{...row,date:'2026-12-15'}],base).ready,false));
+test('blank and null numeric inputs are not zero',()=>{for(const v of [null,undefined,'',' ','""',true,[],{}])assert.equal(parsePriceNumber(v),null); assert.equal(parsePriceNumber('0'),0);assert.equal(parsePriceNumber('1,200'),1200);});
+test('invalid OHLC relationships are rejected',()=>{for(const change of [{high:8},{low:10.5},{close:0},{open:null},{volume:-1}])assert.equal(validPriceRow({...row,...change}),false);});
+test('zero volume remains valid without pretending a missing value is zero',()=>{assert.equal(validPriceRow({...row,volume:0}),true);assert.equal(validPriceRow({...row,volume:null}),false);});
