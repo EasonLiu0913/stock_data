@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>延遲股票預測研究</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f8fb;color:#172033;font:15px system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:24px}h1{font-size:28px}a{color:#245987}header,section{margin-bottom:18px}.card{background:white;border:1px solid #dce3ec;border-radius:8px;padding:16px}.notice{border-left:5px solid #ba791e;background:#fff8eb}.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:end}label{display:grid;gap:5px}input,select,button{font:inherit;padding:9px;border:1px solid #cbd5e1;border-radius:6px;background:white;color:inherit}button{cursor:pointer}button.primary{background:#245987;color:white}table{width:100%;border-collapse:collapse;min-width:580px}th,td{text-align:left;padding:10px;border-bottom:1px solid #e4e8ef}th{background:#eef2f7}.scroll{overflow:auto;max-height:70vh}th{position:sticky;top:0}pre{white-space:pre-wrap;overflow-wrap:anywhere}#status{white-space:pre-wrap}small{color:#526173}@media(max-width:600px){main{padding:12px}h1{font-size:23px}}
+</style></head><body><main>
+<header><a href="prediction-dashboard.html">返回正式股票預測總覽</a><h1>延遲股票預測研究</h1></header>
+<section class="card notice"><strong>研究用途｜不列入正式盤前預測績效</strong><p>結果可能在開盤後甚至收盤後產生。完整 PIT 尚未驗證，不得將此頁當作當時已知的盤前預測。</p></section>
+<section class="card controls"><label>預測日期<input id="date" type="date" value="2026-12-15"></label><button id="load" class="primary">載入歷史封存</button><label>版本<select id="version"><option>V1</option><option>V2</option></select></label><label>搜尋股票<input id="query" placeholder="代號或名稱"></label><a id="download" hidden>下載原始封存</a></section>
+<section class="card" id="status" role="status">請選擇日期。</section>
+<section class="card" id="meta" hidden></section>
+<section class="card scroll"><table><thead><tr><th>代號</th><th>名稱</th><th>方向</th><th>分數</th><th>風險</th><th>明細</th></tr></thead><tbody id="rows"></tbody></table></section>
+<section class="card" id="detail" hidden><h2>個股研究明細</h2><pre id="detailText"></pre></section>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const archiveRoot='../data_delayed_prediction_archive';
+let bundle=null, request=0;
+const decoder=new TextDecoder();
+function parseTar(bytes){
+ const files=new Map();let offset=0;
+ while(offset+512<=bytes.length){
+  const h=bytes.subarray(offset,offset+512);if(h.every(x=>x===0))break;
+  const field=(a,b)=>decoder.decode(h.subarray(a,b)).split('\0')[0].trim();
+  const name=(field(345,500)?field(345,500)+'/':'')+field(0,100);
+  const size=parseInt(field(124,136)||'0',8);
+  if(!Number.isSafeInteger(size)||size<0||offset+512+size>bytes.length)throw Error('封存結構無效');
+  if((h[156]===0||h[156]===48)&&name.endsWith('.json')){
+   const key=name.replace(/^\.\//,'');if(files.has(key))throw Error('封存包含重複檔案');
+   files.set(key,JSON.parse(decoder.decode(bytes.subarray(offset+512,offset+512+size))));
+  }
+  offset+=512+Math.ceil(size/512)*512;
+ }
+ return files;
+}
+function checkResearch(p,date){if(!p||p.research_only!==true||p.pit_verified!==false||p.eligible_for_preopen_performance!==false||String(p.forecast_date_compact||p.forecast_date||'').replaceAll('-','')!==date)throw Error('研究標記或日期驗證失敗');}
+function render(){
+ if(!bundle)return;
+ const v=el('version').value;
+ const q=el('query').value.trim().toLowerCase();
+ const rows=bundle[v].filter(p=>[p.stock_code,p.stock_name].some(x=>String(x||'').toLowerCase().includes(q)));
+ el('rows').replaceChildren();
+ for(const p of rows){
+  const tr=document.createElement('tr');
+  for(const val of [p.stock_code,p.stock_name,p.final_direction_label,p.direction_score,p.combined_risk_label||p.risk_label]){
+   const td=document.createElement('td');td.textContent=val??'—';tr.append(td);
+  }
+  const td=document.createElement('td'),b=document.createElement('button');b.textContent='明細';b.onclick=()=>{el('detail').hidden=false;el('detailText').textContent=JSON.stringify(p,null,2);el('detail').scrollIntoView({behavior:'smooth'});};td.append(b);tr.append(td);el('rows').append(tr);
+ }
+ const m=bundle.manifests[v],e=bundle.environment;
+ el('meta').hidden=false;
+ el('meta').textContent='預測日 '+m.forecast_date+'｜基準日 '+m.base_trade_date+'｜實際生成 '+new Date(m.generated_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'（台灣）｜市場環境 '+e.environment.label+'｜風險 '+e.metrics.market_risk_score+'｜顯示 '+rows.length+'/'+bundle[v].length+' 檔';
+}
+async function load(){
+ const token=++request,date=el('date').value.replaceAll('-','');if(!/^20\d{6}$/.test(date))return;
+ bundle=null;el('rows').replaceChildren();el('meta').hidden=true;el('detail').hidden=true;el('download').hidden=true;el('status').textContent='載入及驗證封存中…';
+ try{
+  const url=archiveRoot+'/'+date+'/research.tar.gz';
+  const [response,checksum]=await Promise.all([fetch(url),fetch(archiveRoot+'/'+date+'/sha256.txt')]);
+  if(!response.ok||!checksum.ok)throw Error('該日期沒有可用封存，或網站尚未同步');
+  const compressed=await response.arrayBuffer(),expected=(await checksum.text()).trim().split(/\s+/)[0];
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',compressed)),x=>x.toString(16).padStart(2,'0')).join('');
+  if(digest!==expected)throw Error('SHA256 不符');
+  const bytes=new Uint8Array(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  const files=parseTar(bytes),environment=files.get('data_market_environment_delayed_research/'+date+'/market_environment.json');checkResearch(environment,date);
+  const next={environment,manifests:{}};
+  for(const v of ['V1','V2']){
+   const prefix=(v==='V1'?'data_predictions_delayed_research':'data_predictions_v2_delayed_research')+'/'+date+'/';
+   const m=files.get(prefix+'manifest.json');checkResearch(m,date);next.manifests[v]=m;
+   next[v]=Array.from(files).filter(([key])=>key.startsWith(prefix)&&/^\d{4,6}\.json$/.test(key.slice(prefix.length))).map(([key,p])=>{checkResearch(p,date);if(p.base_trade_date!==m.base_trade_date||String(p.stock_code)!==key.slice(prefix.length,-5))throw Error('個股資料不符');return p;});
+   if(!next[v].length||next[v].length!==m.generated_reports||m.base_trade_date!==environment.base_trade_date)throw Error('封存數量或基準日不符');
+  }
+  if(token!==request)return;bundle=next;el('download').href=url;el('download').hidden=false;el('status').textContent='SHA256 與研究標記驗證通過';render();
+ }catch(e){if(token===request)el('status').textContent=e.message;}
+}
+el('load').onclick=load;el('version').onchange=render;el('query').oninput=render;
+const date=new URLSearchParams(location.search).get('date');if(/^20\d{6}$/.test(date||''))el('date').value=date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6);
+load();
+</script></main></body></html>
