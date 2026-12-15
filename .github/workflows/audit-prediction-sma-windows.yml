@@ -1,0 +1,62 @@
+name: "[99 稽核] Prediction SMA Windows"
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/audit-prediction-sma-windows.yml'
+      - 'scripts/audit_prediction_sma_windows.js'
+      - 'tests/audit_prediction_sma_windows.test.js'
+  workflow_dispatch:
+    inputs:
+      base_date:
+        description: "Base trading date YYYYMMDD"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BASE_DATE: ${{ inputs.base_date || '20261214' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /tests/audit_prediction_sma_windows.test.js
+            /data_history_sma/non_trading_days.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify focused regression tests
+        run: node --test tests/audit_prediction_sma_windows.test.js
+      - name: Materialize only actual model input files
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASE_DATE" =~ ^20[0-9]{6}$ ]]
+          git ls-tree -r --name-only HEAD data_fubon | grep -E '^data_fubon/fubon_20[0-9]{6}_sma\.json$' | awk -v base="$BASE_DATE" 'substr($0,18,8)<=base' | sort | tail -40 > "$RUNNER_TEMP/sma-files.txt"
+          test -s "$RUNNER_TEMP/sma-files.txt"
+          sed 's|^|/|' "$RUNNER_TEMP/sma-files.txt" | git sparse-checkout add --stdin
+          git sparse-checkout add "/data_twse_mi_index/${BASE_DATE}_twse_mi_index.json"
+          git rev-parse HEAD
+      - name: Audit actual SMA windows and report tier coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/audit_prediction_sma_windows.js "$BASE_DATE" > "$RUNNER_TEMP/sma-window-audit.json"
+          node -e 'const p=require(process.argv[1]);const fs=require("node:fs");const {stocks,...summary}=p;summary.source_commit=process.argv[2];summary.core_examples=Object.fromEntries(["1101","2330","2317","2882"].map(c=>[c,stocks[c]||null]));console.log(JSON.stringify(summary,null,2));fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,"## SMA arithmetic audit (not PIT certification)\n\n```json\n"+JSON.stringify(summary,null,2)+"\n```\n")' "$RUNNER_TEMP/sma-window-audit.json" "$(git rev-parse HEAD)"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sma-window-audit-${{ env.BASE_DATE }}
+          path: ${{ runner.temp }}/sma-window-audit.json
+          if-no-files-found: error
+          retention-days: 14
