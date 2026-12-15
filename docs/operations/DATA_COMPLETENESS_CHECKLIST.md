@@ -476,3 +476,12 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - P0-02 依 Owner 指示採分級驗收：同日官方成交金額排名須驗證，核心缺漏為零、重要覆蓋率至少98%、納入估值股票整體至少95%；正式 COMPLETE 與 ACCEPTABLE_PARTIAL 必須區分。後者只允許 ratioKind=LOWER_BOUND、有限 usableMaintenanceRatio、正分母與保留 missingPrices；不得把 maintenanceRatio=null 轉為零或完整估值。此為專案自訂公式，不是官方全市場維持率。
 - 20261214 正式 Run 49427901377 / job 152145050363 SUCCESS，測試、重算、push、品質 gate 均成功；資料 commit 322e804815，main blob 7cb769f483191c06cb46e11b4527ce7017782ef9。926/929=99.6771%，重要100%、coreMissing=[]、rankingVerified=true；6108/6141/7760 共3365張未估值。maintenanceRatio=null、usableMaintenanceRatio=126.8988753516474、ratioKind=LOWER_BOUND、valuationStatus=ACCEPTABLE_PARTIAL。下限只代表已觀測估值，不宣稱缺漏金額已知或完整精確比率。
 - 下游須明確保留品質及下限語義；不得用事後資料補造開盤前預測。此項正式品質 gate 通過不等於全部21項或所有下游已驗收。保留全部 YouTube 安全鎖。
+
+## 延遲預測執行與績效隔離（2026-12-15）
+
+- 區分執行時間與資料截止時間：台灣交易日 09:00 為盤前績效分類界線，而非隔離研究生成的硬性停止時間。盤前正式發布仍維持原截止與來源驗證。當日超時的 [03]、[04] 排程可呼叫共用延遲研究 workflow；跨日明確指定日期使用歷史研究入口。保留原 36+30 組 cron 與 prediction-data-main 寫入鎖，不增加排程。
+- 延遲研究須固定預測交易日及前一交易日，使用基準日以前的個股行情，不得擷取目標日即時 context。新聞及外部風險使用截止前 Git anchor，核對新聞時間、FINAL 外部指標、擷取時間與日期；市場風險沿用原公式。歷史補抓可做內容稽核，不因 commit 晚於 09:00 直接視為未來行情；新增、修復、修訂、刪除及未來列分別記錄。Git 時間、日期欄位及內容比對不足以獨立證明全模型 PIT；均線基準與歷史 universe 仍須另驗。
+- 隔離模式 PREDICTION_DELAYED_RESEARCH=1 共用原演算法，輸出 data_market_environment_delayed_research、data_predictions_delayed_research、data_predictions_v2_delayed_research；research_only=true、pit_verified=false、eligible_for_preopen_performance=false。不可覆寫正式資料、正式 latest pointer、正式策略標籤或盤前績效；不可把研究結果視為正式預測完成或提升 P2 完整性分數。
+- 自動重試可重用同預測日、未過期、成功 main Run 的 delayed-prediction-research-v2-YYYYMMDD Artifact，僅允許已知三個來源 workflow，API 查詢失敗不得假設完成。手動研究可重新生成。現行 Artifact 保留14天，尚非永久資料庫；新版去重與三合一生成仍待正式驗收。網站若增加研究呈現，必須獨立標示實際生成時間、未驗證 PIT 與不列入盤前績效，不得自動替代正式預測。
+- 已驗收：20261215 基準20261214；PIT Run 49476953593 / 152310765674，626篇新聞、完整市場風險74.1、prediction_allowed=false；手動 V1/V2 Run 49479548583 / 152319405669 各1047檔、160檔方向調整、Artifact 16850556752；自動 [04] Run 49483200504 / 152333065259 各1047檔，Artifact 16852337714，正式發布與策略 Job skipped。上述證據不包含後續三合一及去重驗收。
+- 程式提交：V1 7cab39c7、V2 f61e70f2、[04] 自動分流 026b069b、市場環境研究 183d9e3d、三合一 39f4de3e、[03] 分流 f74bda5b、Artifact 去重 6c1c913c、唯讀權限 fb681580/b686c25f。最新 CI 與生成、重用 Run 需另行驗收。永久資料保存、網站隔離與正式 PIT 仍未結案。所有 YouTube 上傳安全鎖保持不變，禁止上傳。
