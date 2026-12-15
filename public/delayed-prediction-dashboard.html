@@ -5,7 +5,7 @@
 </style></head><body><main>
 <header><a href="prediction-dashboard.html">返回正式股票預測總覽</a><h1>延遲股票預測研究</h1></header>
 <section class="card notice"><strong>研究用途｜不列入正式盤前預測績效</strong><p>結果可能在開盤後甚至收盤後產生。完整 PIT 尚未驗證，不得將此頁當作當時已知的盤前預測。</p></section>
-<section class="card controls"><label>預測日期<input id="date" type="date" value="2026-12-15"></label><button id="load" class="primary">載入歷史封存</button><label>版本<select id="version"><option>V1</option><option>V2</option></select></label><label>搜尋股票<input id="query" placeholder="代號或名稱"></label><a id="download" hidden>下載原始封存</a></section>
+<section class="card controls"><label>預測日期<input id="date" type="date"></label><button id="load" class="primary">載入歷史封存</button><label>版本<select id="version"><option>V1</option><option>V2</option></select></label><label>搜尋股票<input id="query" placeholder="代號或名稱"></label><a id="download" hidden>下載原始封存</a></section>
 <section class="card" id="status" role="status">請選擇日期。</section>
 <section class="card" id="meta" hidden></section>
 <section class="card scroll"><table><thead><tr><th>代號</th><th>名稱</th><th>方向</th><th>分數</th><th>風險</th><th>明細</th></tr></thead><tbody id="rows"></tbody></table></section>
@@ -90,6 +90,9 @@ async function load(){
  }catch(e){if(token===request)el('status').textContent=e.message;}
 }
 el('load').onclick=load;el('version').onchange=render;el('query').oninput=render;
-const date=new URLSearchParams(location.search).get('date');if(/^20\d{6}$/.test(date||''))el('date').value=date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6);
+const date=new URLSearchParams(location.search).get('date');
+const taipeiToday=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+const parts=Object.fromEntries(taipeiToday.map(x=>[x.type,x.value]));
+el('date').value=/^20\d{6}$/.test(date||'')?date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6):parts.year+'-'+parts.month+'-'+parts.day;
 load();
 </script></main></body></html>
