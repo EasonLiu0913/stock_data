@@ -16,8 +16,9 @@ const argStart = getArg('--start');
 const TARGET_DATE_STR = argStart || DEFAULT_TARGET_DATE_STR;
 const END_DATE_STR = getArg('--end');
 const rangeMode = Boolean(END_DATE_STR);
-const { validRow } = require('./sma_incremental_plan');
-const { loadTwseTradingCalendar } = require('./lib/range_backfill');
+const { validRow, stockCodes } = require('./sma_incremental_plan');
+const { rankImportantStocks } = require('./twse_important_stocks');
+const { loadTwseTradingCalendar, writeJsonAtomic } = require('./lib/range_backfill');
 const validPoint = p => !!p && validRow({Price:p.price,Open:p.open,High:p.high,Low:p.low,Volume:p.volume,SMA5:p.sma5});
 if(rangeMode && (!argStart || !/^\d{4}\/\d{2}\/\d{2}$/.test(argStart) || !/^\d{4}\/\d{2}\/\d{2}$/.test(END_DATE_STR) || argStart > END_DATE_STR)) throw Error('Invalid explicit SMA range');
 const OUTPUT_DIR = path.join(__dirname, '../data_history_sma');
@@ -51,7 +52,7 @@ const REGEX_PATTERNS = {
 
     const fileContent = fs.readFileSync(CSV_FILE, 'utf8');
     const lines = fileContent.trim().split('\n');
-    const stocks = [];
+    let stocks = [];
 
     for (let i = 1; i < lines.length; i++) {
         const parts = lines[i].split(',');
@@ -63,6 +64,7 @@ const REGEX_PATTERNS = {
         }
     }
 
+    if(rangeMode) stocks=stockCodes(fileContent).map(code=>({code}));
     console.log(`Found ${stocks.length} stocks in CSV.`);
 
     // 解析位置參數: node crawl_history_sma.js [start_index] [limit]
@@ -101,6 +103,19 @@ const REGEX_PATTERNS = {
         stock,
         originalIndex: startIndex + idx
     }));
+    if(rangeMode){
+        const priorities=new Map();
+        for(const d of requestedDates){
+            const date=d.replaceAll('/','');
+            const f=path.join(__dirname,'../data_twse_mi_index',date+'_twse_mi_index.json');
+            if(!fs.existsSync(f)) { console.warn(`Missing same-day ranking ${date}; no ranking inferred`); continue; }
+            const ranking=rankImportantStocks({date,market:JSON.parse(fs.readFileSync(f,'utf8'))});
+            if(!ranking.ok){console.warn(`Ranking rejected ${date}: ${ranking.reason}`);continue;}
+            for(const code of ranking.important) if(!priorities.has(code)) priorities.set(code,1);
+            for(const code of ranking.core) priorities.set(code,0);
+        }
+        queue.sort((a,b)=>(priorities.get(a.stock.code)??2)-(priorities.get(b.stock.code)??2)||a.originalIndex-b.originalIndex);
+    }
     const totalStocks = stocks.length;
 
     // Shared results stats (optional, mainly for logging)
@@ -122,8 +137,10 @@ const REGEX_PATTERNS = {
             try {
                 const content = fs.readFileSync(outputFile, 'utf8');
                 existingData = JSON.parse(content);
-                crawlPlan = getCrawlPlan(existingData, TARGET_DATE_STR, tradingCalendar, nonTradingCalendar);
-                logCrawlPlan(stock.code, existingData, crawlPlan, tradingCalendar, nonTradingCalendar);
+                if(!rangeMode){
+                    crawlPlan = getCrawlPlan(existingData, TARGET_DATE_STR, tradingCalendar, nonTradingCalendar);
+                    logCrawlPlan(stock.code, existingData, crawlPlan, tradingCalendar, nonTradingCalendar);
+                }
             } catch (e) {
                 console.error(`[${stock.code}] Error reading existing file, starting fresh.`);
             }
@@ -166,7 +183,7 @@ const REGEX_PATTERNS = {
 
             // Save if we got crawled data or learned non-trading days.
             if (crawledCount > 0) {
-                fs.writeFileSync(outputFile, JSON.stringify(sortedData, null, 2), 'utf8');
+                writeJsonAtomic(outputFile, sortedData);
                 saveTradingCalendar(tradingCalendar);
                 saveNonTradingCalendar(nonTradingCalendar);
                 console.log(`   ✅ [${stock.code}] Saved. Crawled: ${crawledCount}, Added: ${addedCount}, Total: ${Object.keys(sortedData).length}.`);
