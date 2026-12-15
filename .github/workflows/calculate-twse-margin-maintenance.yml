@@ -169,8 +169,20 @@ jobs:
           fi
 
           git commit -m "chore: calculate TWSE margin maintenance ${{ steps.check.outputs.target_date }}"
-          git pull --rebase origin main
-          git push origin main
+          for attempt in 1 2 3 4 5; do
+            if ! git pull --rebase origin main; then
+              git rebase --abort || true
+              echo "::error::Rebase conflict or fetch failure; refusing to overwrite concurrent data"
+              exit 1
+            fi
+            if git push origin main; then
+              exit 0
+            fi
+            echo "::warning::Push failed (attempt $attempt/5)"
+            if [ "$attempt" -lt 5 ]; then sleep "$((attempt * 5))"; fi
+          done
+          echo "::error::Unable to publish after five attempts"
+          exit 1
       - name: Fail closed on incomplete valuation after saving diagnostics
         if: steps.check.outputs.should_run == 'true'
         env:
