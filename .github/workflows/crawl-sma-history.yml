@@ -78,6 +78,7 @@ jobs:
           node scripts/sma_incremental_plan.js --self-test
           node --test tests/sma_quality_gate.test.js
       - name: Run Crawler
+        id: crawl
         shell: bash
         env:
           CI: true
@@ -91,6 +92,8 @@ jobs:
           end="${END_DATE:0:4}/${END_DATE:4:2}/${END_DATE:6:2}"
           node scripts/crawl_history_sma.js "$START_INDEX" "$LIMIT" --start "$start" --end "$end"
       - name: Merge history data
+        id: merge
+        if: ${{ !cancelled() && steps.crawl.outcome != 'skipped' && steps.crawl.outcome != '' }}
         shell: bash
         env:
           START_DATE: ${{ inputs.start_date }}
@@ -100,6 +103,7 @@ jobs:
           node scripts/merge_history_data.js --sma-only --start "$START_DATE" --end "$END_DATE"
 
       - name: Commit and push changes
+        if: ${{ !cancelled() && steps.merge.outcome == 'success' }}
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
@@ -162,6 +166,17 @@ jobs:
           }
           if(!dates.length||failed)process.exitCode=1;
           NODE
+
+      - name: Preserve failed history run checkpoint
+        if: ${{ failure() && steps.crawl.outcome != 'skipped' && steps.crawl.outcome != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sma-history-checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            data_history_sma/*.json
+            data_fubon/fubon_*_sma.json
+          if-no-files-found: warn
+          retention-days: 7
 
   schedule-timing-summary:
     # schedule-timing-summary:v1
