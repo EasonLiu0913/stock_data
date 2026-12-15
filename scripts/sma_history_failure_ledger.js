@@ -14,7 +14,11 @@ function reconcile({date,data,previous,attempted}){
   if(validRow(data[code]?.[key])){map.delete(code);continue;}
   const old=map.get(code);
   // Preserve existing evidence/classification unless explicitly resolved by a valid row.
-  if(old)continue;
+  if(old){
+   const classified = i => (i.retryStatus==='SUSPENDED_NO_RETRY' && i.suspension) || (['NOT_YET_LISTED','INSUFFICIENT_TRADING_HISTORY'].includes(i.retryStatus) && i.listing);
+   if(!classified(old)&&classified(item))map.set(code,{...old,...item,stock:code});
+   continue;
+  }
   map.set(code,{...item,stock:code});
  }
  return [...map.values()].sort((a,b)=>a.stock.localeCompare(b.stock));
