@@ -18,6 +18,25 @@ function auditWindows(history,base,holidays,tolerance=0.011){
  }
  return result;
 }
+function supplementHistory(history,rows,base,holidays){
+ const dates=new Set([base]);let day=base;
+ while(dates.size<60){day=previousTradingDate(day,holidays);dates.add(day)}
+ const pending=new Map(),conflicts=[];let overlap=0;
+ for(const [key,r] of Object.entries(rows||{})){
+  if(!/^20\d{2}[/-]\d{2}[/-]\d{2}$/.test(key))continue;
+  const date=key.replaceAll('/','-');if(!dates.has(date))continue;
+  const row={close:num(r?.price),open:num(r?.open),high:num(r?.high),low:num(r?.low),volume:num(r?.volume)};
+  if(!validPriceRow(row))continue;
+  const existing=history.get(date)||pending.get(date);
+  if(existing){if(history.has(date))overlap++;if(Math.abs(existing.close-row.close)>1e-8)conflicts.push({date,model_or_prior_close:existing.close,history_close:row.close});}
+  else if(date!==base)pending.set(date,row);
+ }
+ // Reject all supplementation for this stock if any overlap disagrees,
+ // or if there is no overlap to establish consistency.
+ const added=conflicts.length||!overlap?0:pending.size;
+ if(added)for(const [date,row] of pending)history.set(date,row);
+ return {overlap,added,conflicts,status:conflicts.length?'CONFLICT':!overlap?'NO_OVERLAP':'CONSISTENT'};
+}
 function audit(root,base){
  if(!/^20\d{6}$/.test(base))throw Error('Expected base YYYYMMDD');
  const iso=base.slice(0,4)+'-'+base.slice(4,6)+'-'+base.slice(6);
@@ -42,9 +61,14 @@ function audit(root,base){
  }
  const holidays=loadHolidaySet(path.join(root,'data_history_sma/non_trading_days.json'));
  const counts=Object.fromEntries(WINDOWS.map(n=>['SMA'+n,{MATCH:0,MISMATCH:0,INSUFFICIENT_SESSIONS:0,MISSING_REPORTED:0}]));
- const stocks={};
+ const stocks={},supplementation={};
+ const supplement_summary={CONSISTENT:0,CONFLICT:0,NO_OVERLAP:0,MISSING_FILE:0,added_rows:0};
  for(const [code,history] of histories){
   if(!history.has(iso))continue;
+  const file=path.join(root,'data_history_sma',code+'.json');
+  const supplement=/^[0-9A-Z]+$/.test(code)&&fs.existsSync(file)?supplementHistory(history,JSON.parse(fs.readFileSync(file,'utf8')),iso,holidays):{status:'MISSING_FILE',overlap:0,added:0,conflicts:[]};
+  supplementation[code]=supplement;
+  supplement_summary[supplement.status]++;supplement_summary.added_rows+=supplement.added;
   const results=auditWindows(history,iso,holidays);
   stocks[code]=results;
   for(const [key,row] of Object.entries(results))counts[key][row.status]++;
@@ -58,7 +82,7 @@ function audit(root,base){
   return {stock_count:codes.length,counts:summary};
  };
  const tiers=ranking.ok?{core:tierSummary(ranking.core),important:tierSummary(ranking.important)}:null;
- return {base_trade_date:base,source_files:files,stock_count:Object.keys(stocks).length,future_rows_excluded:excluded,tolerance:0.011,counts,stocks,ranking_verified:ranking.ok,ranking_reason:ranking.reason||null,tiers,calendar_basis:'repository holiday calendar; suspension/adjustment conventions not independently verified',independent_source_verified:false,prediction_allowed:false};
+ return {base_trade_date:base,source_files:files,stock_count:Object.keys(stocks).length,future_rows_excluded:excluded,tolerance:0.011,counts,stocks,supplementation,supplement_summary,ranking_verified:ranking.ok,ranking_reason:ranking.reason||null,tiers,calendar_basis:'repository holiday calendar; suspension/adjustment conventions not independently verified',independent_source_verified:false,prediction_allowed:false};
 }
 if(require.main===module){try{console.log(JSON.stringify(audit(path.resolve(__dirname,'..'),process.argv[2]),null,2))}catch(e){console.error(e.message);process.exitCode=1}}
-module.exports={audit,auditWindows};
+module.exports={audit,auditWindows,supplementHistory};
