@@ -3,10 +3,11 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {parsePriceNumber:num,validPriceRow}=require('./prediction_price_readiness');
 const {loadHolidaySet,previousTradingDate}=require('./resolve_forecast_dates');
-const WINDOWS=[5,20,60];
+const WINDOWS=[5,20,60,120,240];
+const MAX_WINDOW=Math.max(...WINDOWS);
 function auditWindows(history,base,holidays,tolerance=0.011){
  const dates=[base];
- while(dates.length<60)dates.push(previousTradingDate(dates.at(-1),holidays));
+ while(dates.length<MAX_WINDOW)dates.push(previousTradingDate(dates.at(-1),holidays));
  const result={};
  for(const n of WINDOWS){
   const observed=history.get(base)?.['sma'+n]??null;
@@ -20,7 +21,7 @@ function auditWindows(history,base,holidays,tolerance=0.011){
 }
 function supplementHistory(history,rows,base,holidays){
  const dates=new Set([base]);let day=base;
- while(dates.size<60){day=previousTradingDate(day,holidays);dates.add(day)}
+ while(dates.size<MAX_WINDOW){day=previousTradingDate(day,holidays);dates.add(day)}
  const pending=new Map(),conflicts=[];let overlap=0;
  for(const [key,r] of Object.entries(rows||{})){
   if(!/^20\d{2}[/-]\d{2}[/-]\d{2}$/.test(key))continue;
@@ -52,7 +53,7 @@ function audit(root,base){
    for(const date of Object.keys(rows||{}).filter(d=>/^20\d{2}[/-]\d{2}[/-]\d{2}$/.test(d)).sort()){
     const day=date.replaceAll('/','-');if(day>iso){excluded++;continue}
     const r=rows[date]||{};
-    const row={close:num(r.Price??r.Close),open:num(r.Open),high:num(r.High),low:num(r.Low),volume:num(r.Volume),sma5:num(r.SMA5),sma20:num(r.SMA20),sma60:num(r.SMA60)};
+    const row={close:num(r.Price??r.Close),open:num(r.Open),high:num(r.High),low:num(r.Low),volume:num(r.Volume),sma5:num(r.SMA5),sma20:num(r.SMA20),sma60:num(r.SMA60),sma120:num(r.SMA120??r.sma120),sma240:num(r.SMA240??r.sma240)};
     if(!validPriceRow(row))continue;
     if(!histories.has(code))histories.set(code,new Map());
     histories.get(code).set(day,row);
