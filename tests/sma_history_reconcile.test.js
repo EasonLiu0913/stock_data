@@ -1,0 +1,17 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {reconcileHistory}=require('../scripts/sma_history_reconcile');
+const daily={Price:'100',Open:'99',High:'101',Low:'98',Volume:'1000',SMA5:'95',SMA20:'90',SMA60:'85',SMA120:'80',SMA240:'75'};
+const full={price:100,open:99,high:101,low:98,volume:1000,sma5:95,sma20:90,sma60:85,sma120:80,sma240:75};
+test('restore legacy SMA-only history',()=>assert.deepEqual(reconcileHistory({sma5:95,sma240:75},daily),{status:'RESTORE',point:full}));
+test('keep complete consistent history',()=>assert.deepEqual(reconcileHistory(full,daily),{status:'KEEP'}));
+test('complete history detects price conflict',()=>assert.deepEqual(reconcileHistory(full,{...daily,Price:'102'}),{status:'CONFLICT',field:'price'}));
+test('partial history detects SMA conflict',()=>assert.deepEqual(reconcileHistory({sma240:77},daily),{status:'CONFLICT',field:'sma240'}));
+test('volume conflict is exact',()=>assert.deepEqual(reconcileHistory(full,{...daily,Volume:'1001'}),{status:'CONFLICT',field:'volume'}));
+test('missing sources require crawl',()=>assert.deepEqual(reconcileHistory({sma5:95},null),{status:'CRAWL'}));
+test('keep history when daily row invalid',()=>assert.deepEqual(reconcileHistory(full,{Price:'100'}),{status:'KEEP'}));
+test('optional long SMA is never fabricated',()=>{const r=reconcileHistory({}, {...daily,SMA240:null});assert.equal(r.status,'RESTORE');assert.equal(Object.hasOwn(r.point,'sma240'),false);});
+test('repeat restoration is idempotent',()=>{const first=reconcileHistory({},daily);assert.equal(reconcileHistory(first.point,daily).status,'KEEP');});
+test('conflict does not mutate prior',()=>{const prior={sma240:77};reconcileHistory(prior,daily);assert.deepEqual(prior,{sma240:77});});
+test('rounding tolerance retains prior values',()=>{const r=reconcileHistory({sma5:95.005},daily);assert.equal(r.status,'RESTORE');assert.equal(r.point.sma5,95.005);});
