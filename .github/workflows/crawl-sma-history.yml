@@ -81,7 +81,7 @@ jobs:
           [[ "$START_INDEX" =~ ^[0-9]+$ && ( -z "$LIMIT" || "$LIMIT" =~ ^[1-9][0-9]*$ ) ]] || exit 1
           node --check scripts/crawl_history_sma.js
           node scripts/sma_incremental_plan.js --self-test
-          node --test tests/sma_quality_gate.test.js tests/sma_history_failure_ledger.test.js tests/restore_sma_history_checkpoint.test.js
+          node --test tests/sma_quality_gate.test.js tests/sma_history_failure_ledger.test.js tests/restore_sma_history_checkpoint.test.js tests/sma_history_reconcile.test.js
       - name: Validate checkpoint source
         id: resume
         if: inputs.resume_run_id != ''
@@ -224,7 +224,21 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`- ${date}: ${q.pass?'PASS':'PARTIAL'} (${p.valid}/${p.total})\n`);
             if(!q.pass)failed++;
           }
-          if(!dates.length||failed)process.exitCode=1;
+          const ledgerPath=require('node:path').join(process.env.RUNNER_TEMP,'sma-history-failures.json');
+          if(!fs.existsSync(ledgerPath))throw Error('Missing history failure ledger');
+          const ledger=JSON.parse(fs.readFileSync(ledgerPath,'utf8'));
+          let conflicts=0;
+          for(const [date,items] of Object.entries(ledger)){
+            if(!Array.isArray(items))throw Error('Invalid history ledger '+date);
+            for(const item of items){
+              if(String(item.error||'').startsWith('Daily/history conflict:')){
+                conflicts++;
+                console.error(JSON.stringify({date,stock:item.stock,error:item.error}));
+              }
+            }
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'- History reconciliation conflicts: '+conflicts+'\n');
+          if(!dates.length||failed||conflicts)process.exitCode=1;
           NODE
 
       - name: Preserve failed history run checkpoint
