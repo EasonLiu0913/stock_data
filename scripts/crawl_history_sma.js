@@ -17,6 +17,7 @@ const TARGET_DATE_STR = argStart || DEFAULT_TARGET_DATE_STR;
 const END_DATE_STR = getArg('--end');
 const rangeMode = Boolean(END_DATE_STR);
 const { validRow, stockCodes } = require('./sma_incremental_plan');
+const { reconcileHistory } = require('./sma_history_reconcile');
 const { rankImportantStocks } = require('./twse_important_stocks');
 const { classifySuspendedRetry, classifyListingRetry } = require('./sma_suspension_policy');
 const { loadTwseTradingCalendar, writeJsonAtomic } = require('./lib/range_backfill');
@@ -170,28 +171,17 @@ const REGEX_PATTERNS = {
             // Restore missing history from validated same-day daily snapshots before skipping.
             let restored = 0;
             const pending=requestedDates.filter(d=>{
-                const daily = dailyCache.get(d)?.[stock.code]?.[d];
-                if(validPoint(existingData[d]))return false;
-                if(validRow(daily)){
-                    const prior = existingData[d] || {};
-                    const fields = {price:'Price',open:'Open',high:'High',low:'Low',volume:'Volume',sma5:'SMA5',sma20:'SMA20',sma60:'SMA60',sma120:'SMA120',sma240:'SMA240'};
-                    const point = {...prior};
-                    for(const [key,source] of Object.entries(fields)){
-                        const value = daily[source];
-                        if(value == null || !/^\d+(?:\.\d+)?$/.test(String(value)))continue;
-                        const old = prior[key];
-                        if(old != null && /^\d+(?:\.\d+)?$/.test(String(old)) && Math.abs(Number(old)-Number(value))>0.011){
-                            recordFailures(stock.code,[d],'Daily/history conflict: '+key);
-                            console.warn(`[${stock.code}] ${d} daily/history conflict: ${key}`);
-                            return false;
-                        }
-                        point[key]=Number(value);
-                    }
-                    if(validPoint(point)){
-                        existingData[d]=point;
-                        restored++;
-                        return false;
-                    }
+                const result=reconcileHistory(existingData[d],dailyCache.get(d)?.[stock.code]?.[d]);
+                if(result.status==='KEEP')return false;
+                if(result.status==='CONFLICT'){
+                    recordFailures(stock.code,[d],'Daily/history conflict: '+result.field);
+                    console.warn(`[${stock.code}] ${d} daily/history conflict: ${result.field}`);
+                    return false;
+                }
+                if(result.status==='RESTORE'){
+                    existingData[d]=result.point;
+                    restored++;
+                    return false;
                 }
                 const classified=classifyMissing(stock.code,d);
                 if(!classified)return true;
