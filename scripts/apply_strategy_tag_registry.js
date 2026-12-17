@@ -300,6 +300,7 @@ function applySnapshotToPayload(payload, snapshot) {
 function snapshotFileFor(workspaceRoot, date, evaluationMode, fingerprint, dataAsOf) {
   const root = path.join(workspaceRoot, 'data_prediction_analysis', 'strategy-snapshots');
   if (evaluationMode === 'live_snapshot') return path.join(root, 'live_snapshot', `${date}.json`);
+  if (evaluationMode === 'delayed_preopen') return path.join(root, 'delayed_preopen', date, `${fingerprint}--asof-${dataAsOf}.json`);
   const suffix = compactDate(dataAsOf) || date;
   return path.join(root, 'historical_recalculation', date, `${fingerprint}--asof-${suffix}.json`);
 }
@@ -330,6 +331,7 @@ function normalizeManifestDateEntry(entry = {}) {
   return {
     live_snapshot: entry.live_snapshot || null,
     live_snapshot_history: Array.isArray(entry.live_snapshot_history) ? entry.live_snapshot_history : [],
+    ...(Array.isArray(entry.delayed_preopen) ? {delayed_preopen:entry.delayed_preopen} : {}),
     historical_recalculations: Array.isArray(entry.historical_recalculations)
       ? entry.historical_recalculations
       : [],
@@ -373,11 +375,12 @@ function updateSnapshotManifest(workspaceRoot, snapshotFile, snapshot, options =
   if (snapshot.evaluation_mode === 'live_snapshot') {
     manifest.dates[date].live_snapshot = entry;
   } else {
-    const rows = manifest.dates[date].historical_recalculations
+    const bucket = snapshot.evaluation_mode === 'delayed_preopen' ? 'delayed_preopen' : 'historical_recalculations';
+    const rows = (manifest.dates[date][bucket] || [])
       .filter(item => item.file !== entry.file);
     rows.push(entry);
     rows.sort((left, right) => String(left.generated_at).localeCompare(String(right.generated_at)));
-    manifest.dates[date].historical_recalculations = rows;
+    manifest.dates[date][bucket] = rows;
   }
   const changed = before !== JSON.stringify(manifest.dates[date]);
   if (changed) {
@@ -393,8 +396,8 @@ function applyRegistry(options = {}) {
   const date = compactDate(options.date) || (options.latest ? latestPredictionDate(rootDir, workspaceRoot) : '');
   if (!date) throw new Error('Provide --date YYYYMMDD or --latest');
   const evaluationMode = options.evaluationMode || 'live_snapshot';
-  if (!['live_snapshot', 'historical_recalculation'].includes(evaluationMode)) {
-    throw new Error('evaluation mode must be live_snapshot or historical_recalculation');
+  if (!['live_snapshot', 'historical_recalculation', 'delayed_preopen'].includes(evaluationMode)) {
+    throw new Error('evaluation mode must be live_snapshot, historical_recalculation or delayed_preopen');
   }
 
   const predictionDir = path.join(workspaceRoot, rootDir, date);
@@ -411,6 +414,11 @@ function applyRegistry(options = {}) {
       ['delayed_reconstruction','historical_reconstruction'].includes(value.prediction_mode)
     );
     if (disallowed(payload) || disallowed(manifest)) throw new Error('Delayed/research predictions cannot create live strategy snapshots');
+  }
+  // Delayed strategy evaluation is deliberately not exposed as a writable CLI
+  // mode until the pinned downstream verifier is implemented.
+  if (evaluationMode === 'delayed_preopen') {
+    throw new Error('Delayed strategy snapshots require independent pinned downstream authorization');
   }
   const registry = options.registry || loadRegistry(workspaceRoot);
   const fingerprint = registryFingerprint(registry);
