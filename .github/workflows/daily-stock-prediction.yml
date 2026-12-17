@@ -109,10 +109,22 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Skip delayed verification only when BOTH formal versions have already
+          # completed successfully with the same environment. Research archives
+          # are never a reason to skip PIT verification.
+          has_complete_formal_pair() {
+            node -e 'const fs=require("node:fs"),d=process.argv[1];try{const e=JSON.parse(fs.readFileSync("data_market_environment/"+d+"/market_environment.json"));const h=e.snapshot_hash;if(!h||e.forecast_date_compact!==d)process.exit(1);for(const root of ["data_predictions","data_predictions_v2"]){const m=JSON.parse(fs.readFileSync(root+"/"+d+"/manifest.json"));const status=fs.readFileSync(root+"/"+d+"/generation-status.txt","utf8").trim();if(status!=="success"||m.forecast_date_compact!==d||m.research_only===true||m.prediction_mode!=="prospective"||Number(m.generated_reports)<1||m.market_environment?.snapshot_hash!==h||!(Date.parse(m.generated_at)<Date.parse(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6)+"T09:00:00+08:00")))process.exit(1);} }catch{process.exit(1);}' "$1"
+          }
+
           if [ "$EVENT_NAME" = schedule ]; then
             resolved=$(node scripts/preopen_schedule_v4.js)
             delayed=$(node -e 'const p=JSON.parse(process.argv[1]);const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date()).replaceAll("-","");if(p.status==="CUTOFF_EXCEEDED"&&p.is_trading_date&&p.target_date===today)process.stdout.write(p.target_date)' "$resolved")
             if [ -n "$delayed" ]; then
+              if has_complete_formal_pair "$delayed"; then
+                echo "run=false" >> "$GITHUB_OUTPUT"
+                echo "- Schedule decision: EXISTING_FORMAL_PAIR ($delayed)" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "delayed_date=$delayed" >> "$GITHUB_OUTPUT"
               echo "- Schedule decision: DELAYED_PIT_VERIFICATION ($delayed)" >> "$GITHUB_STEP_SUMMARY"
@@ -162,6 +174,11 @@ jobs:
           cutoff=$(node -e 'const d=process.argv[1];if(!/^\d{8}$/.test(d))throw Error("Invalid forecast date");process.stdout.write(`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}T09:00:00+08:00`)' "$FORECAST_TARGET_DATE")
           if ! node -e 'const cutoff=Date.parse(process.argv[1]);process.exit(Number.isFinite(cutoff)&&Date.now()<cutoff?0:1)' "$cutoff"; then
             if [ "$FORECAST_TARGET_DATE" = "$(TZ=Asia/Taipei date +%Y%m%d)" ]; then
+              if has_complete_formal_pair "$FORECAST_TARGET_DATE"; then
+                echo "run=false" >> "$GITHUB_OUTPUT"
+                echo "- Schedule decision: EXISTING_FORMAL_PAIR ($FORECAST_TARGET_DATE)" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "delayed_date=$FORECAST_TARGET_DATE" >> "$GITHUB_OUTPUT"
               echo "- Schedule decision: DELAYED_PIT_VERIFICATION ($FORECAST_TARGET_DATE)" >> "$GITHUB_STEP_SUMMARY"
