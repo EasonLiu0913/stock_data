@@ -390,6 +390,24 @@ function updateSnapshotManifest(workspaceRoot, snapshotFile, snapshot, options =
   return { manifestFile, changed };
 }
 
+// Research-only evaluation using the caller's isolated, pre-cutoff checkout.
+ // Returns the actual snapshot without touching any live or historical index.
+function evaluatePinnedStrategyResearch({workspaceRoot,date,payload,anchor}){
+  if(!/^20\d{6}$/.test(date)||!/^[a-f0-9]{40}$/.test(anchor||'')||!Array.isArray(payload?.stocks)||!payload.stocks.length)throw Error('Invalid pinned strategy input');
+  const base=compactDate(payload.base_trade_date);
+  if(!base||base>=date||compactDate(payload.forecast_date)!==date)throw Error('Pinned strategy dates mismatch');
+  const root=fs.realpathSync(workspaceRoot);
+  const git=require('node:child_process').execFileSync;
+  if(git('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==anchor)throw Error('Pinned strategy HEAD mismatch');
+  const summary=structuredClone(payload);
+  const registry=loadRegistry(root);
+  enrichMarginFeatures(summary,root,base);
+  enrichStrategyTagSources(summary,root,{forecastDate:date,dataAsOf:base});
+  enrichTwoStageFundamentalFeatures(summary,root);
+  const snapshot=compactSnapshot(buildSnapshot(summary,registry,{forecastDate:date,evaluationMode:'delayed_research',dataAsOf:base}));
+  return {...snapshot,pre_cutoff_anchor:anchor,research_only:true,prediction_allowed:false,pit_verified:false,eligible_for_model_performance:false,eligible_for_preopen_performance:false};
+}
+
 function applyRegistry(options = {}) {
   const workspaceRoot = path.resolve(options.workspaceRoot || ROOT);
   const rootDir = options.rootDir || 'data_predictions';
@@ -533,6 +551,7 @@ module.exports = {
   liveSnapshotReplacementReason,
   shouldReplaceLiveSnapshot,
   updateSnapshotManifest,
+  evaluatePinnedStrategyResearch,
   applyRegistry,
   main,
 };
