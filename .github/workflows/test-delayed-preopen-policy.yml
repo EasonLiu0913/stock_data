@@ -50,7 +50,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: diagnose pinned broker omissions for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: fix broker diagnostic shell for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -89,14 +89,7 @@ jobs:
             cd "$work"
             export FORECAST_BASE_DATE="$base" GITHUB_SHA="$anchor"
             # Record the exact upstream omissions before strict normalization.
-            node - <<'NODE' > "$RUNNER_TEMP/pinned-broker-diagnostic.json"
-            const fs=require('node:fs');
-            const date=process.env.FORECAST_BASE_DATE;
-            const p=JSON.parse(fs.readFileSync('data_fubon_broker_details/fubon_'+date+'_券商分點進出明細.json'));
-            const normalized=require('./scripts/backfill_normalized_data').normalizeBrokerSource(p);
-            const codes=['1101','1102','2330','2317','3231','2454'];
-            console.log(JSON.stringify({date,complete:p.complete,expected:p.stockUniverse?.expectedStockCount,successful:p.successfulStockCount,unavailable:p.unavailableStockCount,failed:p.failedStockCount,normalized_count:Object.keys(normalized).length,reference_stocks:codes.map(code=>({code,raw_present:!!p.stocks?.[code],normalized_present:!!normalized[code],unavailable_evidence:Object.fromEntries(Object.entries(p).filter(([k,v])=>/unavailable|failed/i.test(k)&&Array.isArray(v)).map(([k,v])=>[k,v.filter(x=>String(x?.stockCode??x?.code??x)===code)]))}))},null,2));
-            NODE
+            node -e 'const fs=require('\''node:fs'\''); const date=process.env.FORECAST_BASE_DATE; const p=JSON.parse(fs.readFileSync('\''data_fubon_broker_details/fubon_'\''+date+'\''_券商分點進出明細.json'\'')); const normalized=require('\''./scripts/backfill_normalized_data'\'').normalizeBrokerSource(p); const codes=['\''1101'\'','\''1102'\'','\''2330'\'','\''2317'\'','\''3231'\'','\''2454'\'']; console.log(JSON.stringify({date,complete:p.complete,expected:p.stockUniverse?.expectedStockCount,successful:p.successfulStockCount,unavailable:p.unavailableStockCount,failed:p.failedStockCount,normalized_count:Object.keys(normalized).length,reference_stocks:codes.map(code=>({code,raw_present:!!p.stocks?.[code],normalized_present:!!normalized[code],unavailable_evidence:Object.fromEntries(Object.entries(p).filter(([k,v])=>/unavailable|failed/i.test(k)&&Array.isArray(v)).map(([k,v])=>[k,v.filter(x=>String(x?.stockCode??x?.code??x)===code)]))}))},null,2));' > "$RUNNER_TEMP/pinned-broker-diagnostic.json"
             cat "$RUNNER_TEMP/pinned-broker-diagnostic.json"
             sha256sum "data_market_risk/$base/market_risk_snapshot.json" > "$RUNNER_TEMP/pinned-risk-sha256.txt"
             node scripts/prepare_and_verify_forecast_inputs.js
