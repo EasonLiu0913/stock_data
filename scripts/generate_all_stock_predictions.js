@@ -177,6 +177,10 @@ function brokerNetLots(data, code) {
 function loadBroker(code, baseCompact) {
   const normalizedPath = path.join(NORMALIZED_BROKER_DIR, `${baseCompact}.json`);
   const normalized = readJson(normalizedPath, null);
+  // An explicitly unavailable row is missing, not zero and not a fallback candidate.
+  if (normalized?.date === baseCompact &&
+      normalized?.data_quality?.status === 'PARTIAL' &&
+      normalized.data_quality.missing_codes?.includes(code)) return null;
   const normalizedStock = normalized?.stocks?.[code];
   if (normalizedStock) {
     const netShares = num(normalizedStock.net);
