@@ -77,6 +77,17 @@ function normalizeCompleteness(payload) {
   return number <= 1 ? Number((number * 100).toFixed(1)) : Number(number.toFixed(1));
 }
 
+// Do not infer a live prediction from a dashboard rebuild timestamp.
+function publicationMetadata(manifest, date) {
+  if (!manifest) return null;
+  const cutoff=Date.parse(date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6)+'T09:00:00+08:00');
+  const generated=Date.parse(manifest.generated_at);
+  const live=manifest.prediction_mode==='prospective' && manifest.research_only!==true && Number.isFinite(generated) && generated<cutoff;
+  const delayed=manifest.publication_status==='DELAYED_PREOPEN' && manifest.pit_verified===true && manifest.research_only===false && manifest.eligible_for_model_performance===true && manifest.eligible_for_preopen_performance===false && /^[a-f0-9]{64}$/.test(manifest.input_closure_sha256||'') && Number.isFinite(generated) && generated>=cutoff && Date.parse(manifest.decision_cutoff)===cutoff;
+  if (manifest.research_only===true || manifest.publication_status==='DELAYED_RESEARCH' || (manifest.publication_status==='DELAYED_PREOPEN'&&!delayed)) throw Error('Unverified research cannot enter formal prediction UI');
+  return {publication_status:live?'LIVE_PREOPEN':delayed?'DELAYED_PREOPEN':'UNVERIFIED_LEGACY',prediction_generated_at:manifest.generated_at||null,decision_cutoff:manifest.decision_cutoff||null,eligible_for_preopen_performance:live,eligible_for_model_performance:live||delayed};
+}
+
 function normalizeVersion(payload, version) {
   if (!payload) return null;
   const experimental = payload.experimental_v2 || {};
@@ -121,6 +132,8 @@ function main() {
     throw new Error(`Missing V1 prediction files for ${date}`);
   }
 
+  const v1Publication = publicationMetadata(v1Manifest, date);
+  const v2Publication = publicationMetadata(v2Manifest, date);
   const filenames = [...new Set([...listStockFiles(v1Dir), ...listStockFiles(v2Dir)])].sort();
   const rows = filenames.map((filename) => {
     const code = filename.replace(/\.json$/, '');
@@ -161,12 +174,14 @@ function main() {
     base_trade_date: v1Manifest.base_trade_date || v2Manifest?.base_trade_date || null,
     versions: {
       v1: {
+        ...v1Publication,
         available: v1Rows.length > 0,
         methodology_version: v1Manifest.methodology_version || v1Rows[0]?.v1?.methodology_version || null,
         total_predictions: v1Rows.length,
         direction_distribution: countBy(v1Rows, (row) => row.v1.direction)
       },
       v2: {
+        ...v2Publication,
         available: v2Rows.length > 0,
         methodology_version: v2Manifest?.methodology_version || v2Rows[0]?.v2?.methodology_version || null,
         total_predictions: v2Rows.length,
@@ -211,4 +226,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { main, normalizeCompleteness, normalizeVersion, numberOrNull, updateIndex };
+module.exports = { publicationMetadata, main, normalizeCompleteness, normalizeVersion, numberOrNull, updateIndex };
