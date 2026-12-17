@@ -1,0 +1,11 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {publicationMetadata}=require('../scripts/generate_prediction_version_ui');
+const date='20261217',cutoff='2026-12-17T09:00:00+08:00';
+const live={prediction_mode:'prospective',generated_at:'2026-12-17T08:30:00+08:00',decision_cutoff:cutoff};
+const delayed={publication_status:'DELAYED_PREOPEN',prediction_mode:'delayed_reconstruction',generated_at:'2026-12-17T11:30:00+08:00',decision_cutoff:cutoff,pit_verified:true,research_only:false,eligible_for_model_performance:true,eligible_for_preopen_performance:false,input_closure_sha256:'a'.repeat(64)};
+test('live metadata uses actual prediction generation time',()=>{const p=publicationMetadata(live,date);assert.equal(p.publication_status,'LIVE_PREOPEN');assert.equal(p.prediction_generated_at,live.generated_at);assert.equal(p.eligible_for_preopen_performance,true);});
+test('delayed prediction cannot claim actual preopen trading performance',()=>{const p=publicationMetadata(delayed,date);assert.equal(p.publication_status,'DELAYED_PREOPEN');assert.equal(p.eligible_for_model_performance,true);assert.equal(p.eligible_for_preopen_performance,false);});
+test('research and unverified delayed metadata rejected',()=>{for(const p of [{...live,research_only:true},{...delayed,pit_verified:false},{...delayed,eligible_for_preopen_performance:true},{...delayed,input_closure_sha256:null},{...delayed,decision_cutoff:'2026-12-18T09:00:00+08:00'}])assert.throws(()=>publicationMetadata(p,date));});
+test('legacy or late prospective records do not become live by dashboard rebuild',()=>{for(const p of [{},{...live,generated_at:cutoff}]){const m=publicationMetadata(p,date);assert.equal(m.publication_status,'UNVERIFIED_LEGACY');assert.equal(m.eligible_for_model_performance,false);}assert.equal(publicationMetadata(null,date),null);});
