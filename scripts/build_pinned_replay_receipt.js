@@ -30,9 +30,14 @@ function buildReceipt({root,evidenceDir,runId}){
   const hashes=files.map(f=>{const bytes=fs.readFileSync(path.join(folder,f));const p=JSON.parse(bytes);if(!sameFlags(p)||String(p.stock_code)!==f.slice(0,-5)||String(p.forecast_date).replaceAll('-','')!==date||String(p.base_trade_date).replaceAll('-','')!==base)throw Error('Invalid replay row '+f);return [f,sha(bytes)];});
   versions[version]={generated_at:m.generated_at,generated_reports:files.length,manifest_sha256:sha(fs.readFileSync(path.join(folder,'manifest.json'))),reports_sha256:sha(JSON.stringify(hashes))};
  }
- const evidence_files=['pit-inventory.json','pinned-anchor-observation.json','pinned-normalization.json','pinned-risk-sha256.txt','normalization-policy-commit.txt','normalization-policy-sha256.txt','pinned-replay-adapter.diff'];
+ const readiness=json(path.join(evidenceDir,'pinned-readiness.json'));
+ if(readiness.ready!==true||readiness.forecast_date!==date||readiness.base_trade_date!==base||readiness.pre_cutoff_anchor!==anchor||readiness.observation_run_id!==observation.observation_run_id||readiness.stale_fallback_allowed!==false)throw Error('Pinned readiness mismatch');
+ const required=['price_sma','institutional','margin','broker','twse_index','market_news'];
+ if(!required.every(k=>{const v=readiness.sources?.[k];return v?.status==='fresh'&&v.actual_date===base&&/^[a-f0-9]{64}$/.test(v.sha256||'');}))throw Error('Incomplete pinned readiness');
+ const evidence_files=['pinned-readiness.json','pit-inventory.json','pinned-anchor-observation.json','pinned-normalization.json','pinned-risk-sha256.txt','normalization-policy-commit.txt','normalization-policy-sha256.txt','pinned-replay-adapter.diff'];
  const evidence_sha256=Object.fromEntries(evidence_files.map(f=>[f,sha(fs.readFileSync(path.join(evidenceDir,f)))]));
- return {schema_version:1,forecast_date:date,base_trade_date:base,decision_cutoff:audit.decision_cutoff,pre_cutoff_anchor:anchor,observation_run_id:observation.observation_run_id,replay_run_id:runId,versions,evidence_sha256,receipt_status:'isolated_replay_bound',full_model_input_closure_verified:false,prediction_allowed:false,publication_status:'DELAYED_RESEARCH',research_only:true,eligible_for_model_performance:false,eligible_for_preopen_performance:false};
+ const candidate_input_evidence_sha256=sha(JSON.stringify({anchor,tree:audit.candidate_pre_cutoff_tree,evidence_sha256}));
+ return {candidate_input_evidence_sha256,schema_version:1,forecast_date:date,base_trade_date:base,decision_cutoff:audit.decision_cutoff,pre_cutoff_anchor:anchor,observation_run_id:observation.observation_run_id,replay_run_id:runId,versions,evidence_sha256,receipt_status:'isolated_replay_bound',full_model_input_closure_verified:false,prediction_allowed:false,publication_status:'DELAYED_RESEARCH',research_only:true,eligible_for_model_performance:false,eligible_for_preopen_performance:false};
 }
 if(require.main===module){try{console.log(JSON.stringify(buildReceipt({root:process.argv[2],evidenceDir:process.argv[3],runId:process.env.GITHUB_RUN_ID}),null,2));}catch(e){console.error(e.message);process.exitCode=1;}}
 module.exports={buildReceipt};
