@@ -190,6 +190,17 @@
       document.getElementById('quadrantFilter').innerHTML = '<option value="">全部籌碼×技術狀態</option>' + quadrants.map(item => `<option value="${esc(item)}">${esc(item)}</option>`).join('');
     }
 
+    function publicationText(version) {
+      if (!version?.available) return '尚無預測';
+      const status = version.publication_status;
+      const label = status === 'LIVE_PREOPEN' ? '盤前生成' : status === 'DELAYED_PREOPEN' ? '延遲生成（僅模型績效）' : '舊版／未驗證發布時間';
+      const formatTime = value => {
+        if (!value || !Number.isFinite(Date.parse(value))) return '未記錄';
+        return new Date(value).toLocaleString('zh-TW', {timeZone:'Asia/Taipei',hour12:false});
+      };
+      return label + '｜實際生成 ' + formatTime(version.prediction_generated_at) + '｜資料截止 ' + formatTime(version.decision_cutoff) + '（台灣）';
+    }
+
     function updateHeader() {
       const compareMode = currentVersion === 'compare';
       const version = compareMode ? null : payload.versions[currentVersion];
@@ -206,11 +217,13 @@
         document.getElementById('pageTitle').textContent = 'V1 / V2 覆盤比較分析';
         document.getElementById('pageNote').textContent = '所有 V1 / V2 績效指標固定使用共同可判分樣本；版本專屬股票只在股票清單中分開顯示。';
         document.getElementById('meta').innerHTML = '資料基準日 ' + esc(payload.base_trade_date || 'NA') + ' · 預測日 ' + esc(payload.forecast_date || payload.forecast_date_compact) + ' · <span class="version-badge">COMPARE</span>';
+        document.getElementById('meta').append(document.createTextNode(' · V1：' + publicationText(payload.versions.v1) + ' · V2：' + publicationText(payload.versions.v2)));
       } else {
         document.getElementById('pageTitle').textContent = 'V1 / V2 股票預測切換';
         document.getElementById('pageNote').textContent = 'V1 是正式預測；V2 是實驗影子版本。可切換同一股票，或進入比較分析查看事後覆盤。';
         document.getElementById('meta').innerHTML = '資料基準日 ' + esc(payload.base_trade_date || 'NA') + ' · 預測日 ' + esc(payload.forecast_date || payload.forecast_date_compact) + ' · <span class="version-badge ' + currentVersion + '">' + currentVersion.toUpperCase() + ' ' + esc(version.methodology_version || '') + '</span>';
         document.getElementById('tableTitle').textContent = currentVersion.toUpperCase() + ' 股票預測清單';
+        document.getElementById('meta').append(document.createTextNode(' · ' + publicationText(version)));
       }
     }
 
