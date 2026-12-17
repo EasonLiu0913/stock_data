@@ -68,7 +68,7 @@ jobs:
           node --check scripts/prepare_and_verify_forecast_inputs.js
           node --check scripts/generate_all_stock_predictions.js
           node --check scripts/generate_prediction_version_ui.js
-          node -e 'const fs=require("node:fs"),vm=require("node:vm");const html=fs.readFileSync("public/prediction-version-dashboard.html","utf8");for(const m of html.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi))if(m[1].trim())new vm.Script(m[1]);'
+          node -e 'const fs=require("node:fs"),vm=require("node:vm");const html=fs.readFileSync("public/prediction-version-dashboard.html","utf8");const blocks=html.split(/<script[^>]*>/i).slice(1).map(s=>s.split("</script>")[0]);if(!blocks.length)throw Error("No script blocks found");for(const code of blocks)if(code.trim())new vm.Script(code);'
       - name: Policy and immutable candidate regression
         run: node --test tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js tests/prediction_publication_ui.test.js
   pit_inventory:
