@@ -13,7 +13,7 @@ const output=process.env.PINNED_READ_REPORT;
 const base=process.env.FORECAST_BASE_DATE;
 const target=process.env.FORECAST_TARGET_DATE;
 const stage=process.env.PINNED_REPLAY_STAGE;
-if(!/^20\d{6}$/.test(base)||!/^20\d{6}$/.test(target)||!['v1','v2'].includes(stage)||!output)throw Error('Invalid replay guard configuration');
+if(!/^20\d{6}$/.test(base)||!/^20\d{6}$/.test(target)||!['v1','v2','strategy'].includes(stage)||!output)throw Error('Invalid replay guard configuration');
 const reads=new Map(), missing=new Set(), violations=[];
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const blob=b=>crypto.createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
@@ -36,7 +36,7 @@ fs.readFileSync=function(file,...args){
  if(!reads.has(rel)){
   const expected=inventory.tracked[rel];
   const derived=inventory.derived[rel];
-  const researchOutput=stage==='v2'&&rel.startsWith('data_predictions_delayed_research/'+target+'/') || /^data_predictions(?:_v2)?_delayed_research\/manifest\.json$/.test(rel);
+  const researchOutput=['v2','strategy'].includes(stage)&&rel.startsWith('data_predictions_delayed_research/'+target+'/') || /^data_predictions(?:_v2)?_delayed_research\/manifest\.json$/.test(rel);
   if(derived){if(digest!==derived)deny('Derived input changed: '+rel);}
   else if(expected){if(blob(bytes)!==expected)deny('Tracked input changed: '+rel);}
   else if(!researchOutput)deny('Untracked input: '+rel);
