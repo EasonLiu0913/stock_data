@@ -115,7 +115,7 @@ jobs:
             if [ -n "$delayed" ]; then
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "delayed_date=$delayed" >> "$GITHUB_OUTPUT"
-              echo "- Schedule decision: DELAYED_RESEARCH ($delayed)" >> "$GITHUB_STEP_SUMMARY"
+              echo "- Schedule decision: DELAYED_PIT_VERIFICATION ($delayed)" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             anchor=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).intended_collection_at_utc)' "$resolved")
@@ -164,7 +164,7 @@ jobs:
             if [ "$FORECAST_TARGET_DATE" = "$(TZ=Asia/Taipei date +%Y%m%d)" ]; then
               echo "run=false" >> "$GITHUB_OUTPUT"
               echo "delayed_date=$FORECAST_TARGET_DATE" >> "$GITHUB_OUTPUT"
-              echo "- Schedule decision: DELAYED_RESEARCH ($FORECAST_TARGET_DATE)" >> "$GITHUB_STEP_SUMMARY"
+              echo "- Schedule decision: DELAYED_PIT_VERIFICATION ($FORECAST_TARGET_DATE)" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             echo "::error::Historical dates require the isolated research workflow."
@@ -581,7 +581,18 @@ jobs:
       evaluation_mode: live_snapshot
       data_as_of: ''
 
+  delayed_pinned_verification:
+    needs: generate_v1
+    if: needs.generate_v1.outputs.delayed_date != ''
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/test-delayed-preopen-policy.yml
+    with:
+      forecast_date: ${{ needs.generate_v1.outputs.delayed_date }}
   delayed_research:
+    # Preserve the established research archive, independently of the pinned verifier.
+    # Neither branch is permitted to publish formal forecasts yet.
     needs: generate_v1
     if: needs.generate_v1.outputs.delayed_date != ''
     permissions:
