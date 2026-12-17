@@ -55,12 +55,25 @@ function buildReceipt({root,evidenceDir,runId}){
  const ancestry=require('node:child_process').spawnSync('git',['merge-base','--is-ancestor',normalizationPolicy,anchor],{cwd:root});
  if(ancestry.error||![0,1].includes(ancestry.status))throw Error('Unable to verify normalization policy ancestry');
  const normalizationPolicyIsPinned=ancestry.status===0;
- const modelMatchesAnchor=modelAdapter.trim()==='';
- const publicationBlockers=['full_model_input_closure_not_verified',...(!normalizationPolicyIsPinned?['normalization_policy_not_in_anchor']:[]),...(!modelMatchesAnchor?['model_adapter_not_in_anchor']:[])];
+ // Check actual on-disk model bytes, not just the supplied diff report.
+ const modelFiles=['scripts/generate_all_stock_predictions.js','scripts/generate_all_stock_predictions_v2.js','scripts/resolve_forecast_dates.js','scripts/prediction_price_readiness.js','scripts/prediction_execution_policy.js','scripts/backfill_normalized_data.js'];
+ const modelEvidence=Object.fromEntries(modelFiles.map(file=>{
+  const pinned=execFileSync('git',['show',anchor+':'+file],{cwd:root,maxBuffer:32*1024*1024});
+  const actual=fs.readFileSync(path.join(root,file));
+  return [file,{anchor_sha256:sha(pinned),actual_sha256:sha(actual),matches_anchor:pinned.equals(actual)}];
+ }));
+ const normalizationFile='scripts/prepare_and_verify_forecast_inputs.js';
+ const policyBytes=execFileSync('git',['show',normalizationPolicy+':'+normalizationFile],{cwd:root,maxBuffer:32*1024*1024});
+ const claimedPolicyHash=fs.readFileSync(path.join(evidenceDir,'normalization-policy-sha256.txt'),'utf8').trim().split(/\s+/)[0];
+ if(sha(policyBytes)!==claimedPolicyHash)throw Error('Normalization policy hash mismatch');
+ const pinnedPolicy=execFileSync('git',['show',anchor+':'+normalizationFile],{cwd:root,maxBuffer:32*1024*1024});
+ const normalizationMatchesAnchor=policyBytes.equals(pinnedPolicy);
+ const modelMatchesAnchor=modelAdapter.trim()===''&&Object.values(modelEvidence).every(x=>x.matches_anchor);
+ const publicationBlockers=['full_model_input_closure_not_verified',...(!normalizationPolicyIsPinned?['normalization_policy_not_in_anchor']:[]),...(!modelMatchesAnchor?['model_adapter_not_in_anchor']:[]),...(!normalizationMatchesAnchor?['normalization_bytes_differ_from_anchor']:[])];
  const evidence_files=['pinned-v1-reads.json','pinned-v2-reads.json','pinned-readiness.json','pit-inventory.json','pinned-anchor-observation.json','pinned-normalization.json','pinned-risk-sha256.txt','normalization-policy-commit.txt','normalization-policy-sha256.txt','pinned-replay-adapter.diff'];
  const evidence_sha256=Object.fromEntries(evidence_files.map(f=>[f,sha(fs.readFileSync(path.join(evidenceDir,f)))]));
  const candidate_input_evidence_sha256=sha(JSON.stringify({anchor,tree:audit.candidate_pre_cutoff_tree,evidence_sha256}));
- return {read_evidence:readEvidence,normalization_policy_in_anchor:normalizationPolicyIsPinned,model_matches_anchor:modelMatchesAnchor,publication_blockers:publicationBlockers,candidate_input_evidence_sha256,schema_version:1,forecast_date:date,base_trade_date:base,decision_cutoff:audit.decision_cutoff,pre_cutoff_anchor:anchor,observation_run_id:observation.observation_run_id,replay_run_id:runId,versions,evidence_sha256,receipt_status:'isolated_replay_bound',full_model_input_closure_verified:false,prediction_allowed:false,publication_status:'DELAYED_RESEARCH',research_only:true,eligible_for_model_performance:false,eligible_for_preopen_performance:false};
+ return {model_evidence:modelEvidence,normalization_matches_anchor:normalizationMatchesAnchor,read_evidence:readEvidence,normalization_policy_in_anchor:normalizationPolicyIsPinned,model_matches_anchor:modelMatchesAnchor,publication_blockers:publicationBlockers,candidate_input_evidence_sha256,schema_version:1,forecast_date:date,base_trade_date:base,decision_cutoff:audit.decision_cutoff,pre_cutoff_anchor:anchor,observation_run_id:observation.observation_run_id,replay_run_id:runId,versions,evidence_sha256,receipt_status:'isolated_replay_bound',full_model_input_closure_verified:false,prediction_allowed:false,publication_status:'DELAYED_RESEARCH',research_only:true,eligible_for_model_performance:false,eligible_for_preopen_performance:false};
 }
 if(require.main===module){try{console.log(JSON.stringify(buildReceipt({root:process.argv[2],evidenceDir:process.argv[3],runId:process.env.GITHUB_RUN_ID}),null,2));}catch(e){console.error(e.message);process.exitCode=1;}}
 module.exports={buildReceipt};
