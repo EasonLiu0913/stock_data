@@ -50,7 +50,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: fix YAML and run one-off PIT inventory for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify pinned normalization for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -74,8 +74,31 @@ jobs:
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
           node scripts/audit_delayed_prediction_inputs.js "$TARGET" > "$RUNNER_TEMP/pit-inventory.json"
           node -e 'const p=require(process.argv[1]);console.log(JSON.stringify({forecast_date:p.forecast_date,base_trade_date:p.base_trade_date,anchor:p.pre_cutoff_anchor,sources:p.sources,full_model_input_closure_verified:p.full_model_input_closure_verified,prediction_allowed:p.prediction_allowed},null,2))' "$RUNNER_TEMP/pit-inventory.json"
+      - name: Rebuild normalized inputs in isolated pre-cutoff worktree
+        run: |
+          set -euo pipefail
+          audit="$RUNNER_TEMP/pit-inventory.json"
+          anchor=$(node -p 'require(process.argv[1]).pre_cutoff_anchor' "$audit")
+          base=$(node -p 'require(process.argv[1]).base_trade_date' "$audit")
+          [[ "$anchor" =~ ^[a-f0-9]{40}$ && "$base" =~ ^20[0-9]{6}$ ]]
+          work="$RUNNER_TEMP/pinned-inputs"
+          git worktree add --detach --no-checkout "$work" "$anchor"
+          git -C "$work" sparse-checkout set scripts data_history_sma data_twse_institutional_investors data_fubon_broker_details data_market_risk
+          git -C "$work" checkout --detach "$anchor"
+          (
+            cd "$work"
+            export FORECAST_BASE_DATE="$base" GITHUB_SHA="$anchor"
+            node scripts/prepare_and_verify_forecast_inputs.js
+            cp .forecast-input-validation.json "$RUNNER_TEMP/pinned-normalization.json"
+            sha256sum "data_market_risk/$base/market_risk_snapshot.json" > "$RUNNER_TEMP/pinned-risk-sha256.txt"
+            git diff --exit-code -- data_twse_institutional_investors data_fubon_broker_details data_market_risk scripts
+          )
+          git worktree remove --force "$work"
       - uses: actions/upload-artifact@v7
         with:
           name: delayed-pit-inventory
-          path: ${{ runner.temp }}/pit-inventory.json
+          path: |
+            ${{ runner.temp }}/pit-inventory.json
+            ${{ runner.temp }}/pinned-normalization.json
+            ${{ runner.temp }}/pinned-risk-sha256.txt
           if-no-files-found: error
