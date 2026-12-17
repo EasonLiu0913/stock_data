@@ -64,7 +64,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: fix pinned Git tree separators for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify replay publication blockers for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -148,6 +148,8 @@ jobs:
             git diff --exit-code -- data_predictions data_predictions_v2 public
             node "$GITHUB_WORKSPACE/scripts/build_pinned_replay_receipt.js" "$work" "$RUNNER_TEMP" > "$RUNNER_TEMP/pinned-replay-receipt.json"
             cat "$RUNNER_TEMP/pinned-replay-receipt.json"
+            node -e 'const a=require("node:assert/strict"),p=require(process.argv[1]);a.equal(p.publication_status,"DELAYED_RESEARCH");a.equal(p.prediction_allowed,false);a.equal(p.model_matches_anchor,false);a.equal(p.normalization_policy_in_anchor,false);a.ok(p.publication_blockers.includes("model_adapter_not_in_anchor"));a.ok(p.publication_blockers.includes("normalization_policy_not_in_anchor"));for(const stage of ["v1","v2"])a.equal(p.read_evidence[stage].violation_count,0);console.log(JSON.stringify({publication_blockers:p.publication_blockers,read_evidence:p.read_evidence}));' "$RUNNER_TEMP/pinned-replay-receipt.json"
+            node -e 'for(const f of process.argv.slice(1)){const p=require(f);console.log(JSON.stringify({stage:p.stage,missing:p.missing}));}' "$RUNNER_TEMP/pinned-v1-reads.json" "$RUNNER_TEMP/pinned-v2-reads.json"
             tar -czf "$RUNNER_TEMP/pinned-replay-research.tar.gz" data_predictions_delayed_research/"$FORECAST_TARGET_DATE" data_predictions_v2_delayed_research/"$FORECAST_TARGET_DATE"
           )
           git worktree remove --force "$work"
