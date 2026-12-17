@@ -20,6 +20,10 @@ const MARKET_RISK_DIR = path.join(ROOT, 'data_market_risk');
 const MARKET_FILE = path.join(ROOT, 'data_twse_market_chart', 'market_chart.json');
 const HOLIDAY_FILE = path.join(ROOT, 'data_history_sma', 'non_trading_days.json');
 const RESEARCH = process.env.PREDICTION_DELAYED_RESEARCH === '1';
+// Pinned replay uses the same scoring code, with no post-cutoff source reconstruction.
+// Still isolated research output until a separate publication authority verifies closure.
+const PINNED_REPLAY = process.env.PREDICTION_PINNED_REPLAY === '1';
+if (PINNED_REPLAY && !RESEARCH) throw Error('Pinned replay requires isolated research output');
 const OUTPUT_NAME = RESEARCH ? 'data_predictions_delayed_research' : 'data_predictions';
 const JSON_DIR = path.join(ROOT, OUTPUT_NAME);
 const INDEX_FILE = path.join(ROOT, 'public', 'index.html');
@@ -380,9 +384,13 @@ function main() {
   let marketRisk=latestMarketRisk(baseCompact);
   if (RESEARCH) {
     if (!requestedBaseIso || !requestedTargetIso || baseIso >= forecastDate || nextTradeDate(baseIso,holidays)!==forecastDate) throw Error('Research requires explicit consecutive base and forecast trading dates');
-    const reconstructed=require('./reconstruct_historical_news_risk').reconstruct(compactDate(forecastDate));
+    if (PINNED_REPLAY) {
+      if (!marketRisk || marketRisk.source_file !== `data_market_risk/${baseCompact}/market_risk_snapshot.json` || !Number.isFinite(marketRisk.market_risk_score)) throw Error('Exact pinned market risk required');
+    } else {
+      const reconstructed=require('./reconstruct_historical_news_risk').reconstruct(compactDate(forecastDate));
     if(reconstructed.base_trade_date!==baseCompact || reconstructed.status!=='RISK_RECONSTRUCTED' || !Number.isFinite(reconstructed.market_risk_score)) throw Error('Pinned market risk reconstruction unavailable');
     marketRisk={...reconstructed,risk_label:reconstructed.market_risk_score>=65?'高':reconstructed.market_risk_score>=40?'中':'低',source_file:null};
+    }
   }
   const marketReturn=marketSnapshot?.change_percent ?? null;
   const forecastCompact=compactDate(forecastDate);
