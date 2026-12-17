@@ -1,0 +1,10 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {assertLiveCaptureWindow}=require('../scripts/capture_prediction_market_context');
+const date='20261217';
+const at=t=>new Date('2026-12-17T'+t+'+08:00');
+test('valid preopen capture',()=>assert.doesNotThrow(()=>assertLiveCaptureWindow(date,at('08:58:00'),+at('08:59:59'))));
+test('cutoff is exclusive',()=>assert.throws(()=>assertLiveCaptureWindow(date,at('08:59:59'),+at('09:00:00')),/outside verified preopen window/));
+test('intraday capture and backdating rejected',()=>{assert.throws(()=>assertLiveCaptureWindow(date,at('11:30:00'),+at('11:30:01')));assert.throws(()=>assertLiveCaptureWindow(date,at('08:30:00'),+at('11:30:00')));});
+test('stale, future and invalid timestamps rejected',()=>{assert.throws(()=>assertLiveCaptureWindow(date,at('08:00:00'),+at('08:06:00')));assert.throws(()=>assertLiveCaptureWindow(date,at('08:59:00'),+at('08:58:00')));assert.throws(()=>assertLiveCaptureWindow('20260230',at('08:00:00'),+at('08:00:00')));});
