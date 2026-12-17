@@ -401,6 +401,17 @@ function applyRegistry(options = {}) {
   const summaryFile = path.join(predictionDir, 'summary.json');
   const payload = readJson(summaryFile, null);
   if (!payload || !Array.isArray(payload.stocks)) throw new Error(`Missing or invalid prediction summary: ${summaryFile}`);
+  // Never create a prospective live strategy snapshot from delayed or research forecasts.
+  // Delayed candidates require a separate pinned enrichment pipeline.
+  if (evaluationMode === 'live_snapshot') {
+    const manifest = readJson(path.join(predictionDir, 'manifest.json'), null);
+    const disallowed = value => value && (
+      value.research_only === true ||
+      ['DELAYED_PREOPEN','DELAYED_RESEARCH'].includes(value.publication_status) ||
+      ['delayed_reconstruction','historical_reconstruction'].includes(value.prediction_mode)
+    );
+    if (disallowed(payload) || disallowed(manifest)) throw new Error('Delayed/research predictions cannot create live strategy snapshots');
+  }
   const registry = options.registry || loadRegistry(workspaceRoot);
   const fingerprint = registryFingerprint(registry);
   const dataAsOf = compactDate(options.dataAsOf) || compactDate(payload.base_trade_date) || date;
