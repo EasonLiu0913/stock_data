@@ -47,7 +47,8 @@ jobs:
       - name: Policy and immutable candidate regression
         run: node --test tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js
   pit_inventory:
-    if: github.event_name == 'workflow_dispatch' && inputs.forecast_date != ''
+    # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
+    if: (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') || (github.event_name == 'push' && github.event.head_commit.message == 'ci: run one-off PIT inventory for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -65,7 +66,7 @@ jobs:
           package-manager-cache: false
       - name: Audit historical inputs without generating predictions
         env:
-          TARGET: ${{ inputs.forecast_date }}
+          TARGET: ${{ github.event_name == 'push' && '20261217' || inputs.forecast_date }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
