@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/test-delayed-preopen-policy.yml'
       - 'scripts/prediction_execution_policy.js'
+      - 'scripts/verify_prediction_anchor_observation.js'
       - 'scripts/audit_delayed_prediction_inputs.js'
       - 'tests/prediction_execution_policy.test.js'
       - 'tests/delayed_prediction_candidate_tree.test.js'
@@ -23,6 +24,7 @@ on:
         type: string
 permissions:
   contents: read
+  actions: read
 jobs:
   regression:
     runs-on: ubuntu-24.04
@@ -44,6 +46,7 @@ jobs:
       - name: Syntax checks
         run: |
           node --check scripts/prediction_execution_policy.js
+          node --check scripts/verify_prediction_anchor_observation.js
           node --check scripts/audit_delayed_prediction_inputs.js
           node --check scripts/capture_prediction_market_context.js
           node --check scripts/load_pinned_prediction_context.js
@@ -55,7 +58,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: execute isolated pinned V1 V2 replay for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify independent anchor observation for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -79,6 +82,13 @@ jobs:
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
           node scripts/audit_delayed_prediction_inputs.js "$TARGET" > "$RUNNER_TEMP/pit-inventory.json"
           node -e 'const p=require(process.argv[1]);console.log(JSON.stringify({forecast_date:p.forecast_date,base_trade_date:p.base_trade_date,anchor:p.pre_cutoff_anchor,sources:p.sources,full_model_input_closure_verified:p.full_model_input_closure_verified,prediction_allowed:p.prediction_allowed},null,2))' "$RUNNER_TEMP/pit-inventory.json"
+      - name: Verify independent pre-cutoff GitHub observation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/verify_prediction_anchor_observation.js "$RUNNER_TEMP/pit-inventory.json" > "$RUNNER_TEMP/pinned-anchor-observation.json"
+          cat "$RUNNER_TEMP/pinned-anchor-observation.json"
       - name: Rebuild normalized inputs in isolated pre-cutoff worktree
         run: |
           set -euo pipefail
@@ -133,6 +143,7 @@ jobs:
           name: delayed-pit-inventory
           path: |
             ${{ runner.temp }}/pit-inventory.json
+            ${{ runner.temp }}/pinned-anchor-observation.json
             ${{ runner.temp }}/pinned-normalization.json
             ${{ runner.temp }}/pinned-risk-sha256.txt
             ${{ runner.temp }}/pinned-broker-diagnostic.json
