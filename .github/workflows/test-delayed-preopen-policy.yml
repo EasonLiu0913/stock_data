@@ -64,7 +64,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: audit actual pinned replay reads for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: fix pinned Git tree separators for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -138,7 +138,7 @@ jobs:
             python3 -c 'from pathlib import Path; p=Path("scripts/generate_all_stock_predictions.js"); s=p.read_text(); a=s.index("    const reconstructed=require("); b=s.index("\n  }",a); s=s[:a]+"    if (!marketRisk || marketRisk.source_file !== `data_market_risk/${baseCompact}/market_risk_snapshot.json`) throw Error(\x27Exact pinned risk required\x27);"+s[b:]; n="  const normalizedStock = normalized?.stocks?.[code];"; assert s.count(n)==1; s=s.replace(n,"  if (normalized?.date === baseCompact && normalized?.data_quality?.status === \x27PARTIAL\x27 && normalized.data_quality.missing_codes?.includes(code)) return null;\n"+n); p.write_text(s)'
             git diff -- scripts/generate_all_stock_predictions.js > "$RUNNER_TEMP/pinned-replay-adapter.diff"
             node --check scripts/generate_all_stock_predictions.js
-            node -e 'const fs=require("node:fs"),cp=require("node:child_process"),crypto=require("node:crypto");const tracked=Object.fromEntries(cp.execFileSync("git",["ls-tree","-rz","HEAD"],{maxBuffer:128*1024*1024}).toString().split("\\0").filter(Boolean).map(x=>{const i=x.indexOf("\\t");return [x.slice(i+1),x.slice(0,i).split(" ")[2]];}));const base=process.env.FORECAST_BASE_DATE;const paths=["scripts/generate_all_stock_predictions.js","data_normalized/institutional_investors/"+base+".json","data_normalized/broker_details/"+base+".json"];const derived=Object.fromEntries(paths.map(p=>[p,crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")]));console.log(JSON.stringify({tracked,derived}));' > "$RUNNER_TEMP/pinned-read-inventory.json"
+            node -e 'const fs=require("node:fs"),cp=require("node:child_process"),crypto=require("node:crypto");const tracked=Object.fromEntries(cp.execFileSync("git",["ls-tree","-rz","HEAD"],{maxBuffer:128*1024*1024}).toString().split(String.fromCharCode(0)).filter(Boolean).map(x=>{const i=x.indexOf(String.fromCharCode(9));const h=x.slice(0,i).split(" ");if(i<0||h.length!==3||h[1]!=="blob"||!/^[a-f0-9]{40}$/.test(h[2]))throw Error("Invalid Git tree entry: "+x);return [x.slice(i+1),h[2]];}));for(const p of ["scripts/resolve_forecast_dates.js","scripts/generate_all_stock_predictions.js","scripts/generate_all_stock_predictions_v2.js"]){if(!tracked[p])throw Error("Missing required Git tree entry: "+p);}const base=process.env.FORECAST_BASE_DATE;const paths=["scripts/generate_all_stock_predictions.js","data_normalized/institutional_investors/"+base+".json","data_normalized/broker_details/"+base+".json"];const derived=Object.fromEntries(paths.map(p=>[p,crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")]));console.log(JSON.stringify({tracked,derived}));' > "$RUNNER_TEMP/pinned-read-inventory.json"
             export PINNED_READ_INVENTORY="$RUNNER_TEMP/pinned-read-inventory.json"
             guard="$GITHUB_WORKSPACE/scripts/pinned_replay_read_guard.js"
             PINNED_REPLAY_STAGE=v1 PINNED_READ_REPORT="$RUNNER_TEMP/pinned-v1-reads.json" node --require "$guard" scripts/generate_all_stock_predictions.js
