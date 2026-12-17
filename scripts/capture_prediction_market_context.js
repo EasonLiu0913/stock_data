@@ -81,11 +81,28 @@ function unavailableExternal(base, observedAt, error) {
   };
 }
 
+// Live capture must never be backdated or cross the decision cutoff.
+// Historical/delayed consumers must load an independently verified saved snapshot.
+function assertLiveCaptureWindow(forecast, observedAt, now = Date.now()) {
+  const iso = forecast.slice(0,4)+'-'+forecast.slice(4,6)+'-'+forecast.slice(6,8);
+  const start = Date.parse(iso+'T00:00:00+08:00');
+  const cutoff = Date.parse(iso+'T09:00:00+08:00');
+  const observed = observedAt instanceof Date ? observedAt.getTime() : NaN;
+  if (!/^20\d{6}$/.test(forecast) || !Number.isFinite(start) ||
+      new Date(start+8*3600000).toISOString().slice(0,10)!==iso ||
+      !Number.isFinite(now) || !Number.isFinite(observed) ||
+      observed<start || observed>=cutoff || now<start || now>=cutoff ||
+      observed>now || now-observed>300000) {
+    throw new Error('Live context capture outside verified preopen window; reuse pinned snapshot instead');
+  }
+}
+
 async function capturePredictionMarketContext({ forecastDate, baseDate, observedAt = new Date(), rootDir = CONTEXT_ROOT } = {}) {
   const forecast = compactDate(forecastDate);
   const base = compactDate(baseDate);
   if (!forecast || !base) throw new Error('forecastDate and baseDate must be YYYYMMDD');
 
+  assertLiveCaptureWindow(forecast, observedAt);
   const id = snapshotId(observedAt);
   const snapshotDir = path.join(rootDir, forecast, 'snapshots', id);
   const [nightResult, externalResult] = await Promise.allSettled([
@@ -99,6 +116,7 @@ async function capturePredictionMarketContext({ forecastDate, baseDate, observed
     ? externalResult.value
     : unavailableExternal(base, observedAt, externalResult.reason);
 
+  assertLiveCaptureWindow(forecast, observedAt);
   const nightFile = path.join(snapshotDir, 'night-futures.json');
   const externalFile = path.join(snapshotDir, 'external-market.json');
   atomicWriteJson(nightFile, nightFutures);
@@ -208,6 +226,7 @@ module.exports = {
   sha256,
   unavailableNight,
   unavailableExternal,
+  assertLiveCaptureWindow,
   capturePredictionMarketContext,
   main,
 };
