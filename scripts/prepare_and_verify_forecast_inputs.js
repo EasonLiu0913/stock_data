@@ -36,8 +36,55 @@ function readAndVerify(file) {
   };
 }
 
-function writeNormalized(file, payload, type, date) {
-  const errors = validateNormalized(type, payload, date);
+// Allow only explicitly documented unavailable broker reference rows.
+// Never waive numeric, schema, count or date validation errors.
+function brokerQuality(source, stocks, date) {
+  const expected = source?.stockUniverse?.expectedStockCount;
+  const available = Object.keys(stocks);
+  const raw = Object.keys(source?.stocks || {});
+  const unavailable = source?.unavailableStocks;
+  const iso = date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6);
+  if (source?.date !== iso || source?.complete !== true ||
+      !Number.isSafeInteger(expected) || expected <= 0 ||
+      source.successfulStockCount !== raw.length ||
+      source.failedStockCount !== 0 ||
+      !Array.isArray(source.failedStocks) || source.failedStocks.length !== 0 ||
+      !Array.isArray(unavailable) || unavailable.length !== source.unavailableStockCount ||
+      raw.length + unavailable.length !== expected ||
+      available.length !== raw.length || available.some(code=>!Object.hasOwn(source.stocks,code)) ||
+      available.length < 100 || available.length / expected < 0.70) {
+    throw new Error('Broker source quality blocked: invalid coverage, date or source accounting');
+  }
+  const missing = new Set();
+  for (const item of unavailable) {
+    const code = String(item?.code || '');
+    if (!/^\d{4,6}[A-Z]?$/.test(code) || missing.has(code) ||
+        Object.hasOwn(source.stocks,code) || item.status !== 'unavailable' ||
+        item.requestedDate !== iso || item.pageDate !== iso ||
+        item.reason !== '該日沒有可列出的買賣超分點' ||
+        !Number.isSafeInteger(item.attempts) || item.attempts < 1) {
+      throw new Error('Broker source quality blocked: unexplained unavailable row '+code);
+    }
+    missing.add(code);
+  }
+  return {
+    status: missing.size ? 'PARTIAL' : 'COMPLETE',
+    expected_records: expected, available_records: available.length,
+    coverage: available.length / expected,
+    missing_codes: [...missing].sort(),
+    missing_reference_codes: ['1101','1102','3231','2330','2317','2454'].filter(code=>missing.has(code)),
+    missing_values_are_zero: false
+  };
+}
+function validateForecastNormalized(type,payload,date,quality=null) {
+  const errors=validateNormalized(type,payload,date);
+  if(type!=='broker'||quality?.status!=='PARTIAL')return errors;
+  const allowed=new Set(quality.missing_codes.map(code=>'reference stock missing: '+code));
+  return errors.filter(error=>!allowed.has(error));
+}
+
+function writeNormalized(file, payload, type, date, quality = null) {
+  const errors = validateForecastNormalized(type, payload, date, quality);
   if (errors.length) throw new Error(`${type} normalized validation failed: ${errors.join('; ')}`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
@@ -74,6 +121,7 @@ function main() {
   const broker = readAndVerify(brokerPath);
   const parsedInstitutional = normalizeInstitutionalSource(institutional.data);
   const parsedBroker = normalizeBrokerSource(broker.data);
+  const quality = brokerQuality(broker.data, parsedBroker, date);
   const generatedAt = new Date().toISOString();
 
   const institutionalPayload = {
@@ -95,16 +143,18 @@ function main() {
     normalized_unit: '股',
     branch_detail_limit: BROKER_BRANCH_DETAIL_LIMIT,
     concentration_scope: 'sum_of_source_ranked_branches',
-    stocks: parsedBroker
+    stocks: parsedBroker,
+    data_quality: quality
   };
 
   writeNormalized(normalizedInstitutionalPath, institutionalPayload, 'institutional', date);
-  writeNormalized(normalizedBrokerPath, brokerPayload, 'broker', date);
+  writeNormalized(normalizedBrokerPath, brokerPayload, 'broker', date, quality);
 
   const report = {
     checked_at: generatedAt,
     base_date: date,
     source_files_mutated: false,
+    data_quality: quality,
     source_commit: process.env.GITHUB_SHA ?? null,
     files: {
       institutional: {
@@ -135,4 +185,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { compactDate, readAndVerify, writeNormalized, main };
+module.exports = { compactDate, readAndVerify, writeNormalized, brokerQuality, validateForecastNormalized, main };
