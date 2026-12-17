@@ -6,6 +6,7 @@ on:
       - '.github/workflows/test-delayed-preopen-policy.yml'
       - 'scripts/prediction_execution_policy.js'
       - 'scripts/verify_prediction_anchor_observation.js'
+      - 'scripts/build_pinned_replay_receipt.js'
       - 'scripts/audit_delayed_prediction_inputs.js'
       - 'tests/prediction_execution_policy.test.js'
       - 'tests/delayed_prediction_candidate_tree.test.js'
@@ -47,6 +48,7 @@ jobs:
         run: |
           node --check scripts/prediction_execution_policy.js
           node --check scripts/verify_prediction_anchor_observation.js
+          node --check scripts/build_pinned_replay_receipt.js
           node --check scripts/audit_delayed_prediction_inputs.js
           node --check scripts/capture_prediction_market_context.js
           node --check scripts/load_pinned_prediction_context.js
@@ -58,7 +60,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify independent anchor observation for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: bind pinned replay receipt for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -134,6 +136,8 @@ jobs:
             node scripts/generate_all_stock_predictions_v2.js --date "$FORECAST_TARGET_DATE"
             node -e 'const fs=require("node:fs"),a=require("node:assert/strict");const date=process.env.FORECAST_TARGET_DATE;for(const dir of ["data_predictions_delayed_research","data_predictions_v2_delayed_research"]){const root=dir+"/"+date;const m=JSON.parse(fs.readFileSync(root+"/manifest.json"));a.equal(m.research_only,true);a.equal(m.pit_verified,false);a.equal(m.eligible_for_preopen_performance,false);const files=fs.readdirSync(root).filter(f=>/^\d{4,6}\.json$/.test(f));a.ok(files.length>0);for(const f of files){const p=JSON.parse(fs.readFileSync(root+"/"+f));a.equal(p.research_only,true);a.equal(p.pit_verified,false);a.equal(p.eligible_for_preopen_performance,false);}console.log(JSON.stringify({dir,count:files.length,manifest:m}));}'
             git diff --exit-code -- data_predictions data_predictions_v2 public
+            node "$GITHUB_WORKSPACE/scripts/build_pinned_replay_receipt.js" "$work" "$RUNNER_TEMP" > "$RUNNER_TEMP/pinned-replay-receipt.json"
+            cat "$RUNNER_TEMP/pinned-replay-receipt.json"
             tar -czf "$RUNNER_TEMP/pinned-replay-research.tar.gz" data_predictions_delayed_research/"$FORECAST_TARGET_DATE" data_predictions_v2_delayed_research/"$FORECAST_TARGET_DATE"
           )
           git worktree remove --force "$work"
@@ -151,4 +155,5 @@ jobs:
             ${{ runner.temp }}/normalization-policy-sha256.txt
             ${{ runner.temp }}/pinned-replay-adapter.diff
             ${{ runner.temp }}/pinned-replay-research.tar.gz
+            ${{ runner.temp }}/pinned-replay-receipt.json
           if-no-files-found: error
