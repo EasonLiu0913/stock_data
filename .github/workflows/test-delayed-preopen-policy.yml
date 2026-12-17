@@ -19,6 +19,9 @@ on:
       - 'tests/forecast_partial_broker_quality.test.js'
       - 'tests/prediction_context_capture_window.test.js'
       - 'tests/load_pinned_prediction_context.test.js'
+      - 'tests/prediction_publication_ui.test.js'
+      - 'scripts/generate_prediction_version_ui.js'
+      - 'public/prediction-version-dashboard.html'
   workflow_call:
     inputs:
       forecast_date:
@@ -45,6 +48,7 @@ jobs:
             scripts
             tests
             config
+            public/prediction-version-dashboard.html
             package.json
             package-lock.json
       - uses: actions/setup-node@v7
@@ -63,8 +67,10 @@ jobs:
           node --check scripts/load_pinned_prediction_context.js
           node --check scripts/prepare_and_verify_forecast_inputs.js
           node --check scripts/generate_all_stock_predictions.js
+          node --check scripts/generate_prediction_version_ui.js
+          node -e 'const fs=require("node:fs"),vm=require("node:vm");const html=fs.readFileSync("public/prediction-version-dashboard.html","utf8");for(const m of html.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi))if(m[1].trim())new vm.Script(m[1]);'
       - name: Policy and immutable candidate regression
-        run: node --test tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js
+        run: node --test tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js tests/prediction_publication_ui.test.js
   pit_inventory:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
