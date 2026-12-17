@@ -13,6 +13,11 @@ on:
       - 'tests/prediction_context_capture_window.test.js'
       - 'tests/load_pinned_prediction_context.test.js'
   workflow_dispatch:
+    inputs:
+      forecast_date:
+        description: 'Optional past forecast date for read-only PIT inventory (YYYYMMDD)'
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -41,3 +46,33 @@ jobs:
           node --check scripts/load_pinned_prediction_context.js
       - name: Policy and immutable candidate regression
         run: node --test tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js
+  pit_inventory:
+    if: github.event_name == 'workflow_dispatch' && inputs.forecast_date != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            data_history_sma
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Audit historical inputs without generating predictions
+        env:
+          TARGET: ${{ inputs.forecast_date }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
+          node scripts/audit_delayed_prediction_inputs.js "$TARGET" > "$RUNNER_TEMP/pit-inventory.json"
+          node -e 'const p=require(process.argv[1]);console.log(JSON.stringify({forecast_date:p.forecast_date,base_trade_date:p.base_trade_date,anchor:p.pre_cutoff_anchor,sources:p.sources,full_model_input_closure_verified:p.full_model_input_closure_verified,prediction_allowed:p.prediction_allowed},null,2))' "$RUNNER_TEMP/pit-inventory.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: delayed-pit-inventory
+          path: ${{ runner.temp }}/pit-inventory.json
+          if-no-files-found: error
