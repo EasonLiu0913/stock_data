@@ -10,4 +10,30 @@ function classifyExecution({forecastDate, now=Date.now()}) {
   const mode=now<dayStart?'before_target_day':now<cutoff?'prospective':sameDay?'delayed_reconstruction':'historical_reconstruction';
   return {prediction_mode:mode,decision_cutoff:new Date(cutoff).toISOString(),observed_at:new Date(now).toISOString(),eligible_for_preopen_performance:mode==='prospective',requires_pit_verification:mode!=='prospective'};
 }
-module.exports={classifyExecution};
+
+/**
+ * Publish classification is separate from execution classification.
+ * The caller must obtain PIT evidence from an independent input-closure audit,
+ * not from a wall-clock override or an arbitrary environment flag.
+ * This function is a policy helper only; it does not verify evidence itself.
+ */
+function classifyPublication({forecastDate, now=Date.now(), pitAudit=null}) {
+  const execution=classifyExecution({forecastDate,now});
+  const date=forecastDate.replaceAll('-','');
+  const cutoff=Date.parse(execution.decision_cutoff);
+  const verified=pitAudit?.forecast_date===date &&
+    Date.parse(pitAudit?.decision_cutoff)===cutoff &&
+    pitAudit?.full_model_input_closure_verified===true &&
+    pitAudit?.prediction_allowed===true &&
+    /^[a-f0-9]{40}$/.test(pitAudit?.pre_cutoff_anchor||'') &&
+    /^[a-f0-9]{64}$/.test(pitAudit?.input_closure_sha256||'');
+  const status=execution.prediction_mode==='prospective'?'LIVE_PREOPEN':
+    (execution.prediction_mode!=='before_target_day' && verified?'DELAYED_PREOPEN':'DELAYED_RESEARCH');
+  return {...execution,publication_status:status,
+    pit_verified:verified,
+    eligible_for_preopen_performance:status==='LIVE_PREOPEN',
+    eligible_for_model_performance:status==='LIVE_PREOPEN'||status==='DELAYED_PREOPEN',
+    research_only:status==='DELAYED_RESEARCH'};
+}
+
+module.exports={classifyExecution,classifyPublication};
