@@ -7,6 +7,7 @@ on:
       - 'scripts/prediction_execution_policy.js'
       - 'scripts/verify_prediction_anchor_observation.js'
       - 'scripts/build_pinned_replay_receipt.js'
+      - 'scripts/build_pinned_readiness.js'
       - 'scripts/audit_delayed_prediction_inputs.js'
       - 'tests/prediction_execution_policy.test.js'
       - 'tests/delayed_prediction_candidate_tree.test.js'
@@ -49,6 +50,7 @@ jobs:
           node --check scripts/prediction_execution_policy.js
           node --check scripts/verify_prediction_anchor_observation.js
           node --check scripts/build_pinned_replay_receipt.js
+          node --check scripts/build_pinned_readiness.js
           node --check scripts/audit_delayed_prediction_inputs.js
           node --check scripts/capture_prediction_market_context.js
           node --check scripts/load_pinned_prediction_context.js
@@ -60,7 +62,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: bind pinned replay receipt for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify pinned readiness for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -123,7 +125,9 @@ jobs:
             git diff --exit-code -- data_twse_institutional_investors data_fubon_broker_details data_market_risk scripts
           )
           # Replay only: a post-cutoff adapter is not a formal PIT authorization.
-          git -C "$work" sparse-checkout add data_twse data_fubon data_twse_margin_balance data_twse_mi_index data_twse_market_chart
+          git -C "$work" sparse-checkout add data_twse data_fubon data_twse_margin_balance data_twse_mi_index data_twse_market_chart data_market_news data_market_environment
+          node "$GITHUB_WORKSPACE/scripts/build_pinned_readiness.js" "$work" "$RUNNER_TEMP" > "$RUNNER_TEMP/pinned-readiness.json"
+          node -e 'const p=require(process.argv[1]);console.log(JSON.stringify({ready:p.ready,sources:p.sources,environment:p.environment,prediction_allowed:p.prediction_allowed},null,2))' "$RUNNER_TEMP/pinned-readiness.json"
           (
             cd "$work"
             export FORECAST_BASE_DATE="$base" FORECAST_TARGET_DATE="$TARGET_REPLAY" PREDICTION_DELAYED_RESEARCH=1
@@ -156,4 +160,5 @@ jobs:
             ${{ runner.temp }}/pinned-replay-adapter.diff
             ${{ runner.temp }}/pinned-replay-research.tar.gz
             ${{ runner.temp }}/pinned-replay-receipt.json
+            ${{ runner.temp }}/pinned-readiness.json
           if-no-files-found: error
