@@ -55,7 +55,7 @@ jobs:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify partial broker normalization for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: execute isolated pinned V1 V2 replay for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -84,6 +84,7 @@ jobs:
           set -euo pipefail
           audit="$RUNNER_TEMP/pit-inventory.json"
           anchor=$(node -p 'require(process.argv[1]).pre_cutoff_anchor' "$audit")
+          TARGET_REPLAY=$(node -p 'require(process.argv[1]).forecast_date' "$audit")
           base=$(node -p 'require(process.argv[1]).base_trade_date' "$audit")
           [[ "$anchor" =~ ^[a-f0-9]{40}$ && "$base" =~ ^20[0-9]{6}$ ]]
           work="$RUNNER_TEMP/pinned-inputs"
@@ -109,6 +110,22 @@ jobs:
             sha256sum "data_market_risk/$base/market_risk_snapshot.json" > "$RUNNER_TEMP/pinned-risk-sha256.txt"
             git diff --exit-code -- data_twse_institutional_investors data_fubon_broker_details data_market_risk scripts
           )
+          # Replay only: a post-cutoff adapter is not a formal PIT authorization.
+          git -C "$work" sparse-checkout add data_twse data_fubon data_twse_margin_balance data_twse_mi_index data_twse_market_chart
+          (
+            cd "$work"
+            export FORECAST_BASE_DATE="$base" FORECAST_TARGET_DATE="$TARGET_REPLAY" PREDICTION_DELAYED_RESEARCH=1
+            export GITHUB_SHA="$anchor"
+            # Preserve original score logic; use exact pinned risk rather than reconstructing it.
+            python3 -c 'from pathlib import Path; p=Path("scripts/generate_all_stock_predictions.js"); s=p.read_text(); a=s.index("    const reconstructed=require("); b=s.index("\n  }",a); s=s[:a]+"    if (!marketRisk || marketRisk.source_file !== `data_market_risk/${baseCompact}/market_risk_snapshot.json`) throw Error(\x27Exact pinned risk required\x27);"+s[b:]; n="  const normalizedStock = normalized?.stocks?.[code];"; assert s.count(n)==1; s=s.replace(n,"  if (normalized?.date === baseCompact && normalized?.data_quality?.status === \x27PARTIAL\x27 && normalized.data_quality.missing_codes?.includes(code)) return null;\n"+n); p.write_text(s)'
+            git diff -- scripts/generate_all_stock_predictions.js > "$RUNNER_TEMP/pinned-replay-adapter.diff"
+            node --check scripts/generate_all_stock_predictions.js
+            node scripts/generate_all_stock_predictions.js
+            node scripts/generate_all_stock_predictions_v2.js --date "$FORECAST_TARGET_DATE"
+            node -e 'const fs=require("node:fs"),a=require("node:assert/strict");const date=process.env.FORECAST_TARGET_DATE;for(const dir of ["data_predictions_delayed_research","data_predictions_v2_delayed_research"]){const root=dir+"/"+date;const m=JSON.parse(fs.readFileSync(root+"/manifest.json"));a.equal(m.research_only,true);a.equal(m.pit_verified,false);a.equal(m.eligible_for_preopen_performance,false);const files=fs.readdirSync(root).filter(f=>/^\d{4,6}\.json$/.test(f));a.ok(files.length>0);for(const f of files){const p=JSON.parse(fs.readFileSync(root+"/"+f));a.equal(p.research_only,true);a.equal(p.pit_verified,false);a.equal(p.eligible_for_preopen_performance,false);}console.log(JSON.stringify({dir,count:files.length,manifest:m}));}'
+            git diff --exit-code -- data_predictions data_predictions_v2 public
+            tar -czf "$RUNNER_TEMP/pinned-replay-research.tar.gz" data_predictions_delayed_research/"$FORECAST_TARGET_DATE" data_predictions_v2_delayed_research/"$FORECAST_TARGET_DATE"
+          )
           git worktree remove --force "$work"
       - uses: actions/upload-artifact@v7
         if: always()
@@ -121,4 +138,6 @@ jobs:
             ${{ runner.temp }}/pinned-broker-diagnostic.json
             ${{ runner.temp }}/normalization-policy-commit.txt
             ${{ runner.temp }}/normalization-policy-sha256.txt
+            ${{ runner.temp }}/pinned-replay-adapter.diff
+            ${{ runner.temp }}/pinned-replay-research.tar.gz
           if-no-files-found: error
