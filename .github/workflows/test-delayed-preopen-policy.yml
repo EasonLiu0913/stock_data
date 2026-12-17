@@ -19,6 +19,11 @@ on:
       - 'tests/forecast_partial_broker_quality.test.js'
       - 'tests/prediction_context_capture_window.test.js'
       - 'tests/load_pinned_prediction_context.test.js'
+  workflow_call:
+    inputs:
+      forecast_date:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       forecast_date:
@@ -63,7 +68,7 @@ jobs:
   pit_inventory:
     # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
+      (inputs.forecast_date != '') ||
       (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify replay publication blockers for 20261217')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -82,7 +87,7 @@ jobs:
           package-manager-cache: false
       - name: Audit historical inputs without generating predictions
         env:
-          TARGET: ${{ github.event_name == 'push' && '20261217' || inputs.forecast_date }}
+          TARGET: ${{ inputs.forecast_date || '20261217' }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
@@ -114,6 +119,12 @@ jobs:
             node -e 'const fs=require('\''node:fs'\''); const date=process.env.FORECAST_BASE_DATE; const p=JSON.parse(fs.readFileSync('\''data_fubon_broker_details/fubon_'\''+date+'\''_券商分點進出明細.json'\'')); const normalized=require('\''./scripts/backfill_normalized_data'\'').normalizeBrokerSource(p); const codes=['\''1101'\'','\''1102'\'','\''2330'\'','\''2317'\'','\''3231'\'','\''2454'\'']; console.log(JSON.stringify({date,complete:p.complete,expected:p.stockUniverse?.expectedStockCount,successful:p.successfulStockCount,unavailable:p.unavailableStockCount,failed:p.failedStockCount,normalized_count:Object.keys(normalized).length,reference_stocks:codes.map(code=>({code,raw_present:!!p.stocks?.[code],normalized_present:!!normalized[code],unavailable_evidence:Object.fromEntries(Object.entries(p).filter(([k,v])=>/unavailable|failed/i.test(k)&&Array.isArray(v)).map(([k,v])=>[k,v.filter(x=>String(x?.stockCode??x?.code??x)===code)]))}))},null,2));' > "$RUNNER_TEMP/pinned-broker-diagnostic.json"
             cat "$RUNNER_TEMP/pinned-broker-diagnostic.json"
             sha256sum "data_market_risk/$base/market_risk_snapshot.json" > "$RUNNER_TEMP/pinned-risk-sha256.txt"
+            # Native replay policy must already be in the observed anchor.
+            if grep -Fq 'const PINNED_REPLAY = ' scripts/generate_all_stock_predictions.js; then
+              printf '%s\n' "$anchor" > "$RUNNER_TEMP/normalization-policy-commit.txt"
+              sha256sum scripts/prepare_and_verify_forecast_inputs.js > "$RUNNER_TEMP/normalization-policy-sha256.txt"
+              node scripts/prepare_and_verify_forecast_inputs.js
+            else
             # Explicitly apply only the new validation policy; keep historical scoring inputs and normalizer.
             policy_commit=628ef35a62662790af73e7ddb0d8a3fef0cc9455
             git diff --exit-code "$anchor" "$policy_commit" -- scripts/backfill_normalized_data.js scripts/resolve_forecast_dates.js
@@ -122,6 +133,7 @@ jobs:
             sha256sum scripts/prepare_and_verify_forecast_inputs.js > "$RUNNER_TEMP/normalization-policy-sha256.txt"
             node scripts/prepare_and_verify_forecast_inputs.js
             git restore --source="$anchor" -- scripts/prepare_and_verify_forecast_inputs.js
+            fi
             cp .forecast-input-validation.json "$RUNNER_TEMP/pinned-normalization.json"
             sha256sum "data_market_risk/$base/market_risk_snapshot.json" > "$RUNNER_TEMP/pinned-risk-sha256.txt"
             git diff --exit-code -- data_twse_institutional_investors data_fubon_broker_details data_market_risk scripts
@@ -134,8 +146,12 @@ jobs:
             cd "$work"
             export FORECAST_BASE_DATE="$base" FORECAST_TARGET_DATE="$TARGET_REPLAY" PREDICTION_DELAYED_RESEARCH=1
             export GITHUB_SHA="$anchor"
+            if grep -Fq 'const PINNED_REPLAY = ' scripts/generate_all_stock_predictions.js; then
+              export PREDICTION_PINNED_REPLAY=1
+            else
             # Preserve original score logic; use exact pinned risk rather than reconstructing it.
             python3 -c 'from pathlib import Path; p=Path("scripts/generate_all_stock_predictions.js"); s=p.read_text(); a=s.index("    const reconstructed=require("); b=s.index("\n  }",a); s=s[:a]+"    if (!marketRisk || marketRisk.source_file !== `data_market_risk/${baseCompact}/market_risk_snapshot.json`) throw Error(\x27Exact pinned risk required\x27);"+s[b:]; n="  const normalizedStock = normalized?.stocks?.[code];"; assert s.count(n)==1; s=s.replace(n,"  if (normalized?.date === baseCompact && normalized?.data_quality?.status === \x27PARTIAL\x27 && normalized.data_quality.missing_codes?.includes(code)) return null;\n"+n); p.write_text(s)'
+            fi
             git diff -- scripts/generate_all_stock_predictions.js > "$RUNNER_TEMP/pinned-replay-adapter.diff"
             node --check scripts/generate_all_stock_predictions.js
             node -e 'const fs=require("node:fs"),cp=require("node:child_process"),crypto=require("node:crypto");const tracked=Object.fromEntries(cp.execFileSync("git",["ls-tree","-rz","HEAD"],{maxBuffer:128*1024*1024}).toString().split(String.fromCharCode(0)).filter(Boolean).map(x=>{const i=x.indexOf(String.fromCharCode(9));const h=x.slice(0,i).split(" ");if(i<0||h.length!==3||h[1]!=="blob"||!/^[a-f0-9]{40}$/.test(h[2]))throw Error("Invalid Git tree entry: "+x);return [x.slice(i+1),h[2]];}));for(const p of ["scripts/resolve_forecast_dates.js","scripts/generate_all_stock_predictions.js","scripts/generate_all_stock_predictions_v2.js"]){if(!tracked[p])throw Error("Missing required Git tree entry: "+p);}const base=process.env.FORECAST_BASE_DATE;const paths=["scripts/generate_all_stock_predictions.js","data_normalized/institutional_investors/"+base+".json","data_normalized/broker_details/"+base+".json"];const derived=Object.fromEntries(paths.map(p=>[p,crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex")]));console.log(JSON.stringify({tracked,derived}));' > "$RUNNER_TEMP/pinned-read-inventory.json"
@@ -148,7 +164,7 @@ jobs:
             git diff --exit-code -- data_predictions data_predictions_v2 public
             node "$GITHUB_WORKSPACE/scripts/build_pinned_replay_receipt.js" "$work" "$RUNNER_TEMP" > "$RUNNER_TEMP/pinned-replay-receipt.json"
             cat "$RUNNER_TEMP/pinned-replay-receipt.json"
-            node -e 'const a=require("node:assert/strict"),p=require(process.argv[1]);a.equal(p.publication_status,"DELAYED_RESEARCH");a.equal(p.prediction_allowed,false);a.equal(p.model_matches_anchor,false);a.equal(p.normalization_policy_in_anchor,false);a.ok(p.publication_blockers.includes("model_adapter_not_in_anchor"));a.ok(p.publication_blockers.includes("normalization_policy_not_in_anchor"));for(const stage of ["v1","v2"])a.equal(p.read_evidence[stage].violation_count,0);console.log(JSON.stringify({publication_blockers:p.publication_blockers,read_evidence:p.read_evidence}));' "$RUNNER_TEMP/pinned-replay-receipt.json"
+            node -e 'const a=require("node:assert/strict"),p=require(process.argv[1]);a.equal(p.publication_status,"DELAYED_RESEARCH");a.equal(p.prediction_allowed,false);if(p.forecast_date==="20261217"){a.equal(p.model_matches_anchor,false);a.equal(p.normalization_policy_in_anchor,false);a.ok(p.publication_blockers.includes("model_adapter_not_in_anchor"));a.ok(p.publication_blockers.includes("normalization_policy_not_in_anchor"));}else{a.equal(p.model_matches_anchor,true);a.equal(p.normalization_policy_in_anchor,true);}for(const stage of ["v1","v2"])a.equal(p.read_evidence[stage].violation_count,0);console.log(JSON.stringify({publication_blockers:p.publication_blockers,read_evidence:p.read_evidence}));' "$RUNNER_TEMP/pinned-replay-receipt.json"
             node -e 'for(const f of process.argv.slice(1)){const p=require(f);console.log(JSON.stringify({stage:p.stage,missing:p.missing}));}' "$RUNNER_TEMP/pinned-v1-reads.json" "$RUNNER_TEMP/pinned-v2-reads.json"
             tar -czf "$RUNNER_TEMP/pinned-replay-research.tar.gz" data_predictions_delayed_research/"$FORECAST_TARGET_DATE" data_predictions_v2_delayed_research/"$FORECAST_TARGET_DATE"
           )
