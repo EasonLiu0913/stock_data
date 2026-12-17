@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {buildReceipt,readCommittedReceipt}=require('../scripts/prediction_revision_receipt');
+const {buildReceipt,readCommittedReceipt,buildDelayedReceipt}=require('../scripts/prediction_revision_receipt');
 const {sha256}=require('../scripts/market_environment_lib');
 const date='20261209',base='20261208',commit='a'.repeat(40);
 function fixture(final=false){
@@ -43,3 +43,29 @@ for(const [name,mutate,pattern] of [
 ])test(name+' fails closed',()=>{const f=fixture();mutate(f);assert.throws(()=>buildReceipt(f),pattern);});
 test('receipt reads all four inputs from same exact Git commit',()=>{const f=fixture();const calls=[];const git=(cmd,args)=>{assert.equal(cmd,'git');assert.equal(args[0],'show');assert.ok(args[1].startsWith(commit+':'));calls.push(args[1]);if(args[1].endsWith('/market_environment.json'))return JSON.stringify(f.environment);if(args[1].endsWith('/manifest.json'))return JSON.stringify(f.manifest);if(args[1].endsWith('/prediction-data-readiness.json'))return JSON.stringify(f.readiness);return 'success\n';};assert.deepEqual(readCommittedReceipt({date,version:'v1',commit,git}),buildReceipt(f));assert.equal(calls.length,4);});
 test('missing committed file aborts receipt',()=>assert.throws(()=>readCommittedReceipt({date,version:'v1',commit,git:()=>{throw Error('missing committed file');}}),/missing committed file/));
+
+function delayedFixture(){
+ const f=fixture(true);
+ Object.assign(f.manifest,{publication_status:'DELAYED_PREOPEN',prediction_mode:'delayed_reconstruction',generated_at:'2026-12-09T11:30:00+08:00',research_only:false,pit_verified:true,eligible_for_model_performance:true,eligible_for_preopen_performance:false,input_closure_sha256:'b'.repeat(64)});
+ f.readiness.checked_at='2026-12-09T11:00:00+08:00';
+ for(const source of Object.values(f.readiness.sources))source.sha256='c'.repeat(64);
+ f.authorization={forecast_date:date,base_trade_date:base,version:f.version,source_commit:commit,manifest_hash:sha256(f.manifest),readiness_hash:sha256(f.readiness),environment_hash:f.environment.snapshot_hash,input_closure_sha256:f.manifest.input_closure_sha256,full_model_input_closure_verified:true,downstream_input_closure_verified:true,prediction_allowed:true};
+ // Synthetic trusted verifier for interface unit test only; not a production grant.
+ f.verifyAuthorization=({authorization,binding})=>authorization===f.authorization&&binding.source_commit===commit;
+ return f;
+}
+test('delayed receipt preserves real time and excludes prospective trading performance',()=>{const f=delayedFixture();const r=buildDelayedReceipt(f);assert.equal(r.publication_status,'DELAYED_PREOPEN');assert.equal(r.generated_at,f.manifest.generated_at);assert.equal(r.eligible_for_model_performance,true);assert.equal(r.eligible_for_preopen_performance,false);});
+for(const [name,mutate] of [
+ ['missing trusted verifier',f=>delete f.verifyAuthorization],
+ ['verifier rejects',f=>f.verifyAuthorization=()=>false],
+ ['asynchronous verifier is not accepted',f=>f.verifyAuthorization=async()=>true],
+ ['no downstream closure',f=>f.authorization.downstream_input_closure_verified=false],
+ ['no model closure',f=>f.authorization.full_model_input_closure_verified=false],
+ ['wrong committed output',f=>f.authorization.source_commit='d'.repeat(40)],
+ ['changed manifest',f=>f.manifest.generated_reports--],
+ ['changed readiness',f=>f.readiness.sources.broker.sha256='e'.repeat(64)],
+ ['research flags',f=>f.manifest.research_only=true],
+ ['false prospective eligibility',f=>f.manifest.eligible_for_preopen_performance=true],
+ ['post-cutoff environment',f=>{f.environment.generated_at='2026-12-09T09:01:00+08:00';rehash(f);}],
+ ['preliminary US session',f=>{f.environment.data_freshness.actual_us_market_date='20261207';rehash(f);}]
+])test('delayed receipt rejects '+name,()=>{const f=delayedFixture();mutate(f);assert.throws(()=>buildDelayedReceipt(f));});
