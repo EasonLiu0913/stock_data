@@ -55,6 +55,28 @@ on:
         type: boolean
         default: false
 
+      delayed_publication_mode:
+        description: '獨立授權延遲發布：none=一般預測；plan=唯讀驗證；publish=正式發布'
+        required: false
+        type: choice
+        options:
+          - none
+          - plan
+          - publish
+        default: none
+      delayed_base_commit:
+        description: '授權候選的精確 main parent SHA'
+        required: false
+        type: string
+      delayed_candidate_commit:
+        description: '已由獨立授權者簽核的 detached candidate SHA'
+        required: false
+        type: string
+      delayed_authorizations_json:
+        description: '獨立簽署的 JSON：包含 v1、v2 授權物件；不要輸入私鑰'
+        required: false
+        type: string
+
 permissions:
   contents: write
   actions: write # Allow only the established upstream recovery dispatcher in this workflow.
@@ -68,6 +90,7 @@ concurrency:
 
 jobs:
   generate_v1:
+    if: github.event_name != 'workflow_dispatch' || inputs.delayed_publication_mode == 'none' || inputs.delayed_publication_mode == ''
     name: 1. 產生或沿用 V1 預測
     runs-on: ubuntu-24.04
     outputs:
@@ -609,7 +632,7 @@ jobs:
       forecast_date: ${{ needs.generate_v1.outputs.delayed_date }}
   delayed_research:
     # Preserve the established research archive, independently of the pinned verifier.
-    # Neither branch is permitted to publish formal forecasts yet.
+    # Neither research branch may publish formal forecasts.
     needs: generate_v1
     if: needs.generate_v1.outputs.delayed_date != ''
     permissions:
@@ -618,3 +641,86 @@ jobs:
     uses: ./.github/workflows/generate-delayed-prediction-research.yml
     with:
       forecast_date: ${{ needs.generate_v1.outputs.delayed_date }}
+
+  authorized_delayed_publication:
+    name: 獨立授權延遲發布（預設停用）
+    if: github.event_name == 'workflow_dispatch' && (inputs.delayed_publication_mode == 'plan' || inputs.delayed_publication_mode == 'publish')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: delayed-prediction-publication
+    permissions:
+      contents: write
+    steps:
+      - name: Require main and explicitly provisioned trust
+        shell: bash
+        env:
+          MODE: ${{ inputs.delayed_publication_mode }}
+          ENABLED: ${{ vars.DELAYED_PUBLICATION_ENABLED }}
+          TRUSTED_PUBLIC_KEY: ${{ vars.DELAYED_PUBLICATION_PUBLIC_KEY }}
+          FORECAST_DATE: ${{ inputs.forecast_date }}
+          BASE_COMMIT: ${{ inputs.delayed_base_commit }}
+          CANDIDATE_COMMIT: ${{ inputs.delayed_candidate_commit }}
+          AUTHORIZATIONS: ${{ inputs.delayed_authorizations_json }}
+          FORCE_V1: ${{ inputs.force_v1 }}
+          FORCE_V2: ${{ inputs.force_v2 }}
+          FORCE_ENVIRONMENT: ${{ inputs.force_environment }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$MODE" = plan || test "$MODE" = publish
+          test "$ENABLED" = true
+          test -n "$TRUSTED_PUBLIC_KEY"
+          test "$FORCE_V1" != true && test "$FORCE_V2" != true && test "$FORCE_ENVIRONMENT" != true
+          [[ "$FORECAST_DATE" =~ ^[0-9]{8}$ ]]
+          [[ "$BASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$BASE_COMMIT" != "$CANDIDATE_COMMIT"
+          test -n "$AUTHORIZATIONS"
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install trusted main dependencies
+        run: npm ci
+      - name: Fetch signed candidate as data only
+        shell: bash
+        env:
+          CANDIDATE_COMMIT: ${{ inputs.delayed_candidate_commit }}
+          GIT_NO_REPLACE_OBJECTS: '1'
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --no-recurse-submodules origin "$CANDIDATE_COMMIT"
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE_COMMIT"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Validate pair and optionally publish atomically
+        shell: bash
+        env:
+          MODE: ${{ inputs.delayed_publication_mode }}
+          FORECAST_DATE: ${{ inputs.forecast_date }}
+          BASE_COMMIT: ${{ inputs.delayed_base_commit }}
+          CANDIDATE_COMMIT: ${{ inputs.delayed_candidate_commit }}
+          AUTHORIZATIONS: ${{ inputs.delayed_authorizations_json }}
+          TRUSTED_PUBLIC_KEY: ${{ vars.DELAYED_PUBLICATION_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs');
+          const {publishAuthorizedDelayedPair}=require('./scripts/publish_authorized_delayed_pair');
+          if(!['plan','publish'].includes(process.env.MODE))throw Error('Unknown publication mode');
+          const result=publishAuthorizedDelayedPair({
+            date:process.env.FORECAST_DATE,
+            baseCommit:process.env.BASE_COMMIT,
+            candidateCommit:process.env.CANDIDATE_COMMIT,
+            authorizations:JSON.parse(process.env.AUTHORIZATIONS),
+            publicKey:process.env.TRUSTED_PUBLIC_KEY,
+            apply:process.env.MODE==='publish'
+          });
+          const summary={status:result.status,forecast_date:result.forecast_date,candidate_commit:result.candidate_commit,report_count_per_version:result.report_count_per_version,published:result.published,publication_commit:result.publication_commit||null};
+          console.log(JSON.stringify(summary));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'- Authorized delayed pair: '+JSON.stringify(summary)+'\n');
+          NODE
