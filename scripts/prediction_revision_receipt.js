@@ -53,4 +53,38 @@ function buildDelayedReceipt({date,version,commit,manifest,environment,readiness
  if(!/^[a-f0-9]{64}$/.test(closure||'')||!authorization||authorization.full_model_input_closure_verified!==true||authorization.prediction_allowed!==true||authorization.downstream_input_closure_verified!==true||!Object.entries(binding).every(([k,v])=>authorization[k]===v)||typeof verifyAuthorization!=='function'||verifyAuthorization({authorization,binding})!==true)throw Error('Independent delayed publication authorization required');
  return {schema_version:2,...binding,prediction_stage:'final',generated_at:manifest.generated_at,decision_cutoff:manifest.decision_cutoff,us_market_date:us,final_expected_us_market_date:finalUs,generated_reports:manifest.generated_reports,publication_status:'DELAYED_PREOPEN',eligible_for_model_performance:true,eligible_for_preopen_performance:false,pit_evidence_status:'authorized_delayed_artifact_checks_passed',prediction_allowed:true,publication_verified:true};
 }
-module.exports={buildReceipt,readCommittedReceipt,buildDelayedReceipt};
+// Read-only adapter for a committed delayed artifact. The caller must supply
+// an independently provisioned trust key, not a key embedded in the artifact.
+function readCommittedDelayedReceipt({date,version,commit,authorization,publicKey,git=execFileSync,now=Date.now()}){
+ parseDate(date);
+ if(!['v1','v2'].includes(version)||!/^[a-f0-9]{40}$/.test(commit||''))throw Error('Invalid version or commit');
+ if(!publicKey)throw Error('Independent trust key required');
+ const {createHash}=require('node:crypto');
+ const {verifySignedAuthorization}=require('./verify_delayed_publication_authorization');
+ const digest=b=>createHash('sha256').update(b).digest('hex');
+ const prefix=(version==='v1'?'data_predictions/':'data_predictions_v2/')+date+'/';
+ const show=p=>{const b=git('git',['show',commit+':'+p],{maxBuffer:64*1024*1024});return Buffer.isBuffer(b)?b:Buffer.from(b);};
+ const read=p=>JSON.parse(show(p).toString('utf8'));
+ const manifest=read(prefix+'manifest.json');
+ const readiness=read(prefix+'prediction-data-readiness.json');
+ const environment=read('data_market_environment/'+date+'/market_environment.json');
+ const status=show(prefix+'generation-status.txt').toString('utf8').trim();
+ const paths=git('git',['ls-tree','-r','--name-only',commit,'--',prefix],{encoding:'utf8',maxBuffer:32*1024*1024}).trim().split('\n').filter(Boolean);
+ const names=paths.filter(p=>p.startsWith(prefix)&&/^\d{4,6}\.json$/.test(p.slice(prefix.length))).map(p=>p.slice(prefix.length)).sort();
+ if(!names.length||new Set(names).size!==names.length||names.length!==manifest.generated_reports)throw Error('Committed report count mismatch');
+ const hashes=names.map(name=>{
+  const bytes=show(prefix+name),row=JSON.parse(bytes.toString('utf8'));
+  if(String(row.stock_code)!==name.slice(0,-5)||compact(row.forecast_date)!==date||compact(row.base_trade_date)!==compact(manifest.base_trade_date)||row.publication_status!=='DELAYED_PREOPEN'||row.research_only!==false||row.pit_verified!==true||row.eligible_for_preopen_performance!==false||row.eligible_for_model_performance!==true)throw Error('Invalid committed delayed report: '+name);
+  return [name,digest(bytes)];
+ });
+ const reportsSha=digest(JSON.stringify(hashes));
+ // A single canonical downstream bundle is reserved for independently audited
+ // strategy/enrichment outputs. It must exist at the same immutable commit.
+ const downstreamPath='data_prediction_analysis/delayed-publication/'+date+'/downstream.json';
+ const downstreamBytes=show(downstreamPath);
+ const downstream=JSON.parse(downstreamBytes.toString('utf8'));
+ if(downstream.forecast_date!==date||downstream.base_trade_date!==compact(manifest.base_trade_date)||downstream.publication_status!=='DELAYED_PREOPEN'||downstream.eligible_for_preopen_performance!==false)throw Error('Invalid downstream publication identity');
+ if(readiness.pre_cutoff_anchor!==authorization?.pre_cutoff_anchor)throw Error('Authorization anchor mismatch');
+ return buildDelayedReceipt({date,version,commit,manifest,environment,readiness,generationStatus:status,authorization,verifyAuthorization:({authorization,binding})=>verifySignedAuthorization({authorization,binding,publicKey,expectedReportsSha256:reportsSha,expectedDownstreamSha256:digest(downstreamBytes),now})});
+}
+module.exports={buildReceipt,readCommittedReceipt,buildDelayedReceipt,readCommittedDelayedReceipt};
