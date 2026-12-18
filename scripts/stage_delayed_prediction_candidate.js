@@ -27,7 +27,16 @@ function stage({root,evidenceDir,destination}){
  const envBytes=read(envFile),environment=json(envBytes);
  const {snapshot_hash,...envPayload}=environment;
  if(sha(envBytes)!==readiness.environment?.sha256||snapshot_hash!==readiness.environment?.snapshot_hash||sha(JSON.stringify(envPayload))!==snapshot_hash||environment.forecast_date_compact!==date||environment.base_trade_date_compact!==base)throw Error('Pinned environment mismatch');
+ const strategyBytes=read(path.join(evidenceDir,'pinned-strategy-research.json'));
+ const strategyEvidenceBytes=read(path.join(evidenceDir,'pinned-strategy-evidence.json'));
+ const strategy=json(strategyBytes),strategyEvidence=json(strategyEvidenceBytes);
+ if(strategyEvidence.forecast_date!==date||strategyEvidence.pre_cutoff_anchor!==receipt.pre_cutoff_anchor||
+ strategyEvidence.strategy_sha256!==sha(strategyBytes)||strategyEvidence.prediction_allowed!==false||
+ strategyEvidence.full_model_input_closure_verified!==false||strategy.research_only!==true||
+ String(strategy.forecast_date).replaceAll('-','')!==date)throw Error('Strategy evidence mismatch');
  const outputs=new Map(),versions={};let universe=null;
+ outputs.set('evidence/pinned-strategy-research.json',strategyBytes);
+ outputs.set('evidence/pinned-strategy-evidence.json',strategyEvidenceBytes);
  for(const [v,src,target] of [['v1','data_predictions_delayed_research','data_predictions'],['v2','data_predictions_v2_delayed_research','data_predictions_v2']]){
   const folder=path.join(root,src,date),prefix=target+'/'+date+'/';
   if(!inside(fs.realpathSync(folder),root))throw Error('Source directory escaped repository');

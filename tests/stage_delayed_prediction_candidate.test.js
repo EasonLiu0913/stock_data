@@ -26,6 +26,8 @@ function fixture(t){
  versions[v]={generated_reports:1,manifest_sha256:sha(m),reports_sha256:sha(JSON.stringify([['2330.json',sha(row)]]))};
  }
  write(path.join(evidenceDir,'pinned-replay-receipt.json'),{forecast_date:date,base_trade_date:base,pre_cutoff_anchor:anchor,receipt_status:'isolated_replay_bound',publication_status:'DELAYED_RESEARCH',prediction_allowed:false,research_only:true,publication_blockers:['full_model_input_closure_not_verified'],versions,evidence_sha256:{'pinned-readiness.json':sha(readiness)}});
+ const strategy=write(path.join(evidenceDir,'pinned-strategy-research.json'),{forecast_date:date,research_only:true});
+ write(path.join(evidenceDir,'pinned-strategy-evidence.json'),{forecast_date:date,pre_cutoff_anchor:anchor,strategy_sha256:sha(strategy),prediction_allowed:false,full_model_input_closure_verified:false});
  return {root,evidenceDir,destination};
 }
 test('stages both exact model outputs without granting authorization',t=>{const f=fixture(t);const result=stage(f);assert.equal(result.prediction_allowed,false);assert.equal(result.research_only,true);assert.equal(result.versions.v1.report_count,1);assert.equal(result.versions.v2.report_count,1);for(const [src,dst] of [['data_predictions_delayed_research','data_predictions'],['data_predictions_v2_delayed_research','data_predictions_v2']]){const target=path.join(f.destination,dst,date,'2330.json');assert.deepEqual(fs.readFileSync(target),fs.readFileSync(path.join(f.root,src,date,'2330.json')));assert.equal(JSON.parse(fs.readFileSync(target)).research_only,true);assert.equal(fs.existsSync(path.join(f.root,dst)),false);}});
@@ -33,3 +35,5 @@ test('rejects changed report bytes before staging',t=>{const f=fixture(t);const 
 test('rejects tampered readiness',t=>{const f=fixture(t);fs.appendFileSync(path.join(f.evidenceDir,'pinned-readiness.json'),' ');assert.throws(()=>stage(f),/Readiness receipt mismatch/);});
 test('rejects existing destination without overwriting',t=>{const f=fixture(t);fs.mkdirSync(f.destination);const marker=path.join(f.destination,'existing');fs.writeFileSync(marker,'preserved');assert.throws(()=>stage(f),/destination/);assert.equal(fs.readFileSync(marker,'utf8'),'preserved');});
 test('rejects destination inside repository',t=>{const f=fixture(t);f.destination=path.join(f.root,'data_predictions');assert.throws(()=>stage(f),/outside repository/);assert.equal(fs.existsSync(f.destination),false);});
+
+test('rejects modified strategy evidence',t=>{const f=fixture(t);fs.appendFileSync(path.join(f.evidenceDir,'pinned-strategy-research.json'),' ');assert.throws(()=>stage(f),/Strategy evidence mismatch/);});
