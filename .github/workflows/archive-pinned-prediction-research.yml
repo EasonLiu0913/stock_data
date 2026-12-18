@@ -1,0 +1,94 @@
+name: "[06 回填修復] Archive verified pinned prediction research"
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/archive-pinned-prediction-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: archive-pinned-prediction-research
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: '17186506784'
+          run-id: '50206212721'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pinned-20261217
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: '17186737972'
+          run-id: '50208259640'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/pinned-20261218
+      - name: Verify candidate bytes and archive separately from existing research
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, tarfile, shutil
+          root=pathlib.Path('data_delayed_prediction_archive')
+          temp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          for date,run,expected in [('20261217','50206212721','fcc6363c937a80eb21f71171d25fb9cb5f8348fc8063899b034f76230171b8c1'),('20261218','50208259640','b705192cb395def7189d7b9e7709bfdb7a9509cf46c28fc379b7b8a55ccaad14')]:
+              src=temp/('pinned-'+date)
+              archive=src/'delayed-publication-candidate.tar.gz'
+              with tarfile.open(archive,'r:gz') as t:
+                  files={}
+                  for m in t:
+                      name=m.name.removeprefix('./')
+                      if m.isdir(): continue
+                      assert m.isfile() and not name.startswith('/') and '..' not in pathlib.PurePosixPath(name).parts and name not in files
+                      files[name]=t.extractfile(m).read()
+              receipt=json.loads(files.pop('candidate-receipt.json'))
+              assert receipt['candidate_sha256']==expected and receipt['forecast_date']==date and receipt['prediction_allowed'] is False and receipt['research_only'] is True
+              hashes=receipt['files_sha256']
+              assert set(hashes)==set(files)
+              assert all(sha(files[k])==v for k,v in hashes.items())
+              assert sha(json.dumps(hashes,ensure_ascii=False,separators=(',',':')).encode())==expected
+              replay=json.loads(files['evidence/pinned-replay-receipt.json'])
+              assert replay['replay_run_id']==run and replay['publication_status']=='DELAYED_RESEARCH' and replay['prediction_allowed'] is False
+              import re
+              codes=[]
+              for v,folder in [('v1','data_predictions'),('v2','data_predictions_v2')]:
+                  prefix=folder+'/'+date+'/'
+                  manifest=json.loads(files[prefix+'manifest.json'])
+                  names=sorted(k for k in files if k.startswith(prefix) and re.fullmatch(r'[0-9]{4,6}\.json',k[len(prefix):]))
+                  assert len(names)==manifest['generated_reports']==1047
+                  assert manifest['research_only'] is True and manifest['pit_verified'] is False and manifest['eligible_for_preopen_performance'] is False
+                  for k in names:
+                      row=json.loads(files[k])
+                      assert row['research_only'] is True and row['pit_verified'] is False and row['eligible_for_preopen_performance'] is False
+                      assert str(row['stock_code'])==k[len(prefix):-5] and row['forecast_date'].replace('-','')==date
+                  codes.append([k[len(prefix):] for k in names])
+              assert codes[0]==codes[1]
+              dest=root/date
+              dest.mkdir(parents=True,exist_ok=True)
+              for name,body in [('pinned-replay.tar.gz',archive.read_bytes()),('pinned-replay-sha256.txt',(sha(archive.read_bytes())+'  pinned-replay.tar.gz\n').encode()),('pinned-replay-run-id.txt',(run+'\n').encode())]:
+                  target=dest/name
+                  if target.exists(): assert target.read_bytes()==body, 'Refusing to overwrite '+str(target)
+                  else: target.write_bytes(body)
+              print(json.dumps({'date':date,'run':run,'reports':len(codes[0]),'candidate_sha256':expected,'research_only':True}))
+          PY
+          git add -- data_delayed_prediction_archive/20261217/pinned-replay* data_delayed_prediction_archive/20261218/pinned-replay*
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: archive verified pinned research for 20261217 and 20261218"
+          for attempt in 1 2 3; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
