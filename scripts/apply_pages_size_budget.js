@@ -210,6 +210,8 @@ function applyAggressiveWindows(siteRoot) {
   const policies = [
     ['data_fubon', 6],
     ['data_twse_mi_index', 5],
+    ['data_tpex_daily_quotes', 10],
+    ['data_tpex_margin_balance', 10],
     ['data_twse_institutional_investors', 6],
     ['data_twse_dealers', 6],
     ['data_twse_foreign_investors', 6],
@@ -223,6 +225,7 @@ function applyAggressiveWindows(siteRoot) {
     results.push(trimDataset(siteRoot, dataset, maxDates));
   }
   results.push(trimPredictionDates(siteRoot, 1));
+  results.push(trimPredictionDates(siteRoot, 5, 'data_predictions_v2'));
   results.push(trimPredictionUiDates(siteRoot, 5));
   results.push(trimPredictionAnalysisDates(siteRoot, 5));
   return results;
@@ -243,6 +246,8 @@ function applyEmergencyPublicationWindows(siteRoot) {
   // untouched; only the generated _site artifact is narrowed further.
   return [
     trimDataset(siteRoot, 'data_normalized', 1),
+    trimDataset(siteRoot, 'data_tpex_daily_quotes', 5),
+    trimDataset(siteRoot, 'data_tpex_margin_balance', 5),
     trimPredictionAnalysisDates(siteRoot, 3),
     trimStrategySnapshots(siteRoot, 3),
   ];
