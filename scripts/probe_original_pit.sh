@@ -17,6 +17,8 @@ for pass in 1 2; do
     if grep -Fq 'const PINNED_REPLAY = ' scripts/generate_all_stock_predictions.js; then export PREDICTION_PINNED_REPLAY=1; fi
     # No post-cutoff code replacement or validation-policy repair.
     if ! node scripts/prepare_and_verify_forecast_inputs.js > "$out/normalization-$pass.log" 2>&1; then
+      echo "Original normalization failed on pass $pass"
+      tail -n 35 "$out/normalization-$pass.log"
       echo normalization_failed > "$out/status-$pass"; exit 0
     fi
     if ! node scripts/generate_all_stock_predictions.js > "$out/v1-$pass.log" 2>&1; then
