@@ -103,7 +103,7 @@ jobs:
     # One-off native replay for 20261218; ordinary pushes only run regression.
     if: >-
       (inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: replay 20261218 with documented broker validation repair')
+      (github.event_name == 'push' && (github.event.head_commit.message == 'ci: replay 20261218 with documented broker validation repair' || github.event.head_commit.message == 'ci: validate 20261218 pinned V1 V2 and strategy research'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
