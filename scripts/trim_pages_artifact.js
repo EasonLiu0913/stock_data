@@ -141,8 +141,8 @@ function trimDataset(siteRoot, dataset, maxDates) {
   };
 }
 
-function trimPredictionDates(siteRoot, maxDates = 1) {
-  const dataset = 'data_predictions';
+function trimPredictionDates(siteRoot, maxDates = 1, dataset = 'data_predictions') {
+  if (!['data_predictions','data_predictions_v2'].includes(dataset)) throw new Error('Invalid prediction dataset');
   const datasetDir = path.join(siteRoot, dataset);
   const manifestFile = path.join(datasetDir, 'manifest.json');
   if (!fs.existsSync(datasetDir)) return { dataset, skipped: true, reason: 'dataset_missing' };
@@ -454,6 +454,16 @@ function runSelfTest() {
   if (fs.existsSync(path.join(predictions, '20260104'))) throw new Error('prediction self-test retained expired directory');
   if (predictionManifest.available_dates.join(',') !== '20260105') throw new Error('prediction manifest was not trimmed to latest only');
 
+  const v2 = path.join(root, 'data_predictions_v2');
+  fs.mkdirSync(v2);
+  for (const date of ['20260102','20260103','20260104','20260105']) {
+    fs.mkdirSync(path.join(v2,date));fs.writeFileSync(path.join(v2,date,'2330.json'),'{}');
+  }
+  fs.writeFileSync(path.join(v2,'manifest.json'),JSON.stringify({latest_date:'20260105',available_dates:['20260102','20260103','20260104','20260105']}));
+  const v2Result=trimPredictionDates(root,2,'data_predictions_v2');
+  if(v2Result.published_dates!==2||fs.existsSync(path.join(v2,'20260103'))||!fs.existsSync(path.join(v2,'20260105','2330.json')))throw Error('V2 publication trimming failed');
+  if(readJson(path.join(v2,'manifest.json')).available_dates.join(',')!=='20260104,20260105')throw Error('V2 manifest dates incorrect');
+
   const epsRoot = path.join(root, 'data_prediction_analysis', 'eps-valuation');
   const quarterlyResearchRoot = path.join(root, 'data_prediction_analysis', 'quarterly-financial-quality');
   const relativeLeadershipRoot = path.join(root, 'data_prediction_analysis', 'relative-leadership');
@@ -504,6 +514,7 @@ function main(argv = process.argv.slice(2)) {
   const results = policies.map(([dataset, maxDates]) => trimDataset(siteRoot, dataset, maxDates));
   results.push(trimTdccShareholding(siteRoot, 2));
   results.push(trimPredictionDates(siteRoot, 1));
+  results.push(trimPredictionDates(siteRoot, 5, 'data_predictions_v2'));
   results.push(trimNonPublishedWorkfiles(siteRoot));
   const bytes = directoryBytes(siteRoot);
   const summary = { site: siteRoot, bytes, mebibytes: Number((bytes / 1024 / 1024).toFixed(1)), results };
