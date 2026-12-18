@@ -34,3 +34,13 @@ test('low coverage blocks even when every missing row is documented',()=>{
  p.unavailableStockCount=p.unavailableStocks.length;p.stockUniverse.expectedStockCount=106+p.unavailableStockCount;
  assert.throws(()=>check(p),/blocked/);
 });
+
+test('documented midnight empty page remains missing rather than next-day trade',()=>{
+ const p=fixture();p.unavailableStocks[0]={...p.unavailableStocks[0],code:'00625K',pageDate:'2026-12-17',reason:'該日期無分點資料',kind:'unavailable'};
+ const q=check(p);assert.equal(q.status,'PARTIAL');assert.ok(q.missing_codes.includes('00625K'));assert.equal(q.missing_values_are_zero,false);assert.equal(q.unavailable_evidence.find(x=>x.code==='00625K').classification,'rolled_empty_page_unknown');assert.equal(normalizeBrokerSource(p)['00625K'],undefined);
+});
+test('midnight exception rejects wrong dates, references, insufficient attempts and undocumented reasons',()=>{
+ for(const change of [x=>x.pageDate='2026-12-18',x=>x.code='2330',x=>x.attempts=4,x=>x.reason='timeout',x=>x.requestedDate='2026-12-15',x=>delete x.kind]){
+  const p=fixture();const row={...p.unavailableStocks[0],code:'00625K',pageDate:'2026-12-17',reason:'該日期無分點資料',kind:'unavailable'};change(row);p.unavailableStocks[0]=row;assert.throws(()=>check(p),/blocked/);
+ }
+});
