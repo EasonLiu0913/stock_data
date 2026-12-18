@@ -37,3 +37,9 @@ test('rejects existing destination without overwriting',t=>{const f=fixture(t);f
 test('rejects destination inside repository',t=>{const f=fixture(t);f.destination=path.join(f.root,'data_predictions');assert.throws(()=>stage(f),/outside repository/);assert.equal(fs.existsSync(f.destination),false);});
 
 test('rejects modified strategy evidence',t=>{const f=fixture(t);fs.appendFileSync(path.join(f.evidenceDir,'pinned-strategy-research.json'),' ');assert.throws(()=>stage(f),/Strategy evidence mismatch/);});
+
+test('preview is isolated and clearly marked research',t=>{
+ const f=fixture(t);stage(f);
+ const html=fs.readFileSync(path.join(f.destination,'candidate-preview.html'),'utf8');
+ assert.match(html,/尚未授權發布/);assert.match(html,/不得納入正式績效/);
+});

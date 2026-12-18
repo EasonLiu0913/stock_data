@@ -59,6 +59,7 @@ function stage({root,evidenceDir,destination}){
   }
   versions[v]={report_count:entries.length,original_reports_sha256:expected.reports_sha256};
  }
+ outputs.set('candidate-preview.html',Buffer.from(require('./render_delayed_candidate_preview').renderCandidatePreview({date,base,anchor:receipt.pre_cutoff_anchor,versions,strategy:strategyEvidence})));
  outputs.set('data_market_environment/'+date+'/market_environment.json',envBytes);
  outputs.set('evidence/pinned-replay-receipt.json',receiptBytes);
  const fileHashes=Object.fromEntries([...outputs].sort(([a],[b])=>a.localeCompare(b)).map(([name,bytes])=>[name,sha(bytes)]));
