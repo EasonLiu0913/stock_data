@@ -153,3 +153,67 @@ for(const [name,mutate,pattern] of [
  ['unexpected candidate data',p=>p.f.files.set(p.v2+'extra.json',Buffer.from('{}')), /Unapproved candidate tree/],
  ['tampered V2 report',p=>{const path=p.v2+'2330.json';const row=JSON.parse(p.f.files.get(path));row.direction_score=1;p.f.files.set(path,Buffer.from(JSON.stringify(row)));},/authorization|signature/i]
 ])test('authorized pair rejects '+name,()=>{const p=pairFixture();mutate(p);assert.throws(()=>planAuthorizedDelayedPair(p.args),pattern);});
+
+const {publishAuthorizedDelayedPair}=require('../scripts/publish_authorized_delayed_pair');
+const pairFs=require('node:fs'),pairPath=require('node:path'),pairOs=require('node:os');
+const {execFileSync:pairExec}=require('node:child_process');
+function realPairFixture(t){
+ const root=pairFs.mkdtempSync(pairPath.join(pairOs.tmpdir(),'delayed-pair-test-'));
+ t.after(()=>pairFs.rmSync(root,{recursive:true,force:true}));
+ const remote=pairPath.join(root,'remote.git'),work=pairPath.join(root,'work');
+ pairFs.mkdirSync(work);
+ const git=(cmd,argv,opts={})=>pairExec(cmd,argv,{cwd:work,stdio:['pipe','pipe','pipe'],...opts});
+ const run=(...argv)=>String(git('git',argv,{encoding:'utf8'})).trim();
+ run('init','--bare',remote);run('init','-b','main');run('config','user.name','Synthetic test');run('config','user.email','test@example.invalid');run('config','commit.gpgsign','false');run('remote','add','origin',remote);
+ const p=pairFixture();
+ const put=(path,bytes)=>{const abs=pairPath.join(work,path);pairFs.mkdirSync(pairPath.dirname(abs),{recursive:true});pairFs.writeFileSync(abs,bytes);};
+ for(const [path,bytes] of p.f.files)if(path.startsWith('data_market_environment/'))put(path,bytes);
+ run('add','.');run('commit','-m','Base environment');const base=run('rev-parse','HEAD');run('push','origin','main');
+ run('checkout','--detach');
+ for(const [path,bytes] of p.f.files)if(!path.startsWith('data_market_environment/'))put(path,bytes);
+ run('add','.');run('commit','-m','Detached candidate');const candidate=run('rev-parse','HEAD');
+ const authorizations=Object.fromEntries(['v1','v2'].map(version=>{
+  const a={...p.args.authorizations[version],source_commit:candidate};
+  a.signature=sign(null,canonical(a),testKeys.privateKey).toString('base64');return [version,a];
+ }));
+ const args={...p.args,baseCommit:base,candidateCommit:candidate,authorizations,git};
+ const remoteMain=()=>run('ls-remote','--refs','origin','refs/heads/main').split('\t')[0];
+ return {args,run,git,remote,work,base,candidate,remoteMain,put};
+}
+test('real Git dry run does not update remote or index',t=>{
+ const f=realPairFixture(t),index=f.run('write-tree'),res=publishAuthorizedDelayedPair(f.args);
+ assert.equal(res.published,false);assert.equal(f.remoteMain(),f.base);
+ assert.equal(f.run('write-tree'),index);assert.equal(f.run('rev-parse','HEAD'),f.candidate);
+});
+test('real Git publication sends both versions plus independent proof in one ref update',t=>{
+ const f=realPairFixture(t);
+ f.put('unrelated-staged.txt','keep');f.run('add','unrelated-staged.txt');const index=f.run('write-tree');
+ const res=publishAuthorizedDelayedPair({...f.args,apply:true});
+ assert.equal(res.published,true);assert.equal(f.remoteMain(),res.publication_commit);
+ assert.equal(f.run('rev-parse',res.publication_commit+'^'),f.candidate);
+ assert.equal(f.run('rev-parse',f.candidate+'^'),f.base);
+ assert.equal(f.run('write-tree'),index);assert.equal(f.run('rev-parse','HEAD'),f.candidate);
+ assert.equal(f.run('show',res.publication_commit+':data_predictions/'+date+'/2330.json'),f.run('show',f.candidate+':data_predictions/'+date+'/2330.json'));
+ assert.equal(f.run('show',res.publication_commit+':data_predictions_v2/'+date+'/2330.json'),f.run('show',f.candidate+':data_predictions_v2/'+date+'/2330.json'));
+ const proof=JSON.parse(f.run('show',res.publication_commit+':'+res.proof_path));
+ assert.equal(proof.candidate_commit,f.candidate);assert.deepEqual(proof.authorizations,f.args.authorizations);
+ assert.equal(proof.receipts.v2.eligible_for_preopen_performance,false);
+ assert.throws(()=>publishAuthorizedDelayedPair({...f.args,apply:true}),/Remote main moved/);
+});
+test('real Git lease rejects a competing update occurring immediately before push',t=>{
+ const f=realPairFixture(t),tree=f.run('rev-parse',f.base+'^{tree}'),other=f.run('commit-tree',tree,'-p',f.base,'-m','Concurrent main writer');
+ const git=(cmd,argv,opts)=>{
+  if(argv[0]==='push'){
+   f.run('push','origin',other+':refs/heads/main');
+  }
+  return f.git(cmd,argv,opts);
+ };
+ assert.throws(()=>publishAuthorizedDelayedPair({...f.args,git,apply:true}));
+ assert.equal(f.remoteMain(),other);
+ assert.equal(f.run('rev-parse','HEAD'),f.candidate);
+});
+test('real Git invalid signature leaves main untouched',t=>{
+ const f=realPairFixture(t);f.args.authorizations.v2.signature='A'.repeat(86)+'==';
+ assert.throws(()=>publishAuthorizedDelayedPair({...f.args,apply:true}),/authorization/i);
+ assert.equal(f.remoteMain(),f.base);
+});
