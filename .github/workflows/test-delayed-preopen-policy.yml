@@ -15,6 +15,8 @@ on:
       - 'scripts/prediction_execution_policy.js'
       - 'scripts/verify_prediction_anchor_observation.js'
       - 'scripts/build_pinned_replay_receipt.js'
+      - 'scripts/evaluate_model_population.js'
+      - 'tests/evaluate_model_population.test.js'
       - 'scripts/audit_pinned_strategy_evidence.js'
       - 'tests/audit_pinned_strategy_evidence.test.js'
       - 'scripts/stage_delayed_prediction_candidate.js'
@@ -93,7 +95,7 @@ jobs:
           node --check scripts/publish_authorized_delayed_pair.js
           node -e 'const fs=require("node:fs"),vm=require("node:vm");const html=fs.readFileSync("public/prediction-version-dashboard.html","utf8");const blocks=html.split(/<script[^>]*>/i).slice(1).map(s=>s.split("</script>")[0]);if(!blocks.length)throw Error("No script blocks found");for(const code of blocks)if(code.trim())new vm.Script(code);'
       - name: Policy and immutable candidate regression
-        run: node --test tests/audit_pinned_strategy_evidence.test.js tests/prediction_performance_population.test.js tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js tests/prediction_publication_ui.test.js tests/prediction_revision_receipt.test.js tests/stage_delayed_prediction_candidate.test.js tests/verify_delayed_publication_authorization.test.js
+        run: node --test tests/evaluate_model_population.test.js tests/audit_pinned_strategy_evidence.test.js tests/prediction_performance_population.test.js tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js tests/prediction_publication_ui.test.js tests/prediction_revision_receipt.test.js tests/stage_delayed_prediction_candidate.test.js tests/verify_delayed_publication_authorization.test.js
   pit_inventory:
     # One-off native replay for 20261218; ordinary pushes only run regression.
     if: >-
