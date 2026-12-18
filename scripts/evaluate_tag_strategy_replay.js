@@ -476,6 +476,14 @@ function applyTagStrategyReplay({
   if (!Array.isArray(replayDashboard?.rows)) throw new Error(`Missing replay rows: ${path.relative(workspaceRoot, replayDashboardFile)}`);
   if (!replaySummary) throw new Error(`Missing replay summary: ${path.relative(workspaceRoot, replaySummaryFile)}`);
 
+  if (evaluationMode === 'live_snapshot') {
+    const manifest = readJson(path.join(predictionDir, 'manifest.json'), null);
+    const proofFile = path.join(workspaceRoot, 'data_prediction_analysis', 'delayed-publication', compact, 'authorization.json');
+    require('./prediction_performance_population').assertLivePerformance({
+      manifest, summary, hasDelayedProof: fs.existsSync(proofFile),
+    });
+  }
+
   let registry;
   let snapshot;
   let resolvedSnapshotFile = null;
