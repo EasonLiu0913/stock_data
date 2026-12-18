@@ -217,3 +217,33 @@ test('real Git invalid signature leaves main untouched',t=>{
  assert.throws(()=>publishAuthorizedDelayedPair({...f.args,apply:true}),/authorization/i);
  assert.equal(f.remoteMain(),f.base);
 });
+
+const dailyWorkflow=pairFs.readFileSync(pairPath.join(__dirname,'../.github/workflows/daily-stock-prediction.yml'),'utf8');
+const authorizedJob=dailyWorkflow.split('\n  authorized_delayed_publication:\n')[1];
+test('daily workflow preserves all 30 slots and isolates manual authorization mode',()=>{
+ assert.equal((dailyWorkflow.match(/^    - cron:/gm)||[]).length,30);
+ assert.match(dailyWorkflow,/generate_v1:\n    if: github\.event_name != 'workflow_dispatch' \|\| inputs\.delayed_publication_mode == 'none'/);
+ assert.match(authorizedJob,/if: github\.event_name == 'workflow_dispatch' && \(inputs\.delayed_publication_mode == 'plan' \|\| inputs\.delayed_publication_mode == 'publish'\)/);
+ assert.match(authorizedJob,/environment: delayed-prediction-publication/);
+ assert.match(authorizedJob,/permissions:\n      contents: write/);
+ assert.match(authorizedJob,/ref: main\n/);
+ assert.match(authorizedJob,/git fetch --no-tags --no-recurse-submodules origin "\$CANDIDATE_COMMIT"/);
+ assert.doesNotMatch(authorizedJob,/git (checkout|switch|reset)/);
+ assert.match(authorizedJob,/apply:process\.env\.MODE==='publish'/);
+});
+const gate=authorizedJob.split('      - name: Require main and explicitly provisioned trust')[1].split('      - uses: actions/checkout')[0].split('        run: |\n')[1].split('\n').map(l=>l.replace(/^          /,'')).join('\n');
+function executeGate(overrides={}){
+ const env={...process.env,GITHUB_REF:'refs/heads/main',MODE:'plan',ENABLED:'true',TRUSTED_PUBLIC_KEY:'synthetic gate-only key',FORECAST_DATE:date,BASE_COMMIT:'d'.repeat(40),CANDIDATE_COMMIT:commit,AUTHORIZATIONS:'{}',FORCE_V1:'false',FORCE_V2:'false',FORCE_ENVIRONMENT:'false',...overrides};
+ return pairExec('bash',['-c',gate],{env,stdio:['pipe','pipe','pipe']});
+}
+test('manual workflow gate allows configured plan but never authorizes signatures itself',()=>assert.doesNotThrow(()=>executeGate()));
+for(const [name,overrides] of [
+ ['default disabled',{ENABLED:''}],
+ ['absent public key',{TRUSTED_PUBLIC_KEY:''}],
+ ['non-main ref',{GITHUB_REF:'refs/heads/test'}],
+ ['forced V1',{FORCE_V1:'true'}],
+ ['forced V2',{FORCE_V2:'true'}],
+ ['forced environment',{FORCE_ENVIRONMENT:'true'}],
+ ['invalid candidate SHA',{CANDIDATE_COMMIT:'--all'}],
+ ['empty authorizations',{AUTHORIZATIONS:''}]
+])test('manual workflow gate rejects '+name,()=>assert.throws(()=>executeGate(overrides)));
