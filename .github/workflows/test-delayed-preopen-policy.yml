@@ -15,6 +15,8 @@ on:
       - 'scripts/prediction_execution_policy.js'
       - 'scripts/verify_prediction_anchor_observation.js'
       - 'scripts/build_pinned_replay_receipt.js'
+      - 'scripts/audit_pinned_strategy_evidence.js'
+      - 'tests/audit_pinned_strategy_evidence.test.js'
       - 'scripts/stage_delayed_prediction_candidate.js'
       - 'tests/stage_delayed_prediction_candidate.test.js'
       - 'scripts/build_pinned_readiness.js'
@@ -72,6 +74,7 @@ jobs:
         run: |
           node --check scripts/prediction_execution_policy.js
           node --check scripts/verify_prediction_anchor_observation.js
+          node --check scripts/audit_pinned_strategy_evidence.js
           node --check scripts/build_pinned_replay_receipt.js
           node --check scripts/stage_delayed_prediction_candidate.js
           node --check scripts/build_pinned_readiness.js
@@ -90,7 +93,7 @@ jobs:
           node --check scripts/publish_authorized_delayed_pair.js
           node -e 'const fs=require("node:fs"),vm=require("node:vm");const html=fs.readFileSync("public/prediction-version-dashboard.html","utf8");const blocks=html.split(/<script[^>]*>/i).slice(1).map(s=>s.split("</script>")[0]);if(!blocks.length)throw Error("No script blocks found");for(const code of blocks)if(code.trim())new vm.Script(code);'
       - name: Policy and immutable candidate regression
-        run: node --test tests/prediction_performance_population.test.js tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js tests/prediction_publication_ui.test.js tests/prediction_revision_receipt.test.js tests/stage_delayed_prediction_candidate.test.js tests/verify_delayed_publication_authorization.test.js
+        run: node --test tests/audit_pinned_strategy_evidence.test.js tests/prediction_performance_population.test.js tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js tests/prediction_publication_ui.test.js tests/prediction_revision_receipt.test.js tests/stage_delayed_prediction_candidate.test.js tests/verify_delayed_publication_authorization.test.js
   pit_inventory:
     # One-off native replay for 20261218; ordinary pushes only run regression.
     if: >-
@@ -207,6 +210,8 @@ jobs:
             git sparse-checkout add config data_market_constraints data_mops_monthly_revenue data_prediction_analysis/monthly-revenue data_prediction_analysis/quarterly-financial-quality
             PINNED_REPLAY_STAGE=strategy PINNED_READ_REPORT="$RUNNER_TEMP/pinned-strategy-reads.json" node --require "$guard" -e 'const fs=require("node:fs"),a=require("node:assert/strict"),cp=require("node:child_process");const date=process.env.FORECAST_TARGET_DATE,base=process.env.FORECAST_BASE_DATE;const dir="data_predictions_delayed_research/"+date;const m=JSON.parse(fs.readFileSync(dir+"/manifest.json"));const names=fs.readdirSync(dir).filter(n=>/^[0-9]{4,6}[.]json$/.test(n)).sort();const stocks=names.map(n=>JSON.parse(fs.readFileSync(dir+"/"+n)));a.equal(stocks.length,m.generated_reports);const summaryFile=dir+"/summary.json";const payload=fs.existsSync(summaryFile)?JSON.parse(fs.readFileSync(summaryFile)):{forecast_date:m.forecast_date||date,base_trade_date:m.base_trade_date,stocks};a.equal(payload.stocks.length,stocks.length);a.deepEqual(payload.stocks.map(x=>String(x.stock_code)).sort(),stocks.map(x=>String(x.stock_code)).sort());a.equal(String(payload.base_trade_date).replaceAll("-",""),base);a.equal(cp.execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim(),process.env.GITHUB_SHA);const sync=require("./scripts/sync_mops_monthly_signal_artifacts");sync.syncMissingMonths=()=>({skipped:true,reason:"pinned_replay_read_only"});const registry=require("./scripts/strategy_tag_engine");const runner=require("./scripts/apply_strategy_tag_registry");runner.enrichMarginFeatures(payload,process.cwd(),base);require("./scripts/strategy_tag_source_enrichment").enrichStrategyTagSources(payload,process.cwd(),{forecastDate:date,dataAsOf:base});runner.enrichTwoStageFundamentalFeatures(payload,process.cwd());const snapshot=runner.compactSnapshot(registry.buildSnapshot(payload,registry.loadRegistry(process.cwd()),{forecastDate:date,dataAsOf:base,evaluationMode:"delayed_research"}));Object.assign(snapshot,{pre_cutoff_anchor:process.env.GITHUB_SHA,research_only:true,prediction_allowed:false,pit_verified:false,eligible_for_model_performance:false,eligible_for_preopen_performance:false});fs.writeFileSync(process.argv[1],JSON.stringify(snapshot,null,2));console.log(JSON.stringify({stocks:snapshot.stocks.length,tags:Object.keys(snapshot.tag_classifications).length,strategies:Object.keys(snapshot.strategy_classifications).length,source_metadata:snapshot.source_metadata,prediction_allowed:false}));' "$RUNNER_TEMP/pinned-strategy-research.json"
             node -e 'const a=require("node:assert/strict"),p=require(process.argv[1]);a.equal(p.stage,"strategy");a.equal(p.exit_code,0);a.deepEqual(p.violations,[]);a.ok(Object.keys(p.reads).length>0);console.log(JSON.stringify({strategy_read_count:Object.keys(p.reads).length,missing:p.missing,violations:p.violations}));' "$RUNNER_TEMP/pinned-strategy-reads.json"
+            node "$GITHUB_WORKSPACE/scripts/audit_pinned_strategy_evidence.js" "$work" "$RUNNER_TEMP" > "$RUNNER_TEMP/pinned-strategy-evidence.json"
+            cat "$RUNNER_TEMP/pinned-strategy-evidence.json"
             git diff --exit-code -- data_prediction_analysis data_predictions data_predictions_v2 public
             tar -czf "$RUNNER_TEMP/pinned-replay-research.tar.gz" data_predictions_delayed_research/"$FORECAST_TARGET_DATE" data_predictions_v2_delayed_research/"$FORECAST_TARGET_DATE"
           )
@@ -228,6 +233,7 @@ jobs:
             ${{ runner.temp }}/pinned-replay-receipt.json
             ${{ runner.temp }}/pinned-readiness.json
             ${{ runner.temp }}/pinned-candidate-receipt.json
+            ${{ runner.temp }}/pinned-strategy-evidence.json
             ${{ runner.temp }}/pinned-strategy-research.json
             ${{ runner.temp }}/pinned-strategy-reads.json
             ${{ runner.temp }}/delayed-publication-candidate.tar.gz

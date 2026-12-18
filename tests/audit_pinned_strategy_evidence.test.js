@@ -1,0 +1,25 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {execFileSync}=require('node:child_process');
+const {createHash}=require('node:crypto');
+const {auditStrategy}=require('../scripts/audit_pinned_strategy_evidence');
+const sha=b=>createHash('sha256').update(b).digest('hex');
+test('strategy evidence binds anchor bytes and remains research only',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'strategy-audit-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const git=a=>execFileSync('git',a,{cwd:root,stdio:['ignore','pipe','pipe'],encoding:'utf8'}).trim();
+ git(['init']);git(['config','user.name','test']);git(['config','user.email','test@example.com']);
+ fs.writeFileSync(path.join(root,'model.js'),'model');git(['add','model.js']);git(['commit','-m','fixture']);
+ const anchor=git(['rev-parse','HEAD']);
+ const write=(f,v)=>fs.writeFileSync(path.join(root,f),JSON.stringify(v));
+ write('pit-inventory.json',{forecast_date:'20261218',pre_cutoff_anchor:anchor});
+ write('pinned-strategy-research.json',{forecast_date:'20261218',pre_cutoff_anchor:anchor,research_only:true,prediction_allowed:false,eligible_for_model_performance:false,eligible_for_preopen_performance:false});
+ const report={stage:'strategy',exit_code:0,violations:[],reads:{'model.js':{origin:'anchor_blob',sha256:sha('model')}}};
+ write('pinned-strategy-reads.json',report);
+ const run=()=>auditStrategy({root,evidenceDir:root});
+ assert.equal(run().prediction_allowed,false);
+ report.reads['model.js'].sha256=sha('changed');write('pinned-strategy-reads.json',report);
+ assert.throws(run,/hash mismatch/);
+ report.reads['model.js'].origin='unknown';write('pinned-strategy-reads.json',report);
+ assert.throws(run,/Unknown read origin/);
+});
