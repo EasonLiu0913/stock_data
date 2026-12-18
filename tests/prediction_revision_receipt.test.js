@@ -113,3 +113,43 @@ for(const [name,mutate] of [
  ['wrong anchor',f=>f.args.authorization.pre_cutoff_anchor='f'.repeat(40)],
  ['research stock flags',f=>{const p=f.prefix+'2330.json';const row=JSON.parse(f.files.get(p));row.research_only=true;f.files.set(p,Buffer.from(JSON.stringify(row)));}]
 ])test('committed delayed receipt rejects '+name,()=>{const f=committedDelayedFixture();mutate(f);assert.throws(()=>readCommittedDelayedReceipt(f.args));});
+
+const {planAuthorizedDelayedPair}=require('../scripts/plan_authorized_delayed_pair');
+function pairFixture(){
+ const f=committedDelayedFixture(), parent='d'.repeat(40),v2='data_predictions_v2/'+date+'/';
+ for(const [p,b] of [...f.files])if(p.startsWith(f.prefix))f.files.set(v2+p.slice(f.prefix.length),b);
+ const a2={...f.args.authorization,version:'v2'};
+ a2.signature=sign(null,canonical(a2),testKeys.privateKey).toString('base64');
+ const state={parent,main:parent,baseFiles:[],extraChanges:[]};
+ const scoped=()=>[...f.files.keys()].filter(p=>!p.startsWith('data_market_environment/'));
+ const git=(cmd,args)=>{
+  assert.equal(cmd,'git');
+  if(args[0]==='rev-list')return commit+' '+state.parent+'\n';
+  if(args[0]==='ls-remote')return state.main+'\trefs/heads/main\n';
+  if(args[0]==='diff')return [...scoped().map(p=>'A\0'+p+'\0'),...state.extraChanges].join('');
+  if(args[0]==='ls-tree'){
+   if(args.includes(parent))return state.baseFiles.map(p=>p+'\0').join('');
+   if(args.includes('--name-only'))return [...f.files.keys()].filter(p=>p.startsWith(args.at(-1))).join('\n');
+   return scoped().map(p=>'100644 blob '+'f'.repeat(40)+'\t'+p+'\0').join('');
+  }
+  return f.args.git(cmd,args);
+ };
+ return {f,state,v2,args:{date,baseCommit:parent,candidateCommit:commit,authorizations:{v1:f.args.authorization,v2:a2},publicKey:f.args.publicKey,now:f.args.now,git}};
+}
+test('authorized detached pair plans both versions without publication',()=>{
+ const p=planAuthorizedDelayedPair(pairFixture().args);
+ assert.equal(p.status,'AUTHORIZED_PAIR_PLAN');assert.equal(p.published,false);
+ assert.deepEqual(p.stock_codes,['2330']);assert.equal(p.report_count_per_version,1);
+ assert.equal(p.receipts.v1.publication_verified,true);assert.equal(p.receipts.v2.publication_verified,true);
+ assert.equal(p.receipts.v2.eligible_for_preopen_performance,false);
+});
+for(const [name,mutate,pattern] of [
+ ['remote main moved',p=>p.state.main='1'.repeat(40),/Remote main moved/],
+ ['wrong candidate parent',p=>p.state.parent='1'.repeat(40),/expected main parent/],
+ ['existing target files',p=>p.state.baseFiles.push(p.f.prefix+'2330.json'),/cannot be overwritten/],
+ ['missing V2 authorization',p=>delete p.args.authorizations.v2,/Both independent/],
+ ['different stock universe',p=>{p.f.files.set(p.v2+'2317.json',p.f.files.get(p.v2+'2330.json'));p.f.files.delete(p.v2+'2330.json');},/stock universes differ/],
+ ['unrelated file change',p=>p.state.extraChanges.push('M\0.github/workflows/youtube.yml\0'),/Unapproved candidate diff/],
+ ['unexpected candidate data',p=>p.f.files.set(p.v2+'extra.json',Buffer.from('{}')), /Unapproved candidate tree/],
+ ['tampered V2 report',p=>{const path=p.v2+'2330.json';const row=JSON.parse(p.f.files.get(path));row.direction_score=1;p.f.files.set(path,Buffer.from(JSON.stringify(row)));},/authorization|signature/i]
+])test('authorized pair rejects '+name,()=>{const p=pairFixture();mutate(p);assert.throws(()=>planAuthorizedDelayedPair(p.args),pattern);});
