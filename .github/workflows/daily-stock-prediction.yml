@@ -670,7 +670,10 @@ jobs:
           test "$MODE" = plan || test "$MODE" = publish
           test "$ENABLED" = true
           test -n "$TRUSTED_PUBLIC_KEY"
-          test "$FORCE_V1" != true && test "$FORCE_V2" != true && test "$FORCE_ENVIRONMENT" != true
+          if [ "$FORCE_V1" = true ] || [ "$FORCE_V2" = true ] || [ "$FORCE_ENVIRONMENT" = true ]; then
+            echo "::error::Force generation is not permitted in authorized delayed publication mode."
+            exit 1
+          fi
           [[ "$FORECAST_DATE" =~ ^[0-9]{8}$ ]]
           [[ "$BASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
