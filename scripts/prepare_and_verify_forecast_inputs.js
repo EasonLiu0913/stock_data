@@ -83,6 +83,8 @@ function brokerQuality(source, stocks, date) {
     missing_codes: [...missing].sort(),
     missing_reference_codes: ['1101','1102','3231','2330','2317','2454'].filter(code=>missing.has(code)),
     unavailable_evidence: unavailableEvidence,
+    classification_policy: 'broker_missing_evidence_v1',
+    unknown_missing_codes: unavailableEvidence.filter(item=>!item.requested_day_empty_confirmed).map(item=>item.code).sort(),
     missing_values_are_zero: false
   };
 }

@@ -44,3 +44,19 @@ test('midnight exception rejects wrong dates, references, insufficient attempts 
   const p=fixture();const row={...p.unavailableStocks[0],code:'00625K',pageDate:'2026-12-17',reason:'該日期無分點資料',kind:'unavailable'};change(row);p.unavailableStocks[0]=row;assert.throws(()=>check(p),/blocked/);
  }
 });
+
+test('rolled empty page never confirms requested-day absence',()=>{
+ const p=fixture();
+ p.unavailableStocks[0]={code:'00625K',status:'unavailable',requestedDate:iso,pageDate:'2026-12-17',reason:'該日期無分點資料',kind:'unavailable',attempts:5};
+ const q=check(p),row=q.unavailable_evidence.find(x=>x.code==='00625K');
+ assert.equal(row.requested_day_empty_confirmed,false);
+ assert.equal(row.usable_as_observed_trade_data,false);
+ assert.deepEqual(q.unknown_missing_codes,['00625K']);
+ assert.equal(normalizeBrokerSource(p)['00625K'],undefined);
+});
+test('same-day documented empty remains distinct from observed trades',()=>{
+ const q=check(fixture()),row=q.unavailable_evidence[0];
+ assert.equal(row.requested_day_empty_confirmed,true);
+ assert.equal(row.usable_as_observed_trade_data,false);
+ assert.deepEqual(q.unknown_missing_codes,[]);
+});
