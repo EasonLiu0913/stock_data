@@ -74,7 +74,11 @@ function brokerQuality(source, stocks, date) {
       throw new Error('Broker source quality blocked: unexplained unavailable row '+code);
     }
     missing.add(code);
-    unavailableEvidence.push({code,requested_date:iso,page_date:item.pageDate,reason:item.reason,attempts:item.attempts,classification:exactNoRows?'documented_empty':'rolled_empty_page_unknown'});
+    unavailableEvidence.push({
+      code, requested_date:iso, page_date:item.pageDate, reason:item.reason,
+      attempts:item.attempts, classification:exactNoRows?'documented_empty':'rolled_empty_page_unknown',
+      requested_day_empty_confirmed:exactNoRows, usable_as_observed_trade_data:false
+    });
   }
   return {
     status: missing.size ? 'PARTIAL' : 'COMPLETE',
