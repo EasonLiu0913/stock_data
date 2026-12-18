@@ -69,3 +69,47 @@ for(const [name,mutate] of [
  ['post-cutoff environment',f=>{f.environment.generated_at='2026-12-09T09:01:00+08:00';rehash(f);}],
  ['preliminary US session',f=>{f.environment.data_freshness.actual_us_market_date='20261207';rehash(f);}]
 ])test('delayed receipt rejects '+name,()=>{const f=delayedFixture();mutate(f);assert.throws(()=>buildDelayedReceipt(f));});
+
+const {readCommittedDelayedReceipt}=require('../scripts/prediction_revision_receipt');
+const {generateKeyPairSync,createHash,sign}=require('node:crypto');
+const {canonical}=require('../scripts/verify_delayed_publication_authorization');
+const testKeys=generateKeyPairSync('ed25519');
+const digest=b=>createHash('sha256').update(b).digest('hex');
+function committedDelayedFixture(){
+ const f=delayedFixture();
+ f.manifest.generated_reports=1;
+ f.readiness.pre_cutoff_anchor='e'.repeat(40);
+ const prefix='data_predictions/'+date+'/';
+ const downstream='data_prediction_analysis/delayed-publication/'+date+'/downstream.json';
+ const files=new Map();
+ const put=(p,v)=>files.set(p,Buffer.from(JSON.stringify(v)));
+ put(prefix+'manifest.json',f.manifest);
+ put(prefix+'prediction-data-readiness.json',f.readiness);
+ put('data_market_environment/'+date+'/market_environment.json',f.environment);
+ files.set(prefix+'generation-status.txt',Buffer.from('success\n'));
+ put(prefix+'2330.json',{stock_code:'2330',forecast_date:date,base_trade_date:base,publication_status:'DELAYED_PREOPEN',research_only:false,pit_verified:true,eligible_for_preopen_performance:false,eligible_for_model_performance:true,direction_score:75});
+ put(downstream,{forecast_date:date,base_trade_date:base,publication_status:'DELAYED_PREOPEN',eligible_for_preopen_performance:false,stocks:['2330']});
+ const authorization={...f.authorization,manifest_hash:sha256(f.manifest),readiness_hash:sha256(f.readiness),reports_sha256:digest(JSON.stringify([['2330.json',digest(files.get(prefix+'2330.json'))]])),downstream_sha256:digest(files.get(downstream)),pre_cutoff_anchor:f.readiness.pre_cutoff_anchor,decision_cutoff:f.manifest.decision_cutoff,authorized_at:'2026-12-09T12:00:00+08:00',authority_key_id:digest(testKeys.publicKey.export({type:'spki',format:'der'}))};
+ authorization.signature=sign(null,canonical(authorization),testKeys.privateKey).toString('base64');
+ const git=(cmd,args)=>{
+  assert.equal(cmd,'git');
+  if(args[0]==='ls-tree'){assert.equal(args[3],commit);return [...files.keys()].filter(p=>p.startsWith(prefix)).join('\n');}
+  assert.equal(args[0],'show');assert.ok(args[1].startsWith(commit+':'));
+  const b=files.get(args[1].slice(commit.length+1));if(!b)throw Error('Missing committed file');return b;
+ };
+ return {args:{date,version:'v1',commit,authorization,publicKey:testKeys.publicKey.export({type:'spki',format:'pem'}),git,now:Date.parse('2026-12-09T13:00:00+08:00')},files,prefix,downstream};
+}
+test('committed delayed receipt verifies signed exact stock and downstream bytes',()=>{
+ const f=committedDelayedFixture(),receipt=readCommittedDelayedReceipt(f.args);
+ assert.equal(receipt.publication_verified,true);assert.equal(receipt.eligible_for_preopen_performance,false);
+ assert.equal(receipt.generated_reports,1);assert.equal(receipt.source_commit,commit);
+});
+for(const [name,mutate] of [
+ ['tampered stock score',f=>{const p=f.prefix+'2330.json';const row=JSON.parse(f.files.get(p));row.direction_score=76;f.files.set(p,Buffer.from(JSON.stringify(row)));}],
+ ['tampered strategy bundle',f=>{const row=JSON.parse(f.files.get(f.downstream));row.stocks=[];f.files.set(f.downstream,Buffer.from(JSON.stringify(row)));}],
+ ['missing stock',f=>f.files.delete(f.prefix+'2330.json')],
+ ['missing strategy bundle',f=>f.files.delete(f.downstream)],
+ ['no independent key',f=>delete f.args.publicKey],
+ ['wrong anchor',f=>f.args.authorization.pre_cutoff_anchor='f'.repeat(40)],
+ ['research stock flags',f=>{const p=f.prefix+'2330.json';const row=JSON.parse(f.files.get(p));row.research_only=true;f.files.set(p,Buffer.from(JSON.stringify(row)));}]
+])test('committed delayed receipt rejects '+name,()=>{const f=committedDelayedFixture();mutate(f);assert.throws(()=>readCommittedDelayedReceipt(f.args));});
