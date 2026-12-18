@@ -103,9 +103,9 @@ jobs:
     # One-off native replay for 20261218; ordinary pushes only run regression.
     if: >-
       (inputs.forecast_date != '') ||
-      (github.event_name == 'push' && (github.event.head_commit.message == 'ci: replay 20261218 with documented broker validation repair' || github.event.head_commit.message == 'ci: validate 20261218 pinned V1 V2 and strategy research'))
+      (github.event_name == 'push' && (github.event.head_commit.message == 'ci: replay 20261218 with documented broker validation repair' || github.event.head_commit.message == 'ci: validate 20261218 pinned V1 V2 and strategy research' || github.event.head_commit.message == 'ci: probe original 20261218 PIT twice'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,6 +134,16 @@ jobs:
           set -euo pipefail
           node scripts/verify_prediction_anchor_observation.js "$RUNNER_TEMP/pit-inventory.json" > "$RUNNER_TEMP/pinned-anchor-observation.json"
           cat "$RUNNER_TEMP/pinned-anchor-observation.json"
+      - name: Compare two unmodified historical replays
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.forecast_date != '') ||
+          (github.event_name == 'push' && github.event.head_commit.message == 'ci: probe original 20261218 PIT twice')
+        run: |
+          set -euo pipefail
+          anchor=$(node -p 'require(process.argv[1]).pre_cutoff_anchor' "$RUNNER_TEMP/pit-inventory.json")
+          date=$(node -p 'require(process.argv[1]).forecast_date' "$RUNNER_TEMP/pit-inventory.json")
+          base=$(node -p 'require(process.argv[1]).base_trade_date' "$RUNNER_TEMP/pit-inventory.json")
+          bash scripts/probe_original_pit.sh "$anchor" "$date" "$base" "$RUNNER_TEMP/original-pit-evidence"
       - name: Rebuild normalized inputs in isolated pre-cutoff worktree
         run: |
           set -euo pipefail
@@ -226,6 +236,7 @@ jobs:
         with:
           name: delayed-pit-inventory
           path: |
+            ${{ runner.temp }}/original-pit-evidence/**
             ${{ runner.temp }}/pit-inventory.json
             ${{ runner.temp }}/pinned-anchor-observation.json
             ${{ runner.temp }}/pinned-normalization.json

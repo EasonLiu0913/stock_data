@@ -1,0 +1,30 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {createRequire}=require('node:module');
+const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+const [date,base,anchor,output]=process.argv.slice(2);
+if(!/^20\d{6}$/.test(date)||!/^20\d{6}$/.test(base)||!/^[a-f0-9]{40}$/.test(anchor))throw Error('Invalid identity');
+const root=process.cwd(),req=createRequire(path.join(root,'package.json'));
+const inventory={};let codes;
+for(const [version,dir] of [['v1','data_predictions_delayed_research'],['v2','data_predictions_v2_delayed_research']]){
+ const folder=path.join(root,dir,date);
+ const manifest=JSON.parse(fs.readFileSync(path.join(folder,'manifest.json')));
+ const names=fs.readdirSync(folder).filter(n=>/^\d{4,6}\.json$/.test(n)).sort();
+ if(!names.length||names.length!==manifest.generated_reports||manifest.forecast_date_compact!==date||String(manifest.base_trade_date).replaceAll('-','')!==base)throw Error('Invalid '+version+' manifest');
+ if(codes&&JSON.stringify(codes)!==JSON.stringify(names))throw Error('Stock universe mismatch');
+ codes=names;
+ inventory[version]=Object.fromEntries(names.map(n=>[n,sha(fs.readFileSync(path.join(folder,n)))]));
+}
+const dir='data_predictions_delayed_research/'+date;
+const stocks=codes.map(n=>JSON.parse(fs.readFileSync(path.join(dir,n))));
+const payload={forecast_date:date,base_trade_date:base,stocks};
+const runner=req('./scripts/apply_strategy_tag_registry');
+const sync=req('./scripts/sync_mops_monthly_signal_artifacts');
+sync.syncMissingMonths=()=>({skipped:true,reason:'read_only_replay'});
+runner.enrichMarginFeatures(payload,root,base);
+req('./scripts/strategy_tag_source_enrichment').enrichStrategyTagSources(payload,root,{forecastDate:date,dataAsOf:base});
+runner.enrichTwoStageFundamentalFeatures(payload,root);
+const engine=req('./scripts/strategy_tag_engine');
+const snapshot=runner.compactSnapshot(engine.buildSnapshot(payload,engine.loadRegistry(root),{forecastDate:date,dataAsOf:base,evaluationMode:'delayed_research'}));
+inventory.strategy=sha(JSON.stringify(snapshot));
+fs.writeFileSync(output,JSON.stringify({date,base,anchor,inventory,publication_status:'DELAYED_RESEARCH',full_pit_verified:false},null,2));
