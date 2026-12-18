@@ -56,16 +56,25 @@ function brokerQuality(source, stocks, date) {
     throw new Error('Broker source quality blocked: invalid coverage, date or source accounting');
   }
   const missing = new Set();
+  const unavailableEvidence = [];
+  const nextCalendarDay = new Date(Date.parse(iso+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  const references = new Set(['1101','1102','3231','2330','2317','2454']);
   for (const item of unavailable) {
     const code = String(item?.code || '');
+    const exactNoRows = item?.pageDate === iso && item?.reason === '該日沒有可列出的買賣超分點';
+    // A crawler may advance its empty page header after midnight. This is
+    // evidence of missing requested-day data, NOT a valid next-day observation.
+    const rolledEmptyPage = item?.pageDate === nextCalendarDay &&
+      item?.reason === '該日期無分點資料' && item?.kind === 'unavailable' &&
+      item?.attempts >= 5 && !references.has(code);
     if (!/^\d{4,6}[A-Z]?$/.test(code) || missing.has(code) ||
         Object.hasOwn(source.stocks,code) || item.status !== 'unavailable' ||
-        item.requestedDate !== iso || item.pageDate !== iso ||
-        item.reason !== '該日沒有可列出的買賣超分點' ||
+        item.requestedDate !== iso || (!exactNoRows && !rolledEmptyPage) ||
         !Number.isSafeInteger(item.attempts) || item.attempts < 1) {
       throw new Error('Broker source quality blocked: unexplained unavailable row '+code);
     }
     missing.add(code);
+    unavailableEvidence.push({code,requested_date:iso,page_date:item.pageDate,reason:item.reason,attempts:item.attempts,classification:exactNoRows?'documented_empty':'rolled_empty_page_unknown'});
   }
   return {
     status: missing.size ? 'PARTIAL' : 'COMPLETE',
@@ -73,6 +82,7 @@ function brokerQuality(source, stocks, date) {
     coverage: available.length / expected,
     missing_codes: [...missing].sort(),
     missing_reference_codes: ['1101','1102','3231','2330','2317','2454'].filter(code=>missing.has(code)),
+    unavailable_evidence: unavailableEvidence,
     missing_values_are_zero: false
   };
 }
