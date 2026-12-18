@@ -78,10 +78,10 @@ jobs:
       - name: Policy and immutable candidate regression
         run: node --test tests/prediction_execution_policy.test.js tests/delayed_prediction_candidate_tree.test.js tests/prediction_context_capture_window.test.js tests/load_pinned_prediction_context.test.js tests/forecast_partial_broker_quality.test.js tests/prediction_publication_ui.test.js tests/prediction_revision_receipt.test.js tests/stage_delayed_prediction_candidate.test.js
   pit_inventory:
-    # One-off audit requested for 20261217; subsequent ordinary pushes skip it.
+    # One-off native replay for 20261218; ordinary pushes only run regression.
     if: >-
       (inputs.forecast_date != '') ||
-      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify read-only pinned strategy research for 20261217')
+      (github.event_name == 'push' && github.event.head_commit.message == 'ci: verify native pinned prediction for 20261218')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -99,7 +99,7 @@ jobs:
           package-manager-cache: false
       - name: Audit historical inputs without generating predictions
         env:
-          TARGET: ${{ inputs.forecast_date || '20261217' }}
+          TARGET: ${{ inputs.forecast_date || '20261218' }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^20[0-9]{6}$ ]]
