@@ -5,7 +5,7 @@
 </style></head><body><main>
 <header><a href="prediction-dashboard.html">返回正式股票預測總覽</a><h1>延遲股票預測研究</h1></header>
 <section class="card notice"><strong>研究用途｜不列入正式盤前預測績效</strong><p>結果可能在開盤後甚至收盤後產生。完整 PIT 尚未驗證，不得將此頁當作當時已知的盤前預測。</p></section>
-<section class="card controls"><label>預測日期<input id="date" type="date"></label><button id="load" class="primary">載入歷史封存</button><label>版本<select id="version"><option>V1</option><option>V2</option></select></label><label>搜尋股票<input id="query" placeholder="代號或名稱"></label><a id="download" hidden>下載原始封存</a></section>
+<section class="card controls"><label>預測日期<input id="date" type="date"></label><button id="load" class="primary">載入歷史封存</button><label>封存來源<select id="source"><option value="pinned">固定盤前重播</option><option value="original">原始研究封存</option></select></label><label>版本<select id="version"><option>V1</option><option>V2</option></select></label><label>搜尋股票<input id="query" placeholder="代號或名稱"></label><a id="download" hidden>下載原始封存</a></section>
 <section class="card" id="status" role="status">請選擇日期。</section>
 <section class="card" id="meta" hidden></section>
 <section class="card scroll"><table><thead><tr><th>代號</th><th>名稱</th><th>方向</th><th>分數</th><th>風險</th><th>明細</th></tr></thead><tbody id="rows"></tbody></table></section>
@@ -65,34 +65,53 @@ function render(){
  }
  const m=bundle.manifests[v],e=bundle.environment;
  el('meta').hidden=false;
- el('meta').textContent='預測日 '+m.forecast_date+'｜基準日 '+m.base_trade_date+'｜實際生成 '+new Date(m.generated_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'（台灣）｜市場環境 '+e.environment.label+'｜風險 '+e.metrics.market_risk_score+'｜顯示 '+rows.length+'/'+bundle[v].length+' 檔';
+ el('meta').textContent='預測日 '+m.forecast_date+'｜基準日 '+m.base_trade_date+'｜實際生成 '+new Date(m.generated_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei'})+'（台灣）｜市場環境 '+e.environment.label+'｜風險 '+e.metrics.market_risk_score+'｜顯示 '+rows.length+'/'+bundle[v].length+' 檔'+(bundle.replay?'｜固定盤前重播｜原生模型一致：'+(bundle.replay.model_matches_anchor?'是':'否')+'｜正規化政策一致：'+(bundle.replay.normalization_matches_anchor?'是':'否')+'｜不納入績效':'');
 }
 async function load(){
  const token=++request,date=el('date').value.replaceAll('-','');if(!/^20\d{6}$/.test(date))return;
  bundle=null;el('rows').replaceChildren();el('meta').hidden=true;el('detail').hidden=true;el('download').hidden=true;el('status').textContent='載入及驗證封存中…';
  try{
-  const url=archiveRoot+'/'+date+'/research.tar.gz';
-  const [response,checksum]=await Promise.all([fetch(url),fetch(archiveRoot+'/'+date+'/sha256.txt')]);
+  const pinned=el('source').value==='pinned';
+  const url=archiveRoot+'/'+date+'/'+(pinned?'pinned-replay.tar.gz':'research.tar.gz');
+  const [response,checksum]=await Promise.all([fetch(url),fetch(archiveRoot+'/'+date+'/'+(pinned?'pinned-replay-sha256.txt':'sha256.txt'))]);
   if(!response.ok||!checksum.ok)throw Error('該日期沒有可用封存，或網站尚未同步');
   const compressed=await response.arrayBuffer(),expected=(await checksum.text()).trim().split(/\s+/)[0];
   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',compressed)),x=>x.toString(16).padStart(2,'0')).join('');
   if(digest!==expected)throw Error('SHA256 不符');
   const bytes=new Uint8Array(await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-  const files=normalizeArchivePaths(parseTar(bytes),date),environment=files.get('data_market_environment_delayed_research/'+date+'/market_environment.json');checkResearch(environment,date,'Market Environment');
-  const next={environment,manifests:{}};
+  const parsed=parseTar(bytes);
+  let files,environment,replay=null;
+  if(pinned){
+   const receipt=parsed.get('candidate-receipt.json');
+   replay=parsed.get('evidence/pinned-replay-receipt.json');
+   if(receipt?.forecast_date!==date||receipt?.research_only!==true||receipt?.prediction_allowed!==false||replay?.forecast_date!==date||replay?.publication_status!=='DELAYED_RESEARCH'||replay?.prediction_allowed!==false)throw Error('固定盤前重播憑證不符');
+   files=new Map();
+   for(const [key,value] of parsed){
+    if(key.startsWith('data_predictions/'+date+'/'))files.set(key.replace(/^data_predictions\//,'data_predictions_delayed_research/'),value);
+    if(key.startsWith('data_predictions_v2/'+date+'/'))files.set(key.replace(/^data_predictions_v2\//,'data_predictions_v2_delayed_research/'),value);
+   }
+   environment=parsed.get('data_market_environment/'+date+'/market_environment.json');
+   if(environment?.forecast_date_compact!==date||environment?.base_trade_date_compact!==replay.base_trade_date)throw Error('固定市場環境日期不符');
+  }else{
+   files=normalizeArchivePaths(parsed,date);
+   environment=files.get('data_market_environment_delayed_research/'+date+'/market_environment.json');
+   checkResearch(environment,date,'Market Environment');
+  }
+  const next={environment,manifests:{},replay};
   for(const v of ['V1','V2']){
    const prefix=(v==='V1'?'data_predictions_delayed_research':'data_predictions_v2_delayed_research')+'/'+date+'/';
    const m=files.get(prefix+'manifest.json');checkResearch(m,date,v+' manifest');next.manifests[v]=m;
    next[v]=Array.from(files).filter(([key])=>key.startsWith(prefix)&&/^\d{4,6}\.json$/.test(key.slice(prefix.length))).map(([key,p])=>{checkResearch(p,date,v+' '+key);if(p.base_trade_date!==m.base_trade_date||String(p.stock_code)!==key.slice(prefix.length,-5))throw Error('個股資料不符');return p;});
-   if(!next[v].length||next[v].length!==m.generated_reports||m.base_trade_date!==environment.base_trade_date)throw Error('封存數量或基準日不符');
+   if(!next[v].length||next[v].length!==m.generated_reports||String(m.base_trade_date).replaceAll('-','')!==String(environment.base_trade_date_compact||environment.base_trade_date).replaceAll('-',''))throw Error('封存數量或基準日不符');
   }
   if(token!==request)return;bundle=next;el('download').href=url;el('download').hidden=false;el('status').textContent='SHA256 與研究標記驗證通過';render();
  }catch(e){if(token===request)el('status').textContent=e.message;}
 }
-el('load').onclick=load;el('version').onchange=render;el('query').oninput=render;
+el('source').onchange=load;el('load').onclick=load;el('version').onchange=render;el('query').oninput=render;
 const date=new URLSearchParams(location.search).get('date');
 const taipeiToday=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
 const parts=Object.fromEntries(taipeiToday.map(x=>[x.type,x.value]));
 el('date').value=/^20\d{6}$/.test(date||'')?date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6):parts.year+'-'+parts.month+'-'+parts.day;
+el('source').value=new URLSearchParams(location.search).get('source')==='pinned'?'pinned':'original';
 load();
 </script></main></body></html>
