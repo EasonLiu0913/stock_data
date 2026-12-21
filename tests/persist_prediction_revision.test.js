@@ -53,3 +53,56 @@ test('separate revisions do not overwrite each other',t=>{
  const b=persistRevision({...args,commit:next,read:()=>({...receipt,source_commit:next})});
  assert.notEqual(a.file,b.file);assert.ok(fs.existsSync(path.join(args.root,a.file)));assert.ok(fs.existsSync(path.join(args.root,b.file)));
 });
+
+test('V1 strategy refresh reuses original evidence and rejects forecast drift',t=>{
+ const {execFileSync}=require('node:child_process');
+ const {record}=require('../scripts/record_committed_prediction_revision');
+ const {verifyPreserved}=require('../scripts/verify_preserved_prediction_revisions');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'strategy-reuse-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const git=(cmd,args,options)=>execFileSync(cmd,args,{...options,cwd:root});
+ const run=(...args)=>git('git',args,{encoding:'utf8'}).trim();
+ function put(file,value){
+  const target=path.join(root,file);
+  fs.mkdirSync(path.dirname(target),{recursive:true});
+  fs.writeFileSync(target,JSON.stringify(value)+'\n');
+ }
+ function save(){
+  run('add','.');
+  run('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','fixture');
+  run('update-ref','refs/remotes/origin/main','HEAD');
+  return run('rev-parse','HEAD');
+ }
+ run('init','-q');
+ const dir='data_predictions/'+date+'/',v2='data_predictions_v2/'+date+'/';
+ const identity={forecast_date:'2026-12-09',base_trade_date:'2026-12-08'};
+ const row={stock_code:'1101',direction_score:3,forecast_source_sha256:'a'.repeat(64)};
+ const report={price:123,stock_name:'台泥'};
+ put(dir+'1101.json',report);
+ put(dir+'manifest.json',identity);
+ put(dir+'summary.json',{...identity,stocks:[row],prediction_input_lineage:{source:'original'}});
+ const source=save();
+ const hash=require('node:crypto').createHash('sha256').update(JSON.stringify(report)+'\n').digest('hex');
+ const refreshed={...row,forecast_source_sha256:hash,prediction_tags:['A']};
+ const writeRow=r=>put(dir+'summary.json',{...identity,stocks:[r]});
+ writeRow(refreshed);
+ for(const name of ['group-summary','industry-summary','tag-strategy-snapshot'])put(dir+name+'.json',identity);
+ const receipt='runtime/prediction-revisions/'+date+'/v1/'+source+'.json';
+ put(receipt,{recorded_by_run:'42:1',source_commit:source});
+ save();
+ const check=(version='v1')=>record({date,version,git,persist:x=>x.commit});
+ assert.equal(check(),source);
+ const verify=()=>verifyPreserved({date,git,read:()=>({source_commit:source})});
+ assert.equal(verify().results[0].commit,source);
+ for(const change of [{direction_score:4},{forecast_source_sha256:'f'.repeat(64)},{unknown:1}]){
+  writeRow({...refreshed,...change});save();
+  assert.throws(()=>check(),/Prediction artifacts changed/);
+  assert.throws(verify,/No matching preserved/);
+ }
+ writeRow(refreshed);
+ put(dir+'1101.json',{price:456});save();
+ assert.throws(()=>check(),/Prediction artifacts changed/);
+ put(v2+'manifest.json',identity);save();
+ put(v2+'summary.json',identity);save();
+ assert.throws(()=>check('v2'),/Prediction artifacts changed/);
+});

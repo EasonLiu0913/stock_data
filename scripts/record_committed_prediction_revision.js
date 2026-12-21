@@ -11,8 +11,14 @@ function record({date,version,runId,git=execFileSync,persist=persistRevision}){
  const commit=git('git',['log','-1','--format=%H','HEAD','--',...paths],{encoding:'utf8'}).trim();
  if(!/^[a-f0-9]{40}$/.test(commit))throw Error('Cannot resolve committed artifact revision');
  // All evidence must match HEAD, even when the last relevant commit is older.
- const diff=git('git',['diff','--name-only',commit,'HEAD','--',prefix,paths[3]],{encoding:'utf8'}).trim();
- if(diff)throw Error('Prediction artifacts changed after evidence commit');
+ const diff=git('git',['diff','--no-renames','--name-only',commit,'HEAD','--',prefix,paths[3]],{encoding:'utf8'}).trim();
+ if(diff){
+  const receipt='runtime/prediction-revisions/'+date+'/v1/'+commit+'.json';
+  if(version!=='v1'||!require('./verify_strategy_refresh').verifyStrategyRefresh({date,commit,head:'HEAD',changed:diff,git}))
+   throw Error('Prediction artifacts changed after evidence commit: '+diff);
+  // Reuse only a previously committed receipt. persistRevision checks its contents.
+  git('git',['cat-file','-e','HEAD:'+receipt]);
+ }
  return persist({date,version,commit,runId,git});
 }
 if(require.main===module){

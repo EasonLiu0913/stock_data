@@ -24,9 +24,10 @@ function verifyPreserved({date,git=execFileSync,read=readCommittedReceipt}){
    const commit=receiptPath.slice(receiptDir.length+1,-5);
    if(receiptPath!==receiptDir+'/'+commit+'.json'||! /^[a-f0-9]{40}$/.test(commit))throw Error('Invalid receipt path for '+version);
    git('git',['merge-base','--is-ancestor',commit,head],{stdio:'ignore'});
-   const changed=invoke(['diff','--name-only',commit,head,'--',prefix]);
+   const changed=invoke(['diff','--no-renames','--name-only',commit,head,'--',prefix]);
    let derived=null;
-   if(changed){
+   const refreshed=changed&&version==='v1'&&require('./verify_strategy_refresh').verifyStrategyRefresh({date,commit,head,changed,git});
+   if(changed&&!refreshed){
     if(version!=='v1')continue;
     derived=require('./persist_prediction_derived_revision').findDerived({date,sourceCommit:commit,head,git});
     if(!derived)continue;
