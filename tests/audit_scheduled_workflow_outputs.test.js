@@ -62,9 +62,10 @@ test('audit registry covers every known scheduled workflow from the completed in
   const rules = buildRules();
   const names = rules.map((rule) => rule.workflow);
   assert.equal(new Set(names).size, names.length);
-  assert.equal(names.length, 48);
+  assert.equal(names.length, 49);
   for (const expected of [
     'build-tsmc-equipment-demand-dashboard.yml',
+    'collect-active-etf-flow.yml',
     'crawl-cnn-fear-and-greed.yml',
     'crawl-eia-crude-spot.yml',
     'crawl-finra-margin-debt.yml',

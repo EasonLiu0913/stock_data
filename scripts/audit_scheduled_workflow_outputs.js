@@ -308,6 +308,20 @@ function buildRules() {
     exactRule('crawl-mops-monthly-revenue.yml', 'revenue_month',
       (c) => [`data_mops_monthly_revenue/${previousMonth(c.audit_date)}/monthly_revenue.json`],
       'Scheduled runs in the first half of the month collect the previous revenue month.'),
+    {
+      workflow: 'collect-active-etf-flow.yml',
+      semantic: 'market_date',
+      note: 'MIS/T86 exact disclosure date; portfolio supplement can be incomplete without invalidating official daily flow snapshot.',
+      check(c) {
+        const file = `data_active_etf_flow/${c.target_trade_date}.json`;
+        const p = readJson(file);
+        const funds = p?.funds;
+        const ok = p?.date === c.target_trade_date && Array.isArray(funds) && funds.length >= 20 &&
+          ['00981A','00406A','00403A'].every(code => funds.some(f => f.code === code)) &&
+          p.foreign && Object.keys(p.foreign).length >= 800;
+        return {expected:[file],actual:exists(file)?[file]:[],ok:Boolean(ok),missing:ok?[]:[file+' (validated snapshot)']};
+      },
+    },
     exactRule('crawl-pocket-00981a.yml', 'latest_pointer',
       () => ['data_pocket/00981A_holdings_latest.json']),
     {

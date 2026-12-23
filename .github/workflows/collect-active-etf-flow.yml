@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: active-etf-flow-archive
@@ -56,6 +57,14 @@ jobs:
             sleep 5
           done
           exit 1
+      # schedule-timing-summary:v2
+      - name: Write schedule timing summary
+        if: always() && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
+
   publish:
     needs: collect
     if: needs.collect.outputs.changed == 'true'
