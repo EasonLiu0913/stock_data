@@ -56,6 +56,7 @@ jobs:
       skip_reason: ${{ steps.crawl.outputs.skip_reason }}
       downstream_ready: ${{ steps.crawl.outputs.downstream_ready }}
       available_sma_date: ${{ steps.crawl.outputs.available_sma_date }}
+      dealer_dashboard_changed: ${{ steps.dealer_dashboard.outputs.changed }}
     steps:
       - name: Checkout latest main
         uses: actions/checkout@v7
@@ -269,6 +270,23 @@ jobs:
             data_fubon/fubon_${{ steps.crawl.outputs.target_date }}_sma_failedList.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Check dealer dashboard source fingerprint after sync
+        id: dealer_dashboard
+        continue-on-error: true
+        if: steps.crawl.outputs.downstream_ready == 'true'
+        shell: bash
+        env:
+          DASHBOARD_TARGET: ${{ steps.crawl.outputs.target_date }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test -z "$(git status --porcelain)" || { echo "changed=false" >> "$GITHUB_OUTPUT"; echo "Dashboard check skipped: uncommitted source changes"; exit 0; }
+          git fetch origin main
+          git reset --hard origin/main
+          result=$(node scripts/check_dealer_dashboard_refresh.js "$DASHBOARD_TARGET")
+          echo "$result"
+          changed=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).needs_refresh))' "$result")
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
@@ -287,7 +305,7 @@ jobs:
   refresh-dealer-dashboard:
     name: 更新自營商主動籌碼 Dashboard
     needs: crawl-sma
-    if: needs.crawl-sma.outputs.downstream_ready == 'true'
+    if: needs.crawl-sma.outputs.downstream_ready == 'true' && needs.crawl-sma.outputs.dealer_dashboard_changed == 'true'
     permissions:
       contents: write
       pages: write

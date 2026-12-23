@@ -33,6 +33,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       ready: ${{ steps.collect.outputs.foreign_investors == 'true' && steps.collect.outputs.investment_trust == 'true' && steps.collect.outputs.dealers == 'true' }}
+      dealer_dashboard_changed: ${{ steps.dealer_dashboard.outputs.changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -183,6 +184,23 @@ jobs:
             echo "::error::PARTIAL_CHECKPOINT: one or more institutional endpoints incomplete"
             exit 1
           fi
+      - name: Check dealer dashboard source fingerprint after sync
+        id: dealer_dashboard
+        continue-on-error: true
+        if: steps.collect.outputs.foreign_investors == 'true' && steps.collect.outputs.investment_trust == 'true' && steps.collect.outputs.dealers == 'true'
+        shell: bash
+        env:
+          DASHBOARD_TARGET: ${{ steps.date.outputs.date }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test -z "$(git status --porcelain)" || { echo "changed=false" >> "$GITHUB_OUTPUT"; echo "Dashboard check skipped: uncommitted source changes"; exit 0; }
+          git fetch origin main
+          git reset --hard origin/main
+          result=$(node scripts/check_dealer_dashboard_refresh.js "$DASHBOARD_TARGET")
+          echo "$result"
+          changed=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).needs_refresh))' "$result")
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
@@ -194,7 +212,7 @@ jobs:
   refresh-dealer-dashboard:
     name: 更新自營商主動籌碼 Dashboard
     needs: crawl
-    if: needs.crawl.outputs.ready == 'true'
+    if: needs.crawl.outputs.ready == 'true' && needs.crawl.outputs.dealer_dashboard_changed == 'true'
     permissions:
       contents: write
       pages: write
