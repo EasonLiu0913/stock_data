@@ -1,0 +1,100 @@
+name: "[03 市場環境] Refresh Dealer Active Flow Dashboard"
+on:
+  workflow_run:
+    workflows:
+      - "[01 台股資料] TWSE－單日外資／投信／自營商分表"
+      - "[01 台股資料] Crawl SMA Data"
+    branches: [main]
+    types: [completed]
+  push:
+    branches: [main]
+    paths:
+      - "scripts/build_dealer_active_dashboard.js"
+      - "tests/dealer_active_dashboard.test.js"
+      - "public/dealer-active-dashboard.html"
+      - "public/dealer-active-dashboard-core.js"
+      - "public/dealer-active-dashboard.js"
+      - ".github/workflows/build-dealer-active-dashboard.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dealer-active-dashboard
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.build.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build_dealer_active_dashboard.js
+            /tests/dealer_active_dashboard.test.js
+            /public/dealer-active-dashboard-core.js
+            /public/dealer-active-dashboard-data.json
+            /data_history_sma/trading_days.json
+            /data_twse_market_chart/market_chart.json
+            /data_twse/twse_industry_Stock.json
+            /data_twse_dealers/files.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Verify date and calculation contracts
+        run: |
+          node --check scripts/build_dealer_active_dashboard.js
+          node --test tests/dealer_active_dashboard.test.js
+      - name: Build compact dashboard from committed source files
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3; do
+            git fetch --depth=1 origin main
+            git reset --hard origin/main
+            node scripts/build_dealer_active_dashboard.js --plan > /tmp/dealer-plan.json
+            if node -e 'process.exit(require("/tmp/dealer-plan.json").unchanged?0:1)'; then
+              echo "ALREADY_COMPLETE: selected source blobs unchanged" >> "$GITHUB_STEP_SUMMARY"
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            {
+              printf '%s\n' '/public/dealer-active-dashboard-data.json' '/tests/dealer_active_dashboard.test.js'
+              node -e 'for(const p of require("/tmp/dealer-plan.json").paths)console.log("/"+p)'
+            } | sort -u | git sparse-checkout set --no-cone --stdin
+            node scripts/build_dealer_active_dashboard.js
+            node -e 'const p=require("./public/dealer-active-dashboard-data.json");if(p.status!=="ready"||!p.latest_date||p.stocks.length<100||p.stocks.some(s=>s[3].length!==p.dates.length))throw Error("Invalid dashboard payload");console.log("Validated dashboard date:",p.latest_date,"stocks:",p.stocks.length);'
+            git add -- public/dealer-active-dashboard-data.json
+            if git diff --cached --quiet; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git commit -m "data: refresh dealer active flow dashboard"
+            if git push origin HEAD:main; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Concurrent repository update, rebuilding from latest main"
+          done
+          exit 1
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
