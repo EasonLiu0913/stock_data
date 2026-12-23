@@ -1,0 +1,91 @@
+name: "[06 回填修復] Preserve existing prediction derived evidence"
+on:
+  push:
+    branches: [main]
+    paths:
+      - "recovery-requests/prediction-derived/*.json"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Closed forecast date YYYYMMDD; preserve existing artifacts only"
+        required: true
+        type: string
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: prediction-data-main
+  cancel-in-progress: false
+jobs:
+  preserve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      date: ${{ steps.date.outputs.date }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@v7
+        with: { node-version: "24" }
+      - name: Resolve exact authorized recovery date
+        id: date
+        shell: bash
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          date="$INPUT_DATE"
+          if [[ "$EVENT_NAME" == push ]]; then
+            mapfile -t requests < <(git diff --name-only --diff-filter=AM "$EVENT_BEFORE" "$EVENT_SHA" -- recovery-requests/prediction-derived/ | grep -E "^recovery-requests/prediction-derived/20[0-9]{6}\.json$" || true)
+            [[ "${#requests[@]}" == 1 ]] || { echo "Expected one exact recovery request"; exit 1; }
+            request="${requests[0]}"
+            date="$(basename "$request" .json)"
+            git show "$EVENT_SHA:$request" | jq -e --arg d "$date" '.schema_version==1 and .target_date==$d and .mode=="derived_evidence_only"' >/dev/null
+          fi
+          [[ "$date" =~ ^20[0-9]{6}$ && "$date" < "$(TZ=Asia/Taipei date +%Y%m%d)" ]] || { echo "Only a completed forecast session"; exit 1; }
+          echo "date=$date" >> "$GITHUB_OUTPUT"
+      - name: Verify proof contract regressions
+        run: |
+          node --test tests/prediction_derived_revision_evidence.test.js tests/persist_prediction_revision.test.js tests/verify_preserved_prediction_revisions.test.js
+      - name: Preserve committed original and derived trees without regenerating predictions
+        env:
+          DATE: ${{ steps.date.outputs.date }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="data_predictions/$DATE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            source_commit=$(git log -1 --format=%H HEAD -- "$prefix/manifest.json" "$prefix/generation-status.txt" "$prefix/prediction-data-readiness.json")
+            test -s "runtime/prediction-revisions/$DATE/v1/$source_commit.json"
+            test -s "data_predictions_v2/$DATE/manifest.json"
+            derived_commit=$(git log -1 --format=%H HEAD -- "$prefix")
+            if ! git cat-file -e "$derived_commit:runtime/prediction-revisions/$DATE/v1/$source_commit.json" 2>/dev/null; then derived_commit=$(git rev-parse HEAD); fi
+            result=$(node scripts/persist_prediction_derived_revision.js "$DATE" "$source_commit" "$derived_commit")
+            echo "$result"
+            receipt=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).file)' "$result")
+            git add -- "$receipt"
+            if git diff --cached --quiet; then break; fi
+            git commit -m "data: preserve existing $DATE derived evidence"
+            if git push origin HEAD:main; then break; fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+          done
+          git fetch origin main
+          git reset --hard origin/main
+          node scripts/verify_preserved_prediction_revisions.js "$DATE"
+  deploy:
+    needs: preserve
+    if: needs.preserve.result == 'success'
+    uses: ./.github/workflows/deploy-pages.yml
+    with:
+      target_date: ${{ needs.preserve.outputs.date }}

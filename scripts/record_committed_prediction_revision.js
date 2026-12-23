@@ -11,11 +11,13 @@ function record({date,version,runId,git=execFileSync,persist=persistRevision}){
  const commit=git('git',['log','-1','--format=%H','HEAD','--',...paths],{encoding:'utf8'}).trim();
  if(!/^[a-f0-9]{40}$/.test(commit))throw Error('Cannot resolve committed artifact revision');
  // All evidence must match HEAD, even when the last relevant commit is older.
- const diff=git('git',['diff','--no-renames','--name-only',commit,'HEAD','--',prefix,paths[3]],{encoding:'utf8'}).trim();
+ const rawDiff=git('git',['diff','--no-renames','--name-only',commit,'HEAD','--',prefix,paths[3]],{encoding:'utf8'}).trim();
+ const diff=require('./prediction_derived_revision_evidence').withoutVerifiedReplay({date,version,head:'HEAD',changed:rawDiff,git});
  if(diff){
   const receipt='runtime/prediction-revisions/'+date+'/v1/'+commit+'.json';
-  if(version!=='v1'||!require('./verify_strategy_refresh').verifyStrategyRefresh({date,commit,head:'HEAD',changed:diff,git}))
-   throw Error('Prediction artifacts changed after evidence commit: '+diff);
+  const strategyRefresh=version==='v1'&&require('./verify_strategy_refresh').verifyStrategyRefresh({date,commit,head:'HEAD',changed:diff,git});
+  const derived=version==='v1'&&!strategyRefresh&&diff.split('\n').every(file=>file.startsWith(prefix+'/'))?require('./persist_prediction_derived_revision').findDerived({date,sourceCommit:commit,head:git('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),git}):null;
+  if(!strategyRefresh&&!derived) throw Error('Prediction artifacts changed after evidence commit: '+diff);
   // Reuse only a previously committed receipt. persistRevision checks its contents.
   git('git',['cat-file','-e','HEAD:'+receipt]);
  }

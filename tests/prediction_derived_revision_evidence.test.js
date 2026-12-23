@@ -3,7 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {buildDerivedEvidence,assertDerivedReport}=require('../scripts/prediction_derived_revision_evidence');
+const {buildDerivedEvidence,assertDerivedReport,withoutVerifiedReplay}=require('../scripts/prediction_derived_revision_evidence');
 const date='20261209';
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'derived-prediction-'));
@@ -14,7 +14,7 @@ function fixture(t){
  const dir=path.join(root,'data_predictions',date);fs.mkdirSync(dir,{recursive:true});
  const report={stock_code:'2330',forecast_date:'2026-12-09',direction_score:3,features:{rsi14:55}};
  const write=(name,value)=>fs.writeFileSync(path.join(dir,name),typeof value==='string'?value:JSON.stringify(value));
- write('manifest.json',{forecast_date_compact:date,generated_reports:1});write('generation-status.txt','success\n');write('prediction-data-readiness.json',{ready:true});write('2330.json',report);write('summary.json',{stocks:[report]});
+ write('manifest.json',{forecast_date_compact:date,forecast_date:'2026-12-09',base_trade_date:'2026-12-08',generated_reports:1});write('generation-status.txt','success\n');write('prediction-data-readiness.json',{ready:true});write('2330.json',report);write('summary.json',{stocks:[report]});
  const commit=()=>{run('add','.');run('commit','-qm','fixture');const sha=run('rev-parse','HEAD');run('update-ref','refs/remotes/origin/main',sha);return sha;};
  const sourceCommit=commit(),receipt={forecast_date:date,version:'v1',source_commit:sourceCommit,generated_reports:1,prediction_allowed:null,publication_verified:false};
  const receiptPath=path.join(root,'runtime/prediction-revisions',date,'v1',sourceCommit+'.json');fs.mkdirSync(path.dirname(receiptPath),{recursive:true});fs.writeFileSync(receiptPath,JSON.stringify({...receipt,recorded_by_run:'123:1'}));const receiptCommit=commit();
@@ -39,3 +39,17 @@ for(const [name,change,pattern] of [
 ])test(name+' fails closed',t=>{const f=fixture(t);change(f);f.commit();assert.throws(()=>f.build(),pattern);});
 test('null fundamental signal is permitted',()=>assert.equal(assertDerivedReport({stock_code:'2330',direction_score:3},{stock_code:'2330',direction_score:3,fundamental_signal:null},'2330.json'),true));
 test('unknown nested report changes are rejected',()=>assert.throws(()=>assertDerivedReport({stock_code:'2330',view:{lead:'a'}},{stock_code:'2330',view:{lead:'b'}},'2330.json'),/protected report content/));
+
+const validTagSnapshot={schema_version:1,forecast_date:'2026-12-09',base_trade_date:'2026-12-08',evaluation_mode:'live_snapshot',data_as_of:'20261208',registry:{},tag_classifications:{},strategy_classifications:{}};
+test('audited tag snapshot is a date-scoped derived artifact',t=>{const f=fixture(t);f.write('tag-strategy-snapshot.json',validTagSnapshot);f.commit();assert.equal(f.build().classification,'derived_dashboard_revision');});
+for(const [name,change,pattern] of [
+ ['forecast date',{forecast_date:'2026-12-10'},/tag snapshot identity/],
+ ['base date',{base_trade_date:'2026-12-07'},/tag snapshot identity/],
+ ['live cutoff',{data_as_of:'20261209'},/tag snapshot cutoff/],
+ ['mode',{evaluation_mode:'unknown'},/tag snapshot cutoff/],
+ ['schema',{registry:[]},/tag snapshot schema/],
+])test('tag snapshot '+name+' fails closed',t=>{const f=fixture(t);f.write('tag-strategy-snapshot.json',{...validTagSnapshot,...change});f.commit();assert.throws(()=>f.build(),pattern);});
+
+test('date-matched research replay is not an original forecast change',t=>{const f=fixture(t);f.write('replay.json',{replay_schema_version:'1.1.0',prediction_date:'2026-12-09',actual_trade_date:'2026-12-09'});f.commit();assert.equal(f.build().publication_verified,false);});
+test('wrong replay date fails closed',t=>{const f=fixture(t);f.write('replay.json',{replay_schema_version:'1.1.0',prediction_date:'2026-12-09',actual_trade_date:'2026-12-10'});f.commit();assert.throws(()=>f.build(),/Invalid replay artifact identity/);});
+test('V2 replay exclusion does not hide report edits',()=>{const prefix='data_predictions_v2/'+date+'/',replay=prefix+'replay-v2.json',report=prefix+'2330.json';const git=()=>JSON.stringify({replay_version:'1.0.0',prediction_date:'2026-12-09',actual_trade_date:'2026-12-09'});assert.equal(withoutVerifiedReplay({date,version:'v2',head:'HEAD',changed:replay+'\n'+report,git}),report);});

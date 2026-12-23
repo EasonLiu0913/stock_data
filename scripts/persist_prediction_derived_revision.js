@@ -33,7 +33,8 @@ function findDerived({date,sourceCommit,head,git=execFileSync,build=buildDerived
  const commit=file.slice(dir.length+1,-5);
  if(file!==dir+'/'+commit+'.json'||! /^[a-f0-9]{40}$/.test(commit))throw Error('Invalid derived receipt path');
  git('git',['merge-base','--is-ancestor',commit,head],{stdio:'ignore'});
- if(run(['diff','--name-only',commit,head,'--',prefix]))continue;
+ const changed=run(['diff','--name-only',commit,head,'--',prefix]);
+ if(require('./prediction_derived_revision_evidence').withoutVerifiedReplay({date,version:'v1',head,changed,git}))continue;
  const stored=JSON.parse(run(['show',head+':'+file]));
  const {recorded_by_run,...rest}=stored;
  if(!/^\d+:\d+$/.test(recorded_by_run||'')||!isDeepStrictEqual(rest,build({date,sourceCommit,derivedCommit:commit,git})))throw Error('Derived receipt evidence mismatch');
