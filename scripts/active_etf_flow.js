@@ -58,6 +58,48 @@ function normalizeT86(data,date) {
 }
 // Upstream publishes factual issuer portfolio snapshots under its MIT-licensed project.
 // Only use the exact per-fund holding date; upstream report date alone is not enough.
+
+const CAPITAL='https://www.capitalfund.com.tw/CFWeb/api/etf/buyback';
+const FUBON='https://websys.fsit.com.tw/FubonETF/Fund/Assets.aspx?stkId=00405A';
+const CAPITAL_FUNDS={'00982A':['399','群益台灣精選強棒'],'00992A':['500','群益台灣科技創新'],'00415A':['504','群益台灣核心50']};
+function issuerCapital(p,date,code){
+  const info=CAPITAL_FUNDS[code],d=p?.data,pcf=d?.pcf;
+  if(p?.code!==200||!info||!pcf?.fundName?.includes(info[1])||pcf.date2?.replaceAll('-','')!==date||pcf.dollar!=='TWD')throw Error('Capital issuer date / fund mismatch');
+  const cash=d.assets?.filter(x=>x.asDesc==='現金'&&x.asEname==='Cash');
+  const amt=cash?.length===1&&/^TWD\s/.test(cash[0].asMoney)?number(cash[0].asMoney.replace(/^TWD\s+/,'')):null;
+  const assets=number(pcf.nav),units=number(pcf.totUnit),nav=number(pcf.pUnit),delta=number(pcf.disUnit);
+  if(!(assets>0&&Number.isSafeInteger(units)&&units>0&&nav>0&&Math.abs(assets/units-nav)<=0.006&&Number.isSafeInteger(delta)&&units-delta>0&&amt!==null&&amt>=0&&amt<=assets))throw Error('Capital issuer validation failed');
+  return {code,date,assets,units,nav,delta_units:delta,cash_amount:amt,source:CAPITAL};
+}
+function issuerFubon(html,date){
+  const plain=html.replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/g,' ').replace(/\s+/g,' ');
+  const m=plain.match(/資料日期[：:]\s*(\d{4}\/\d{2}\/\d{2})\s*基金淨資產\s*\(新台幣\)\s*([\d,]+)\s*基金在外流通單位數\s*\(單位\)\s*([\d,]+)\s*基金每單位淨值\s*\(新台幣\)\s*([\d.]+)/);
+  const cash=plain.match(/(?:^|\s)現金\s*\(TWD\)\s*([\d,]+)(?:\s|$)/);
+  if(!plain.includes('00405A')||!m||m[1].replaceAll('/','')!==date||!cash)throw Error('Fubon issuer date / field mismatch');
+  const assets=number(m[2]),units=number(m[3]),nav=number(m[4]),amt=number(cash[1]);
+  if(!(assets>0&&units>0&&Number.isSafeInteger(units)&&nav>0&&Math.abs(assets/units-nav)<=0.006&&amt>=0&&amt<=assets))throw Error('Fubon issuer validation failed');
+  return {code:'00405A',date,assets,units,nav,delta_units:null,cash_amount:amt,source:FUBON};
+}
+function enrichIssuer(f,i,date){
+  if(!i||i.date!==date||i.code!==f.code)return f;
+  const actualDelta=i.delta_units!==null;
+  return {...f,mis_units:f.units,mis_delta_units:f.delta_units,mis_net_flow_estimate:f.net_flow_estimate,
+    units:i.units,delta_units:actualDelta?i.delta_units:f.delta_units,
+    net_flow_estimate:actualDelta?i.delta_units*i.nav:f.net_flow_estimate,
+    premium_pct:100*(f.price/i.nav-1),final_nav:i.nav,final_assets:i.assets,
+    official_unit_change:actualDelta,issuer_source:i.source,issuer_cash_amount:i.cash_amount};
+}
+async function collectIssuer(date){
+  const file=path.join(ROOT,'data_active_etf_flow','issuer',date+'.json'),prior=fs.existsSync(file)?read(file):null;
+  const rows={...prior?.funds};
+  const jobs=Object.entries(CAPITAL_FUNDS).map(([code,[fundId]])=>[code,async()=>{
+    const r=await fetch(CAPITAL,{method:'POST',headers:{'Content-Type':'application/json','Referer':'https://www.capitalfund.com.tw/etf/product/detail/'+fundId+'/portfolio','User-Agent':'Mozilla/5.0'},body:JSON.stringify({fundId}),signal:AbortSignal.timeout(20000)});
+    if(!r.ok)throw Error('HTTP '+r.status);return issuerCapital(await r.json(),date,code);
+  }]);
+  jobs.push(['00405A',async()=>{const r=await fetch(FUBON,{signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('HTTP '+r.status);return issuerFubon(await r.text(),date);}]);
+  await Promise.all(jobs.map(async([code,fn])=>{if(rows[code])return;try{rows[code]=await fn();}catch(e){console.warn('Issuer '+code+': '+e.message);}}));
+  if(Object.keys(rows).length>Object.keys(prior?.funds||{}).length)write(file,{date,funds:rows});
+}
 function normalizePortfolio(report,date,allowed) {
   const iso=date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6);
   if(report.date!==iso||report.report_schema_version!==2||!Array.isArray(report.etf_holdings))throw Error('Portfolio report date/schema mismatch');
@@ -101,10 +143,11 @@ function validateHoldings(p,date,code) {
 }
 function holdingDetail(f,date,previous,p,q,foreign,listed) {
   const now=validateHoldings(p,date,f.code),before=validateHoldings(q,previous,f.code);
-  if(!now)return {holding_date:null,previous_holding_date:null,cash_pct:null,cash_amount:null,stocks:null};
+  if(!now)return {holding_date:null,previous_holding_date:null,cash_pct:f.issuer_cash_amount!=null&&f.final_assets>0?100*f.issuer_cash_amount/f.final_assets:null,cash_amount:f.issuer_cash_amount??null,cash_basis:f.final_assets?'issuer_final':null,stocks:null};
   const cash=p.holdings.filter(r=>r.unit==='元'&&r.symbol==='C_NTD'&&r.date===date);
-  const amount=cash.length===1?number(cash[0].quantity):null;
-  const cashPct=amount!==null&&f.indicative_assets>0?100*amount/f.indicative_assets:null;
+  const amount=f.issuer_cash_amount??(cash.length===1?number(cash[0].quantity):null);
+  const denominator=f.final_assets??f.indicative_assets;
+  const cashPct=amount!==null&&denominator>0?100*amount/denominator:null;
   const a=new Map(now.map(r=>[r.symbol,r])),b=new Map((before||[]).map(r=>[r.symbol,r]));
   const stocks=[...new Set([...a.keys(),...b.keys()])].map(code=>{
     const n=a.get(code),o=b.get(code);
@@ -114,7 +157,7 @@ function holdingDetail(f,date,previous,p,q,foreign,listed) {
       delta_shares:before?(n?.quantity??0)-(o?.quantity??0):null,
       listed:Object.hasOwn(listed,code),foreign_shares:Object.hasOwn(listed,code)&&Object.hasOwn(foreign,code)?foreign[code]:null};
   }).sort((a,b)=>(a.delta_shares??0)-(b.delta_shares??0)||a.code.localeCompare(b.code));
-  return {holding_date:date,previous_holding_date:before?previous:null,holding_source:p.source??null,stock_weight_pct:now.reduce((sum,r)=>sum+(number(r.weightPercent)??0),0),cash_pct:cashPct,cash_amount:amount,stocks};
+  return {holding_date:date,previous_holding_date:before?previous:null,holding_source:p.source??null,stock_weight_pct:now.reduce((sum,r)=>sum+(number(r.weightPercent)??0),0),cash_pct:cashPct,cash_amount:amount,cash_basis:f.final_assets?'issuer_final':'MIS_indicative',stocks};
 }
 function build(root=ROOT) {
   const dir=path.join(root,'data_active_etf_flow');
@@ -136,7 +179,8 @@ function build(root=ROOT) {
       }
       return reports[d]?.[code]??null;
     };
-    const funds=p.funds.map(f=>({...f,...holdingDetail(f,date,previous,get(f.code,date),get(f.code,previous),p.foreign,listed)}));
+    const issuerFile=path.join(dir,'issuer',date+'.json'),issuer=fs.existsSync(issuerFile)?read(issuerFile):null;
+    const funds=p.funds.map(raw=>{const f=enrichIssuer(raw,issuer?.date===date?issuer.funds?.[raw.code]:null,date);return {...f,...holdingDetail(f,date,previous,get(f.code,date),get(f.code,previous),p.foreign,listed)};});
     return {date,previous_trading_date:previous,observed_at:p.observed_at,funds};
   });
   return {schema_version:1,latest_date:data[0].date,days:data};
@@ -158,12 +202,11 @@ async function collect(){
     console.log('Archived '+date+' '+funds.length+' funds');
   }
   const allowed=funds.map(f=>f.code);
-  await collectPortfolio(date,allowed,get);
-  await collectPortfolio(prev(date),allowed,get);
+  await Promise.all([collectPortfolio(date,allowed,get),collectPortfolio(prev(date),allowed,get),collectIssuer(date)]);
 }
 if(require.main===module){
   if(process.argv[2]==='collect')collect().catch(e=>{console.error(e);process.exitCode=1;});
   else if(process.argv[2]==='build'&&process.argv[3])fs.writeFileSync(process.argv[3],JSON.stringify(build())+'\n');
   else throw Error('Usage: collect | build OUTPUT');
 }
-module.exports={normalizeMIS,normalizeT86,normalizePortfolio,holdingDetail,validateHoldings,build,number,prev};
+module.exports={normalizeMIS,normalizeT86,normalizePortfolio,issuerCapital,issuerFubon,enrichIssuer,holdingDetail,validateHoldings,build,number,prev};

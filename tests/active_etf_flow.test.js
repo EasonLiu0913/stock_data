@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {normalizeMIS,normalizeT86,normalizePortfolio,holdingDetail,validateHoldings,number,prev}=require('../scripts/active_etf_flow');
+const {normalizeMIS,normalizeT86,normalizePortfolio,issuerCapital,issuerFubon,enrichIssuer,holdingDetail,validateHoldings,number,prev}=require('../scripts/active_etf_flow');
 const date='20261223',previous='20261222';
 const archive=require('../data_active_etf_flow/20261223.json');
 const seed=require('../public/active-etf-flow-data.json');
@@ -13,3 +13,5 @@ test('missing preceding data is not zero, missing fund remains null',()=>{const 
 test('seed contains actual data and distinguishes missing',()=>{assert.equal(seed.days[0].funds.length,27);assert.equal(seed.days[0].funds.filter(f=>f.stocks).length,23);assert.equal(seed.days[0].funds.find(f=>f.code==='00406A').cash_pct,null);});
 
 test('supplemental snapshot matches exact day and actual 00981A share quantities',()=>{const a=require('../data_active_etf_flow/portfolios/20261223.json');assert.equal(Object.keys(a.portfolios).length,23);const upstream=a.portfolios['00981A'];for(const row of upstream.holdings)assert.equal(row.quantity,p.holdings.find(x=>x.symbol===row.symbol).quantity);assert.equal(a.portfolios['00408A'],undefined);assert.equal(a.portfolios['00413A'],undefined);assert.throws(()=>normalizePortfolio({date:'2026-12-22',report_schema_version:2,etf_holdings:[]},date,[]));});
+
+test('issuer PCF date is date2 and cash excludes other assets',()=>{const p={code:200,data:{pcf:{fundName:'群益台灣精選強棒主動式ETF基金',date1:'2026-12-24',date2:'2026-12-23',dollar:'TWD',nav:36975617443,totUnit:2471436000,pUnit:14.96,disUnit:9000000},assets:[{asDesc:'現金',asEname:'Cash',asMoney:'TWD 1,316,892,469.00'},{asDesc:'保證金',asEname:'Margin',asMoney:'TWD 33,240.00'}]}};const i=issuerCapital(p,date,'00982A');assert.equal(i.cash_amount,1316892469);assert.throws(()=>issuerCapital(p,'20261224','00982A'));const f=enrichIssuer(archive.funds.find(f=>f.code==='00982A'),i,date);assert.equal(f.delta_units,9000000);assert.equal(f.mis_delta_units,4500000);assert.equal(f.net_flow_estimate,134640000);assert.equal(issuerFubon('00405A 資料日期：2026/12/23 基金淨資產(新台幣) 16,407,800,051 基金在外流通單位數(單位) 2,814,745,000 基金每單位淨值(新台幣) 5.83 現金 (TWD) 3,666,366,868',date).cash_amount,3666366868);});
