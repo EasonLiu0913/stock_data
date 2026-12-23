@@ -1,0 +1,7 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {analyze}=require('../scripts/build_kd_red_backtest');
+function fixture(){const dates=[],obj={};for(let i=0;i<75;i++){const dt=new Date(Date.UTC(2026,0,2+i)),d=dt.toISOString().slice(0,10);dates.push(d.replaceAll('-',''));const c=100+i;obj[d.replaceAll('-','/')]={price:c,open:c-.5,high:c+.1,low:c-1,volume:1000};}return {dates,obj};}
+test('persistent high KD and red close produce mature, next-open returns',()=>{const {dates,obj}=fixture();const r=analyze('1234',obj,dates);assert.ok(r.results.high_red_5[0]>10);assert.equal(r.results.high_red_5[0],r.results.red_5[0]);assert.equal(r.results.high_red_5[0]-r.results.high_red_10[0],5);assert.ok(r.results.high_red_5[3]>r.results.high_red_5[4]);});
+test('missing price breaks continuity and resets KD warmup',()=>{const {dates,obj}=fixture();delete obj[Object.keys(obj)[45]];const r=analyze('1234',obj,dates);assert.ok(r.results.high_red_5[0]<20);assert.equal(r.valid,74);});
+test('full published result partitions all red candles and contains all fetched stocks',()=>{const d=require('../public/kd-red-backtest-data.json');assert.equal(d.schema_version,1);assert.equal(d.read,d.universe);for(const h of [1,3,5,10]){const all=d.totals['red_'+h],hi=d.totals['high_red_'+h],other=d.totals['red_not_high_'+h];assert.equal(all[0],hi[0]+other[0]);assert.equal(all[1],hi[1]+other[1]);assert.equal(all[2],hi[2]+other[2]);assert.ok(Math.abs(all[4]-hi[4]-other[4])<1e-7);assert.ok(hi[2]<=hi[1]);}});
