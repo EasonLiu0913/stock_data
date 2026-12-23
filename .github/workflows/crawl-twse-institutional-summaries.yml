@@ -31,6 +31,8 @@ concurrency:
 jobs:
   crawl:
     runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.collect.outputs.foreign_investors == 'true' && steps.collect.outputs.investment_trust == 'true' && steps.collect.outputs.dealers == 'true' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -188,3 +190,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/write_workflow_schedule_summary.js
+
+  refresh-dealer-dashboard:
+    name: 更新自營商主動籌碼 Dashboard
+    needs: crawl
+    if: needs.crawl.outputs.ready == 'true'
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/build-dealer-active-dashboard.yml

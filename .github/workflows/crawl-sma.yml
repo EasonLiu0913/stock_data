@@ -284,6 +284,16 @@ jobs:
     with:
       date: ${{ needs.crawl-sma.outputs.target_date }}
 
+  refresh-dealer-dashboard:
+    name: 更新自營商主動籌碼 Dashboard
+    needs: crawl-sma
+    if: needs.crawl-sma.outputs.downstream_ready == 'true'
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/build-dealer-active-dashboard.yml
+
   final-summary:
     name: 執行摘要
     needs:
