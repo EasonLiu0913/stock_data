@@ -170,10 +170,11 @@ jobs:
 
           # Refresh the RS screening snapshot in this existing Pages run only.
           # On a source/quality failure retain the last validated committed snapshot.
-          if ! node scripts/build_rs_deep_pullback.js --output _site/public/rs-deep-pullback-data.json; then
-            echo "::warning::RS selection refresh unavailable; retaining last validated snapshot."
+          if ! node scripts/build_rs_deep_pullback.js --output _site/public/rs-deep-pullback-data.json --early-output _site/public/early-rise-data.json; then
+            echo "::warning::RS/early-rise selection refresh unavailable; retaining last validated snapshots."
           fi
           test -s _site/public/rs-deep-pullback-data.json
+          test -s _site/public/early-rise-data.json
 
           while IFS= read -r dependency; do
             [ -n "$dependency" ] || continue
