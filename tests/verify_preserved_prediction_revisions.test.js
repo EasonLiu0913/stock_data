@@ -19,9 +19,9 @@ function fixture(over={}){
     }
     return over.empty?.includes(version)?'':(version==='v1'?'data_predictions/':'data_predictions_v2/')+date+'/manifest.json';
    }
-   case 'diff':return over.changedCommits?.includes(args[2])?'changed-report.json':over.diff||'';
+   case 'diff':return over.changedCommits?.includes(args[3])?args.at(-1)+'/2330.json':over.diff||'';
    case 'merge-base':if(over.notAncestor)throw Error('not ancestor');return '';
-   case 'show':if(over.missing===version)throw Error('missing receipt');return over.invalidJson?'invalid':JSON.stringify({...evidence(version),recorded_by_run:over.runId||'123:1',...(over.tamper||{})});
+   case 'show':if(args[1].endsWith('/replay-v2.json'))return JSON.stringify({replay_version:'2.0.0-experimental',prediction_date:'2026-12-09',actual_trade_date:over.replayDate||'2026-12-09'});if(over.missing===version)throw Error('missing receipt');return over.invalidJson?'invalid':JSON.stringify({...evidence(version),recorded_by_run:over.runId||'123:1',...(over.tamper||{})});
    default:throw Error('unexpected git command');
   }
  };
@@ -55,7 +55,7 @@ test('environment replacement does not invalidate unchanged original prediction 
  const f=fixture(),r=verifyPreserved(f.args);
  assert.equal(r.results[0].commit,commit);
  assert.equal(r.results[1].commit,commit);
- assert.ok(f.calls.filter(a=>a[0]==='diff').every(a=>a.length===6&&!a.join(' ').includes('data_market_environment')));
+ assert.ok(f.calls.filter(a=>a[0]==='diff').every(a=>a.length===7&&a[1]==='--no-renames'&&a[2]==='--name-only'&&!a.join(' ').includes('data_market_environment')));
 });
 test('older nonmatching revision skipped; matching committed revision used',()=>{
  const older='0'.repeat(40),f=fixture({candidates:[older,commit],changedCommits:[older]});
@@ -67,3 +67,5 @@ test('all existing revisions mismatch current prediction directory blocks refres
  assert.throws(()=>verifyPreserved(fixture({candidates:[older,commit],changedCommits:[older,commit]}).args),/No matching preserved prediction artifact/);
 });
 test('malformed receipt filename blocks refresh',()=>assert.throws(()=>verifyPreserved(fixture({candidates:['bad']}).args),/Invalid receipt path/));
+
+test('V2 replay outputs preserve the original-forecast receipt without hiding edits',()=>{const prefix='data_predictions_v2/'+date+'/';const good=fixture({empty:['v1'],diff:prefix+'replay-v2.json'});assert.equal(verifyPreserved(good.args).results[1].status,'PRESERVED');assert.throws(()=>verifyPreserved(fixture({empty:['v1'],diff:prefix+'replay-v2.json',replayDate:'2026-12-10'}).args),/Invalid replay artifact identity/);assert.throws(()=>verifyPreserved(fixture({empty:['v1'],diff:prefix+'replay-v2.json\n'+prefix+'2330.json'}).args),/No matching preserved/);});

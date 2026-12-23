@@ -25,9 +25,11 @@ test('TWSE trading-day guard accepts ordinary covered weekdays', () => {
 });
 
 test('TWSE trading-day guard fails open for uncovered calendar years', () => {
-  const status = getTradingDayStatus('20270823');
+  const status = getTradingDayStatus('20280823');
   assert.equal(status.isTradingDay, true);
   assert.equal(status.reason, 'CALENDAR_YEAR_UNCOVERED');
   assert.equal(status.calendarCovered, false);
-  assert.match(status.warning, /尚未覆蓋 2027 年/);
+  assert.match(status.warning, /尚未覆蓋 2028 年/);
 });
+
+test('TWSE 2027 calendar covers first normal trading day and settlement-only holidays',()=>{assert.equal(getTradingDayStatus('20270104').reason,'TRADING_DAY');for(const d of ['20270101','20270202','20270203']){const s=getTradingDayStatus(d);assert.equal(s.reason,'MARKET_HOLIDAY');assert.equal(s.calendarCovered,true);}});

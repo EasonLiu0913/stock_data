@@ -53,7 +53,7 @@ jobs:
           echo "date=$date" >> "$GITHUB_OUTPUT"
       - name: Verify proof contract regressions
         run: |
-          node --test tests/prediction_derived_revision_evidence.test.js tests/persist_prediction_revision.test.js tests/verify_preserved_prediction_revisions.test.js
+          node --test tests/prediction_derived_revision_evidence.test.js tests/persist_prediction_revision.test.js tests/verify_preserved_prediction_revisions.test.js tests/record_committed_prediction_revision.test.js tests/twse_trading_day.test.js
       - name: Preserve committed original and derived trees without regenerating predictions
         env:
           DATE: ${{ steps.date.outputs.date }}
