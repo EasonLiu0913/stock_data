@@ -24,6 +24,7 @@ on:
       - "scripts/apply_pages_size_budget.js"
       - "scripts/validate_pages_fubon_freshness.js"
       - "scripts/build_pocket_00981a_snapshot_index.js"
+      - "scripts/build_rs_deep_pullback.js"
       - ".github/workflows/deploy-pages.yml"
       - ".github/workflows/build-twse-market-chart.yml"
   workflow_call:
@@ -138,6 +139,10 @@ jobs:
             echo '/config/public-page-registry.json'
             echo '/scripts/'
             echo '/.github/workflows/'
+            # RS research source-only checkout; not a new public artifact dependency.
+            echo '/data_history_sma/'
+            echo '/data_twse/twse_industry_Stock.json'
+            echo '/data_twse_market_chart/market_chart.json'
             while IFS= read -r dependency; do
               [ -n "$dependency" ] || continue
               object_type=$(git cat-file -t "HEAD:$dependency" 2>/dev/null || true)
@@ -162,6 +167,13 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/prepare_pages_site.sh . _site "${TARGET_DATE:-}"
+
+          # Refresh the RS screening snapshot in this existing Pages run only.
+          # On a source/quality failure retain the last validated committed snapshot.
+          if ! node scripts/build_rs_deep_pullback.js --output _site/public/rs-deep-pullback-data.json; then
+            echo "::warning::RS selection refresh unavailable; retaining last validated snapshot."
+          fi
+          test -s _site/public/rs-deep-pullback-data.json
 
           while IFS= read -r dependency; do
             [ -n "$dependency" ] || continue
