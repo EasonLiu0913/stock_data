@@ -89,7 +89,9 @@ jobs:
             [ "$bound" = true ] || { echo 'Receipt binding timed out; no Facts built' >&2; exit 1; }
           fi
 
-          if [ "$EVENT_NAME" = "schedule" ]; then
+          # A reusable workflow inherits the calling schedule event. The parent-supplied
+          # exact closed date must win over the caller\'s cron occurrence.
+          if [ -z "$d" ] && [ "$EVENT_NAME" = "schedule" ]; then
             resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
               echo "date=" >> "$GITHUB_OUTPUT"

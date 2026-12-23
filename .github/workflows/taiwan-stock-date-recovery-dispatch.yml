@@ -47,6 +47,12 @@ jobs:
             data_fubon_broker_details
             data_fubon_brokers_trade
             data_market_news
+            data_vix
+            data_prediction_comparisons/*/comparison.json
+            data_predictions/*/replay.json
+            data_predictions/*/replay-dashboard.json
+            data_predictions/*/manifest.json
+            data_predictions_v2/*/manifest.json
             data_twse_margin_maintenance
             data_pocket
             data_wantgoo_margin
@@ -172,6 +178,7 @@ jobs:
             case "$workflow" in
               crawl-pocket-00981a.yml) gh workflow run "$workflow" --ref main -f expected_holdings_date="$TARGET" ;;
               crawl-tdcc-shareholding-snapshot.yml) gh workflow run "$workflow" --ref main ;;
+              daily-prediction-replay.yml) gh workflow run "$workflow" --ref main -f replay_date="$TARGET" ;;
               *) gh workflow run "$workflow" --ref main -f date="$TARGET" ;;
             esac
             dispatched=$((dispatched+1))
@@ -180,7 +187,38 @@ jobs:
           # Opt-in maintenance: exact closed date, separate from generic missing-source scan.
           if [[ "$EVENT_NAME" == push ]]; then
             maintenance="$(jq -r '.maintenance_batch // ""' "$request")"
-            if [[ "$maintenance" == "broker_sma" ]]; then
+            if [[ "$maintenance" == "postclose_vix_facts" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              # Explicit date only; honor existing complete data and normal duplicate/cooldown guards.
+              dispatch_missing "data_vix/$TARGET/vix.json" "crawl-vix-index.yml"
+              facts="data_daily_gain_over_5/analysis-facts/$TARGET.json"
+              if [[ ! -s "$facts" ]] || ! jq -e --arg d "$TARGET" '.target_date==$d and (.source_status|length>=6) and ([.source_status[]]|all(.=="available")) and .source_completeness.status=="complete"' "$facts" >/dev/null; then
+                inputs_ready=1
+                for input in "data_daily_gain_over_5/$TARGET.json" "data_twse_margin_balance/${TARGET}_twse_margin_balance.csv" "data_fubon_broker_details/fubon_${TARGET}_券商分點進出明細.json" "data_twse_mi_index/${TARGET}_twse_mi_index.json" "data_twse_foreign_investors/${TARGET}_twse_foreign_investors.json" "data_twse_investment_trust/${TARGET}_twse_investment_trust.json" "data_twse_dealers/${TARGET}_twse_dealers.json"; do
+                  [[ -s "$input" ]] || { inputs_ready=0; echo "WAIT_SOURCE $input" >> "$GITHUB_STEP_SUMMARY"; }
+                done
+                if (( inputs_ready == 1 )); then
+                  dispatch_missing "$facts" "analyze-daily-gainers-margin-flow-2200.yml" explicit
+                fi
+              else
+                echo "FACTS_COMPLETE $TARGET" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            elif [[ "$maintenance" == "postclose_replay" ]]; then
+              [[ "$TARGET" < "$today" ]] || exit 1
+              # Replay must use already-generated formal V1/V2 and actual same-date prices, never generate forecasts.
+              test -s "data_predictions/$TARGET/manifest.json"
+              test -s "data_predictions_v2/$TARGET/manifest.json"
+              test -s "data_fubon/fubon_${TARGET}_sma.json"
+              if [[ ! -s "data_prediction_comparisons/$TARGET/comparison.json" || ! -s "data_predictions/$TARGET/replay.json" || ! -s "data_predictions/$TARGET/replay-dashboard.json" ]]; then
+                dispatch_missing "data_prediction_comparisons/$TARGET/comparison.json" "daily-prediction-replay.yml" explicit
+              else
+                echo "REPLAY_PRESENT $TARGET" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              echo "RECOVERY_STATE date=$TARGET dispatched=$dispatched maintenance=$maintenance" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            elif [[ "$maintenance" == "broker_sma" ]]; then
               [[ "$TARGET" < "$today" ]] || exit 1
               if [[ ! -d "data_fubon_brokers_trade/$TARGET" ]]; then
                 dispatch_missing "data_fubon_brokers_trade/$TARGET/.recovery-placeholder" "crawl-fubon-brokers-trade.yml"
