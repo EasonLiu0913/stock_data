@@ -1,0 +1,15 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {normalizeMIS,normalizeT86,normalizePortfolio,holdingDetail,validateHoldings,number,prev}=require('../scripts/active_etf_flow');
+const date='20261223',previous='20261222';
+const archive=require('../data_active_etf_flow/20261223.json');
+const seed=require('../public/active-etf-flow-data.json');
+const p=require('../data_pocket/00981A_holdings_20261223.json'),q=require('../data_pocket/00981A_holdings_20261222.json');
+const listed=require('../data_twse/twse_industry_Stock.json');
+test('source parsing: null, commas, decimal integers',()=>{assert.equal(number(''),null);assert.equal(number('未結出'),null);assert.equal(number('2,500,000'),2500000);assert.equal(number('0.000000'),0);assert.equal(number(null),null)});
+test('MIS scope and exact date, net redemption estimate',()=>{const rows=archive.funds.map(f=>({a:f.code,b:f.name,c:f.units,d:f.delta_units,e:f.price,f:f.indicative_nav,h:f.prior_final_nav,i:date,j:f.source_time,k:1})); rows.push({...rows[0],a:'00999D'},{...rows[0],a:'00960A',i:'20261222'}); const x=normalizeMIS({a1:[{msgArray:rows}]},date,archive.foreign);assert.equal(x.length,27);assert.equal(x.find(f=>f.code==='00405A').net_flow_estimate,-15500000);assert.throws(()=>normalizeMIS({a1:[{msgArray:rows.slice(0,2)}]},date,archive.foreign));});
+test('exact date holdings and exited stock; no fake OTC foreign',()=>{const f=archive.funds.find(x=>x.code==='00981A');const x=holdingDetail(f,date,previous,p,q,archive.foreign,listed);const find=c=>x.stocks.find(s=>s.code===c);assert.equal(find('2345').delta_shares,-80000);assert.equal(find('2345').foreign_shares,1065494);assert.equal(find('8358').delta_shares,-354000);assert.equal(find('8358').foreign_shares,null);assert.ok(x.cash_pct>2&&x.cash_pct<3);assert.equal(prev(date),previous);});
+test('missing preceding data is not zero, missing fund remains null',()=>{const f=archive.funds.find(x=>x.code==='00981A');assert.equal(holdingDetail(f,date,previous,p,null,archive.foreign,listed).stocks[0].delta_shares,null);assert.equal(holdingDetail(f,date,previous,null,q,archive.foreign,listed).stocks,null);assert.equal(validateHoldings(p,previous,f.code),null);});
+test('seed contains actual data and distinguishes missing',()=>{assert.equal(seed.days[0].funds.length,27);assert.equal(seed.days[0].funds.filter(f=>f.stocks).length,23);assert.equal(seed.days[0].funds.find(f=>f.code==='00406A').cash_pct,null);});
+
+test('supplemental snapshot matches exact day and actual 00981A share quantities',()=>{const a=require('../data_active_etf_flow/portfolios/20261223.json');assert.equal(Object.keys(a.portfolios).length,23);const upstream=a.portfolios['00981A'];for(const row of upstream.holdings)assert.equal(row.quantity,p.holdings.find(x=>x.symbol===row.symbol).quantity);assert.equal(a.portfolios['00408A'],undefined);assert.equal(a.portfolios['00413A'],undefined);assert.throws(()=>normalizePortfolio({date:'2026-12-22',report_schema_version:2,etf_holdings:[]},date,[]));});

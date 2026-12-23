@@ -25,6 +25,7 @@ on:
       - "scripts/validate_pages_fubon_freshness.js"
       - "scripts/build_pocket_00981a_snapshot_index.js"
       - "scripts/build_rs_deep_pullback.js"
+      - "scripts/active_etf_flow.js"
       - ".github/workflows/deploy-pages.yml"
       - ".github/workflows/build-twse-market-chart.yml"
   workflow_call:
@@ -141,6 +142,9 @@ jobs:
             echo '/.github/workflows/'
             # RS research source-only checkout; not a new public artifact dependency.
             echo '/data_history_sma/'
+            echo '/data_active_etf_flow/'
+            echo '/data_pocket/'
+            echo '/config/twse_non_trading_days.json'
             echo '/data_twse/twse_industry_Stock.json'
             echo '/data_twse_market_chart/market_chart.json'
             while IFS= read -r dependency; do
@@ -175,6 +179,12 @@ jobs:
           fi
           test -s _site/public/rs-deep-pullback-data.json
           test -s _site/public/early-rise-data.json
+
+          # Build ETF dashboard from dated archives only, no additional network or commit.
+          if ! node scripts/active_etf_flow.js build _site/public/active-etf-flow-data.json; then
+            echo "::warning::Active ETF dashboard archive unavailable; retaining last validated seed."
+          fi
+          test -s _site/public/active-etf-flow-data.json
 
           while IFS= read -r dependency; do
             [ -n "$dependency" ] || continue

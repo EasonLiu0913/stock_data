@@ -1,0 +1,66 @@
+name: "[01 台股資料] Collect Active ETF Flow"
+
+on:
+  schedule:
+    - cron: '30 14 * * 1,2,3,4,5' # Taipei 22:30, after MIS end-of-day updates
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: active-etf-flow-archive
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      changed: ${{ steps.archive.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            config
+            data_active_etf_flow
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Collect daily MIS and T86 snapshot
+        run: node scripts/active_etf_flow.js collect
+      - name: Commit only new validated snapshots
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add data_active_etf_flow/
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: archive daily active ETF flow"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git fetch origin main --depth=2
+            git rebase origin/main
+            sleep 5
+          done
+          exit 1
+  publish:
+    needs: collect
+    if: needs.collect.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
