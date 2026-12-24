@@ -20,12 +20,13 @@ function count(r){const n=r.valid_count,m=r.expected_count;return n==null?'—':
 function validFile(p){return typeof p==='string'&&!p.startsWith('/')&&!p.split('/').includes('..')&&!p.includes('\\');}
 function dataLocation(r){
  const p=r.data_file?.path,sha=report?.source_commit;
- if(p&&validFile(p)&&/^[a-f0-9]{40}$/.test(sha||''))return '<a href="'+repo+'/blob/'+sha+'/'+p.split('/').map(encodeURIComponent).join('/')+'" target="_blank" rel="noopener">📄 開啟資料檔</a><br><small>'+esc(p)+'</small>'+evidence(r,p);
+ if(p&&validFile(p)&&/^[a-f0-9]{40}$/.test(sha||''))return '<a href="'+repo+'/blob/'+sha+'/'+p.split('/').map(encodeURIComponent).join('/')+'" target="_blank" rel="noopener">📄 開啟資料檔</a><br><small>'+esc(p)+'</small>'+folderLinks(r,sha)+evidence(r,p);
  if(['X-04','X-05','X-06'].includes(r.id)&&r.actual_date===r.expected_date&&r.status==='PASS'){
   const file={'X-04':'early-rise-data.json','X-05':'rs-deep-pullback-data.json','X-06':'dealer-active-dashboard-data.json'}[r.id];return '<a href="./'+file+'" target="_blank" rel="noopener">📄 網頁目前資料</a><br><small>只代表目前發布版本</small>';
  }
  return r.status==='NA'?'<small>不適用</small>':evidence(r);
 }
+function folderLinks(r,sha){const dirs=(r.evidence||[]).filter(p=>validFile(p)&&/\/20\d{6}$/.test(p));return dirs.map(p=>'<br><a href="'+repo+'/tree/'+sha+'/'+p.split('/').map(encodeURIComponent).join('/')+'" target="_blank" rel="noopener">📁 當日完整資料目錄</a>').join('');}
 function evidence(r,primary=''){let a='';if(!['X-04','X-05','X-06','X-09'].includes(r.id)&&/^[a-f0-9]{40}$/.test(report?.source_commit||''))for(const p of r.evidence||[]){if(!validFile(p)||p===primary)continue;const link=repo+'/'+(/\/20\d{6}$/.test(p)?'tree':'blob')+'/'+report.source_commit+'/'+p.split('/').map(encodeURIComponent).join('/');a+='<a href="'+link+'" target="_blank" rel="noopener">'+esc(p)+'</a>';}return a?'<details><summary>'+(primary?'其他資料／驗收證據':'已有資料／驗收證據')+'</summary>'+a+'</details>':primary?'':'<small>尚無當日資料檔</small>';}
 function production(r){
  const a=proofRecords[r.id],p=r.data_file;
