@@ -135,12 +135,17 @@ jobs:
         env:
           TARGET_DATE: ${{ steps.audit.outputs.target_trade_date }}
           HISTORY_SESSIONS: ${{ inputs.history_sessions || '0' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           [[ "$TARGET_DATE" =~ ^20[0-9]{6}$ ]]
           [[ "$HISTORY_SESSIONS" =~ ^([0-9]|10)$ ]]
           mode=$(node -e 'const d=process.argv[1],t=new Date(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6)+"T09:31:00+08:00");t.setUTCDate(t.getUTCDate()+1);process.stdout.write(Date.now()>=t.getTime()?"final":"progress")' "$TARGET_DATE")
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          # Bootstrap a bounded historical archive on the first scheduled final audit.
+          if [ "$EVENT_NAME" = schedule ] && [ "$mode" = final ] && ! compgen -G "public/data/daily-monitor/final_*.json" >/dev/null; then
+            HISTORY_SESSIONS=7
+          fi
           code=0
           node scripts/build_daily_data_monitor.js --mode "$mode" --date "$TARGET_DATE" --history-sessions "$HISTORY_SESSIONS" --out public/data/daily-monitor || code=$?
           if [ "$code" != 0 ] && [ "$code" != 2 ]; then exit "$code"; fi

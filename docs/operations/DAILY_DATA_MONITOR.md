@@ -18,4 +18,4 @@ A 在既有核心與額外主要來源工作流程的原 job 末尾加入只讀�
 
 C 擴充既有 Scheduled Workflow Outputs，沿用 1303 分鐘補償及新增名義時間 09:31 的 fallback，保留原輸出稽核。日期已到次日 09:31 才寫 final；未到期為 progress。正式驗收要求適用核心 21 項與必要額外 TWSE 行情、T86、TAIFEX 外資期貨通過，其他額外項目獨立顯示。先保存報告／Commit，再對未完成回傳失敗，保留證據；相同內容指紋不重複 commit。以既有 Pages workflow 發布報告，無需另建每個資料源的排程。
 
-手動稽核可指定 `target_date=YYYYMMDD` 與 `history_sessions=0..10`；較早日期只建立當下重驗的 progress，不宣稱當時已發布。所有 YouTube 上傳鎖及既有生產途徑不變。
+第一次定時正式總驗收會有界重驗前 7 個交易日，之後不重複初始化。手動稽核可指定 `target_date=YYYYMMDD` 與 `history_sessions=0..10`；較早日期只建立當下重驗的 progress，不宣稱當時已發布。頁面若部署報告未取得任何 Actions metadata，首次載入時自動向公開 API 查一次（不定時輪詢），失敗仍保留資料驗收狀態。所有 YouTube 上傳鎖及既有生產途徑不變。
