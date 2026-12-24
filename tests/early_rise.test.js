@@ -40,6 +40,9 @@ test('early-rise web controls keep original signals and compose liquidity, media
  update('liq','2000');update('maxPrice','100');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&s.close<=100).length+' / '+seed.stocks.length+' 檔');
  update('maxPrice','0');update('median','500');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&Number.isFinite(s.median_volume20_lots)&&s.median_volume20_lots>=500).length+' / '+seed.stocks.length+' 檔');
  assert.match(nodes.get('head').innerHTML,/20日中位數/);assert.match(nodes.get('cards').innerHTML,/20日中位數/);
+ assert.match(nodes.get('body').innerHTML,/https:\/\/fubon-ebrokerdj\.fbs\.com\.tw\/z\/zc\/zcw\/zcw1_A001\.djhtm/);assert.match(nodes.get('cards').innerHTML,/zcw1_A001\.djhtm/);
+ assert.match(vm.runInContext('stockLink({code:"6505",name:"台塑化"})',ctx),/zcw1_6505\.djhtm" target="_blank" rel="noopener noreferrer"[^>]*>6505 台塑化<\/a>/);
+ assert.doesNotMatch(vm.runInContext('stockLink({code:"6505\\\" onclick=\\\"evil",name:"<script>"})',ctx),/<a |<script>/);assert.equal(vm.runInContext('cols[0][1]({code:"6505",name:"台塑化"})',ctx),'6505 台塑化');
 });
 
 test('next-date price band respects tick sizes, strict MA5/20-day and dynamic RSI boundaries',()=>{
@@ -72,6 +75,7 @@ test('potential filters default to 2,000 lots, 100 actual price cap, <=5% and do
  nodes.get('potentialGap').value='1';vm.runInContext('renderPotential()',ctx);assert.equal(nodes.get('potentialCount').textContent,expected(1,2000,100));assert.equal(nodes.get('filtered').textContent,formal);
  nodes.get('potentialLiq').value='0';nodes.get('potentialMax').value='0';vm.runInContext('renderPotential()',ctx);assert.equal(nodes.get('potentialCount').textContent,expected(1,0,0));
  assert.match(nodes.get('potentialHead').innerHTML,/預估觸發價/);assert.match(nodes.get('potentialCards').innerHTML,/15分/);
+ const visible=p.stocks.filter(s=>s.required_rise_pct<=1+1e-8);for(const s of visible){assert.ok(nodes.get('potentialBody').innerHTML.includes('zcw1_'+s.code+'.djhtm'));assert.ok(nodes.get('potentialCards').innerHTML.includes('zcw1_'+s.code+'.djhtm'));}assert.equal(vm.runInContext('potentialCols[0][1]({code:"6505",name:"台塑化"})',ctx),'6505 台塑化');
 });
 
 test('early-rise external research permalink does not pull research archive into Pages artifact',()=>{
