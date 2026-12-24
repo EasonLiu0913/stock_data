@@ -11,3 +11,9 @@
 直接投信來源：群益 buyback API 以 date2 對齊資料基準日，驗證 NAV/單位≈單位淨值，使用 disUnit（正式單位差）及現金科目；富邦基金資產頁以同日 NAV、單位與現金欄驗證，未公告正式單位差時保留 MIS。PCF 正式申贖金額仍以單位差×當日 NAV 估算。來源失敗不阻擋 MIS 日檔，未知不補零。
 
 網頁最多載入最近 20 個揭露日以維持手機載入速度，所有日期仍在 GitHub 日檔永久累積。
+
+## 2026-12-24 00981A 持股補充（非 Pocket 快照）
+
+- `data_active_etf_flow/holdings/00981A_20261224.json` 為股票專用補充，經 MIT 授權上游報表與統一投信當日基金投資組合逐筆核對，50/50 檔股數和權重一致（逐檔公布權重加總 92.27%，官方資產配置為 92.28%，差異源自四捨五入）。
+- 資料來源：[可重現的上游報表](https://github.com/SheenArtem/TWActiveETFCrawler/blob/74c50f788a27b9cb89cb43c04d5d736e23e23061/docs/data_2026-12-24.json)、[統一投信官方基金投資組合](https://www.ezmoney.com.tw/ETF/Fund/Info?fundCode=49YTW#asset)。只保存已授權上游的標準化股票數據；未確認官方網站其他科目公開再散布許可前，不轉載原表、現金／期貨數據。
+- 持股補充採本 Dashboard 既有讀取順序，不覆寫 `data_pocket`、不製造 Pocket 成功收據、不更動 ACCESS_STOP 或舊版完整快照覆蓋率；產業及非股票科目留缺。正式資金流向日檔需獨立完成，不能因股票補充而宣稱 12/24 全部 ETF 流向已收集成功。
