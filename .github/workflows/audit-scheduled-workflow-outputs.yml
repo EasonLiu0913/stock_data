@@ -35,6 +35,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read # read-only exact producer job evidence
     outputs:
       monitor_published: ${{ steps.monitor.outputs.published }}
       monitor_status: ${{ steps.monitor.outputs.status }}
@@ -79,7 +80,7 @@ jobs:
         run: |
           set -euo pipefail
           node --check scripts/audit_scheduled_workflow_outputs.js
-          node --test tests/audit_scheduled_workflow_outputs.test.js tests/daily_data_monitor.test.js tests/write_daily_monitor_workflow_summary.test.js
+          node --test tests/audit_scheduled_workflow_outputs.test.js tests/daily_data_monitor.test.js tests/write_daily_monitor_workflow_summary.test.js tests/daily_data_provenance.test.js
 
       - name: Audit previous trading day outputs
         if: steps.schedule_gate.outputs.ready == 'true'
@@ -136,6 +137,7 @@ jobs:
           TARGET_DATE: ${{ steps.audit.outputs.target_trade_date }}
           HISTORY_SESSIONS: ${{ inputs.history_sessions || '0' }}
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           [[ "$TARGET_DATE" =~ ^20[0-9]{6}$ ]]
@@ -150,6 +152,9 @@ jobs:
           node scripts/build_daily_data_monitor.js --mode "$mode" --date "$TARGET_DATE" --history-sessions "$HISTORY_SESSIONS" --out public/data/daily-monitor || code=$?
           if [ "$code" != 0 ] && [ "$code" != 2 ]; then exit "$code"; fi
           report="public/data/daily-monitor/${mode}_${TARGET_DATE}.json"
+          # Never use a recent Run as proof. Resolve exact source commit pushes;
+          # unavailable/expired logs must not change the actual data gate.
+          node scripts/resolve_daily_data_provenance.js "$report" || echo "::warning::Producer Action evidence unavailable; date report retained."
           node - "$report" <<'NODE'
           const fs=require('node:fs'),p=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
           const required=p.rows.filter(x=>x.group!=='X'||['X-01','X-02','X-03'].includes(x.id));

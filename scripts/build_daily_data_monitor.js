@@ -139,7 +139,7 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
    case 'X-04': case 'X-05': case 'X-06': {const actual=outSite?path.join(outSite,p):local(p);if(!fs.existsSync(actual))return unavailable('尚無網頁資料');const a=JSON.parse(fs.readFileSync(actual,'utf8')),d=safeDate(a.price_date||a.trading_date||a.latest_date||a.dates?.at(-1));if(!outSite)return bad('只有 repo 種子，不能證明實際網站已部署',d,null,null,'UNVERIFIED');if(d!==date)return bad('本次 Pages 候選資料日期尚未同步或非所選日',d,null,null,'BLOCKED');return check(a.status==='ready'&&Array.isArray(a.stocks),'本次 Pages 候選資料已重算；實際上線由部署 Run 單獨確認','候選資料未 ready',d,a.stocks?.length??null,null);}
    case 'X-07': {const a=data(p);return check(same(a.date,date)&&Array.isArray(a.funds)&&a.funds.length>=20&&['00981A','00406A','00403A'].every(c=>a.funds.some(f=>f.code===c))&&Object.keys(a.foreign||{}).length>=800,'ETF 官方資金流向快照通過；持股補充可部分缺失','ETF 快照覆蓋不足',safeDate(a.date),a.funds?.length??null,null);}
    case 'X-08': {const a=data(p);return check(same(a.date,date)&&Array.isArray(a.health)&&a.health.some(x=>['ok','no_recent_items'].includes(x.status))&&Array.isArray(a.observations),'來源健康檢查通過（部分來源狀態另揭露）','題材雷達尚未有有效來源',safeDate(a.date),a.health?.filter(h=>['ok','no_recent_items'].includes(h.status)).length??null,a.health?.length??null);}
-   case 'X-09': {const r=runs['deploy-pages.yml'];return bad(r?'最近 Pages run '+(r.conclusion||r.status)+'；不以執行綠勾當作指定交易日證據':'尚未取得部署 Run',null,null,null,'UNVERIFIED');}
+   case 'X-09': {return bad('部署不是單一交易日資料；個別資料的來源與實際產出 Action 另列',null,null,null,'UNVERIFIED');}
   }
   return bad('尚未配置內容驗證',null,null,null,'UNVERIFIED');
  }
@@ -148,7 +148,13 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
   let result;if(dayStatus==='unknown')result=bad('官方交易日曆未涵蓋此年份',null,null,null,'UNVERIFIED');else if(dayStatus==='holiday'&&!allowNonTrading&&id!=='X-08'&&id!=='X-09')result=bad('TWSE 非交易日',null,null,null,'NA');else if(date>today)result=bad('尚未到目標日期',null,null,null,'NOT_DUE');else{try{result=primary(id);}catch(e){result=bad('讀取／格式驗證失敗：'+String(e.message||e).slice(0,240),null,null,null,'FAILED');}}
   if(result.status==='PASS'&&['P2-02','P2-03'].includes(id)&&results.find(x=>x.id==='P2-01')?.status!=='PASS')result={...result,status:'BLOCKED',reason:'預測報告已存在，等待 Market Environment 正式驗收'};
   const evidence=(files[id]||[]).filter(p=>exists(p)).slice(0,5);
-  results.push({id,group,label,workflow,expected_date:['P1-03','P1-04'].includes(id)?us:date,actual_date:null,valid_count:null,expected_count:null,...result,status_label:MARK[result.status]||result.status,evidence,...(rowIds?{proof_paths:(files[id]||[]).filter(p=>exists(p))}:{}),latest_run:runs[workflow]||null,next_scheduled_at:nextSchedule(workflow,root,now),retry_hint:group==='P2'?'依上游完整與既有下游排程':'依既有排程；GitHub 實際執行可能延遲'});
+  // P0-07's first path is only a status receipt; link the actual institutional data.
+  const primaryPath=id==='P0-07'?files[id][1]:files[id]?.[0];let data_file=null;
+  if(primaryPath&&exists(primaryPath)&&!['X-04','X-05','X-06','X-09'].includes(id)){
+   let blob_sha=null;try{blob_sha=execFileSync('git',['rev-parse','HEAD:'+primaryPath],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();if(!/^[a-f0-9]{40}$/.test(blob_sha))blob_sha=null;}catch{}
+   data_file={path:primaryPath,blob_sha};
+  }
+  results.push({id,group,label,workflow,expected_date:['P1-03','P1-04'].includes(id)?us:date,actual_date:null,valid_count:null,expected_count:null,...result,status_label:MARK[result.status]||result.status,evidence,data_file,...(rowIds?{proof_paths:(files[id]||[]).filter(p=>exists(p))}:{}),latest_run:runs[workflow]||null,next_scheduled_at:nextSchedule(workflow,root,now),retry_hint:group==='P2'?'依上游完整與既有下游排程':'依既有排程；GitHub 實際執行可能延遲'});
  }
  const report={schema_version:1,date,day_status:dayStatus,mode,checked_at:now.toISOString(),source_commit:sourceCommit||null,base_trade_date:base,us_expected_date:us,deadline: new Date(due).toISOString(),rows:results,counts:stats(results),status:'',note:'本次驗收為截至檢查時間的 repo 內容；歷史重驗不代表原日期當時已可取得。Run 狀態與資料驗收獨立。'};
  report.status=finalDecision(report);return report;
