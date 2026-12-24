@@ -14,4 +14,8 @@
 
 ## A、C
 
-A 擴充既有共用摘要，區分已完成、正常等待／跳過、品質部分、真正失敗；保留現有 gate。C 擴充既有 Scheduled Workflow Outputs 稽核，保存單日總驗收、明確判定結果，不建立每資料源的重複排程。所有 YouTube 上傳鎖及既有生產途徑不變。
+A 在既有核心與額外主要來源工作流程的原 job 末尾加入只讀共用摘要，不新增 job、不更改爬取條件、原 gate 或重試。目標日期從該 job 的既有 outputs／明確手動日期取得；無法確定時顯示未驗證。本機工作區未證明與 HEAD 相符時不得顯示綠燈。實際 main 驗收以 B 為準。
+
+C 擴充既有 Scheduled Workflow Outputs，沿用 1303 分鐘補償及新增名義時間 09:31 的 fallback，保留原輸出稽核。日期已到次日 09:31 才寫 final；未到期為 progress。正式驗收要求適用核心 21 項與必要額外 TWSE 行情、T86、TAIFEX 外資期貨通過，其他額外項目獨立顯示。先保存報告／Commit，再對未完成回傳失敗，保留證據；相同內容指紋不重複 commit。以既有 Pages workflow 發布報告，無需另建每個資料源的排程。
+
+手動稽核可指定 `target_date=YYYYMMDD` 與 `history_sessions=0..10`；較早日期只建立當下重驗的 progress，不宣稱當時已發布。所有 YouTube 上傳鎖及既有生產途徑不變。

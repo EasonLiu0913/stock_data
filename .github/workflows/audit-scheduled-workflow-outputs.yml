@@ -1,9 +1,10 @@
-name: "[00 稽核] Scheduled Workflow Outputs"
+name: "[00 稽核] Daily Data Acceptance / Scheduled Workflow Outputs"
 
 on:
   schedule:
     # Intended Taipei Tue-Sat 09:31 after morning upstream windows; advance 1303 minutes.
     - cron: '48 3 * * 1-5'
+    - cron: '31 1 * * 2-6' # nominal Taipei Tue-Sat 09:31 fallback
   workflow_dispatch:
     inputs:
       audit_date:
@@ -11,17 +12,32 @@ on:
         required: false
         default: ''
         type: string
+      target_date:
+        description: '直接驗收指定台股交易日 YYYYMMDD；與 audit_date 擇一'
+        required: false
+        default: ''
+        type: string
+      history_sessions:
+        description: '額外重驗前 N 個交易日（0–10，保留實際查核時間，不冒充當時紀錄）'
+        required: false
+        default: '0'
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
   group: audit-scheduled-workflow-outputs
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   audit:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      monitor_published: ${{ steps.monitor.outputs.published }}
+      monitor_status: ${{ steps.monitor.outputs.status }}
     steps:
       - name: Checkout latest main
         uses: actions/checkout@v7
@@ -43,7 +59,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = schedule ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes 1303 --json)
+            case "$EVENT_SCHEDULE" in
+              "48 3 * * 1-5") advance=1303 ;;
+              "31 1 * * 2-6") advance=0 ;;
+              *) echo "::error::Unmapped audit schedule"; exit 1 ;;
+            esac
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_calendar_date --schedule-advance-minutes "$advance" --json)
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due?0:1)' "$resolved"; then
               echo "ready=false" >> "$GITHUB_OUTPUT"
               echo "::notice::WAITING_DATA: intended maintenance window has not arrived."
@@ -58,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           node --check scripts/audit_scheduled_workflow_outputs.js
-          node --test tests/audit_scheduled_workflow_outputs.test.js
+          node --test tests/audit_scheduled_workflow_outputs.test.js tests/daily_data_monitor.test.js tests/write_daily_monitor_workflow_summary.test.js
 
       - name: Audit previous trading day outputs
         if: steps.schedule_gate.outputs.ready == 'true'
@@ -66,10 +87,15 @@ jobs:
         shell: bash
         env:
           INPUT_AUDIT_DATE: ${{ github.event_name == 'schedule' && steps.schedule_gate.outputs.date || inputs.audit_date || '' }}
+          INPUT_TARGET_DATE: ${{ inputs.target_date || '' }}
         run: |
           set -euo pipefail
           mkdir -p workflow-audit
           args=(--output workflow-audit/audit.json --no-fail)
+          if [ -n "$INPUT_TARGET_DATE" ]; then
+            [ -z "$INPUT_AUDIT_DATE" ] || { echo "Choose target_date or audit_date, not both"; exit 1; }
+            INPUT_AUDIT_DATE="$(node -e 'const d=process.argv[1],m=require("./scripts/build_daily_data_monitor"),cal=require("./config/twse_non_trading_days.json");if(!m.validDate(d)||m.calendarStatus(d,cal)!=="trading"||d>=m.dateNow(new Date()))throw Error("target_date must be an earlier TWSE trading day");const t=new Date(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6)+"T00:00:00Z");t.setUTCDate(t.getUTCDate()+1);process.stdout.write(t.toISOString().slice(0,10).replaceAll("-",""))' "$INPUT_TARGET_DATE")"
+          fi
           if [ -n "${INPUT_AUDIT_DATE:-}" ]; then
             args+=(--audit-date "$INPUT_AUDIT_DATE")
           fi
@@ -79,6 +105,7 @@ jobs:
           node - <<'NODE'
           const fs = require('node:fs');
           const report = JSON.parse(fs.readFileSync('workflow-audit/audit.json', 'utf8'));
+          if (process.env.INPUT_TARGET_DATE && report.target_trade_date !== process.env.INPUT_TARGET_DATE) throw new Error('Exact target date mismatch');
           console.log(`AUDIT_DATE=${report.audit_date}`);
           console.log(`TARGET_TRADE_DATE=${report.target_trade_date}`);
           console.log(`WORKFLOW_COUNT=${report.workflow_count}`);
@@ -101,8 +128,74 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Persist exact-date data acceptance evidence
+        id: monitor
+        if: always() && steps.schedule_gate.outputs.ready == 'true' && steps.audit.outputs.target_trade_date != ''
+        shell: bash
+        env:
+          TARGET_DATE: ${{ steps.audit.outputs.target_trade_date }}
+          HISTORY_SESSIONS: ${{ inputs.history_sessions || '0' }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_DATE" =~ ^20[0-9]{6}$ ]]
+          [[ "$HISTORY_SESSIONS" =~ ^([0-9]|10)$ ]]
+          mode=$(node -e 'const d=process.argv[1],t=new Date(d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6)+"T09:31:00+08:00");t.setUTCDate(t.getUTCDate()+1);process.stdout.write(Date.now()>=t.getTime()?"final":"progress")' "$TARGET_DATE")
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          code=0
+          node scripts/build_daily_data_monitor.js --mode "$mode" --date "$TARGET_DATE" --history-sessions "$HISTORY_SESSIONS" --out public/data/daily-monitor || code=$?
+          if [ "$code" != 0 ] && [ "$code" != 2 ]; then exit "$code"; fi
+          report="public/data/daily-monitor/${mode}_${TARGET_DATE}.json"
+          node - "$report" <<'NODE'
+          const fs=require('node:fs'),p=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
+          const required=p.rows.filter(x=>x.group!=='X'||['X-01','X-02','X-03'].includes(x.id));
+          const lines=['## 每日資料總驗收｜'+p.date,'','- 查核時間：'+p.checked_at,'- 來源 SHA：'+p.source_commit,'- 目標模式：'+p.mode,'- 核心：**'+p.counts.core.pass+' / '+p.counts.core.total+'**','- 結果：**'+p.status+'**','','| 項目 | 驗收狀態 | 實際資料日 | 原因 |','|---|---|---|---|'];
+          for(const r of required)lines.push('| '+r.label+' | '+r.status+' | '+(r.actual_date||'—')+' | '+String(r.reason).replaceAll('|','／').replaceAll('\n',' ')+' |');
+          lines.push('','[每日資料監控中心](https://easonliu0913.github.io/stock_data/public/daily-data-monitor.html?date='+p.date+')');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,lines.join('\n')+'\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,'status='+p.status+'\n');
+          NODE
+          git add -- public/data/daily-monitor/
+          if git diff --cached --quiet; then
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "Date report evidence unchanged; no duplicate commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "ops: archive data acceptance $TARGET_DATE"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git fetch origin main --depth=2
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "::error::Concurrent archive change; retain run evidence, retry safely."
+              exit 1
+            fi
+            sleep 3
+          done
+          exit 1
+
+      - name: Upload date acceptance evidence
+        if: always() && steps.monitor.outputs.mode != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: daily-data-acceptance-${{ steps.audit.outputs.target_trade_date }}-${{ github.run_id }}
+          path: public/data/daily-monitor/${{ steps.monitor.outputs.mode }}_${{ steps.audit.outputs.target_trade_date }}.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Enforce final date acceptance result
+        if: always() && steps.monitor.outputs.mode == 'final' && steps.monitor.outputs.status != 'PASS' && steps.monitor.outputs.status != 'NOT_APPLICABLE'
+        shell: bash
+        run: |
+          echo "::error::Required date-scoped data not fully accepted. See Daily Data Acceptance summary and archived report."
+          exit 1
+
       - name: Fail on missing outputs or audit registry gaps
-        if: steps.schedule_gate.outputs.ready == 'true' && steps.audit.outputs.failure_count != '0'
+        if: always() && steps.schedule_gate.outputs.ready == 'true' && steps.audit.outputs.failure_count != '' && steps.audit.outputs.failure_count != '0'
         shell: bash
         run: |
           node - <<'NODE'
@@ -118,6 +211,15 @@ jobs:
           }
           process.exit(1);
           NODE
+
+  publish-monitor:
+    needs: audit
+    if: always() && needs.audit.outputs.monitor_published == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
 
   schedule-timing-summary:
     # schedule-timing-summary:v1
