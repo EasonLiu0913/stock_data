@@ -25,6 +25,7 @@ on:
       - "scripts/validate_pages_fubon_freshness.js"
       - "scripts/build_pocket_00981a_snapshot_index.js"
       - "scripts/build_rs_deep_pullback.js"
+      - "scripts/build_daily_data_monitor.js"
       - "scripts/active_etf_flow.js"
       - ".github/workflows/deploy-pages.yml"
       - ".github/workflows/build-twse-market-chart.yml"
@@ -80,6 +81,8 @@ jobs:
           sparse-checkout: |
             /public/
             /config/public-page-registry.json
+            /config/twse_non_trading_days.json
+            /tests/daily_data_monitor.test.js
             /scripts/
             /.github/workflows/
 
@@ -101,6 +104,8 @@ jobs:
           set -euo pipefail
           bash -n scripts/prepare_pages_site.sh
           node --check scripts/scan_pages_dependencies.js
+          node --check scripts/build_daily_data_monitor.js
+          node --test tests/daily_data_monitor.test.js
           node --check scripts/trim_pages_artifact.js
           node --check scripts/apply_pages_size_budget.js
           node --check scripts/wait_pages_artifact.js
@@ -135,6 +140,8 @@ jobs:
             }
           done
 
+          monitor_anchor="$(TZ=Asia/Taipei date +%Y%m%d)"
+          echo "MONITOR_ANCHOR_DATE=$monitor_anchor" >> "$GITHUB_ENV"
           {
             echo '/public/'
             echo '/config/public-page-registry.json'
@@ -145,6 +152,9 @@ jobs:
             echo '/data_active_etf_flow/'
             echo '/data_pocket/'
             echo '/config/twse_non_trading_days.json'
+            echo '/tests/daily_data_monitor.test.js'
+            # Exact-date monitor inputs are source-only; never include whole data archives in Pages.
+            node scripts/build_daily_data_monitor.js --plan --anchor-date "$monitor_anchor" || echo '::warning::Monitor exact-date source plan could not be resolved' >&2
             echo '/data_twse/twse_industry_Stock.json'
             echo '/data_twse_market_chart/market_chart.json'
             while IFS= read -r dependency; do
@@ -185,6 +195,13 @@ jobs:
             echo "::warning::Active ETF dashboard archive unavailable; retaining last validated seed."
           fi
           test -s _site/public/active-etf-flow-data.json
+
+          # Refresh the small verification reports after the other dashboards are built.
+          # Any monitor failure leaves prior archived reports in place and does not block unrelated pages.
+          if ! node scripts/build_daily_data_monitor.js --mode progress --anchor-date "$MONITOR_ANCHOR_DATE" --site _site --out _site/public/data/daily-monitor; then
+            echo "::warning::Daily data monitor refresh failed; prior verified reports retained."
+          fi
+          test -s _site/public/data/daily-monitor/index.json
 
           while IFS= read -r dependency; do
             [ -n "$dependency" ] || continue
