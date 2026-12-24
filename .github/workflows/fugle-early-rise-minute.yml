@@ -60,3 +60,24 @@ jobs:
           print('probe outcomes:',outcomes)
           if len(outcomes)<3 or not all(outcomes[:3]):raise SystemExit('Historical permission or requested range is not validated')
           PY
+
+  backtest:
+    needs: probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    steps:
+      - name: Checkout only research source and test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/research_fugle_early_rise.py
+            tests/test_research_fugle_early_rise.py
+          persist-credentials: false
+      - name: Test complete-minute confirmation and no-lookahead fills
+        run: python3 -m unittest discover -s tests -p test_research_fugle_early_rise.py -v
+      - name: Research 30 trading days (read-only; aggregate output only)
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+        run: python3 -u scripts/research_fugle_early_rise.py --start 2026-11-09 --end 2026-12-18
