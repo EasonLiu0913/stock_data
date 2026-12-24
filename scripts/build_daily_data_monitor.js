@@ -95,7 +95,7 @@ function nextSchedule(workflow,root,now){
 function stats(rows){const counts={};for(const group of ['P0','P1','P2','X']){const set=rows.filter(x=>x.group===group);counts[group]={pass:set.filter(x=>x.status==='PASS').length,total:set.length,applicable:set.filter(x=>x.status!=='NA').length,not_due:set.filter(x=>x.status==='NOT_DUE').length};}const required=rows.filter(x=>x.group!=='X');return {...counts,core:{pass:required.filter(x=>x.status==='PASS').length,total:required.length,applicable:required.filter(x=>x.status!=='NA').length,not_due:required.filter(x=>x.status==='NOT_DUE').length}};}
 function finalDecision(report){const r=report.rows.filter(x=>x.group!=='X'&&x.status!=='NA');return r.length===0?'NOT_APPLICABLE':r.every(x=>x.status==='PASS')?'PASS':'NOT_COMPLETE';}
 function prefixDate(d){return ISO(d).replaceAll('-','/');}
-function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null,runs={},sourceCommit='',validators=null}){
+function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null,runs={},sourceCommit='',validators=null,rowIds=null,allowNonTrading=false}){
  const calendar=readCalendar(root),dayStatus=calendarStatus(date,calendar),today=dateNow(now),base=previousTrade(date,calendar);
  const lib=validators?.market||require('./market_environment_lib'),us=lib.usMarketTradingDayAtOrBefore(date);
  const files=pathsFor(date,us),results=[],cache=new Map(),due=Date.parse(ISO(addDays(date,1))+'T09:31:00+08:00'),before=now.getTime()<due;
@@ -144,10 +144,11 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
   return bad('尚未配置內容驗證',null,null,null,'UNVERIFIED');
  }
  for(const [id,group,label,workflow] of rowsDef){
-  let result;if(dayStatus==='unknown')result=bad('官方交易日曆未涵蓋此年份',null,null,null,'UNVERIFIED');else if(dayStatus==='holiday'&&id!=='X-08'&&id!=='X-09')result=bad('TWSE 非交易日',null,null,null,'NA');else if(date>today)result=bad('尚未到目標日期',null,null,null,'NOT_DUE');else{try{result=primary(id);}catch(e){result=bad('讀取／格式驗證失敗：'+String(e.message||e).slice(0,240),null,null,null,'FAILED');}}
+  if(rowIds&&!rowIds.includes(id))continue;
+  let result;if(dayStatus==='unknown')result=bad('官方交易日曆未涵蓋此年份',null,null,null,'UNVERIFIED');else if(dayStatus==='holiday'&&!allowNonTrading&&id!=='X-08'&&id!=='X-09')result=bad('TWSE 非交易日',null,null,null,'NA');else if(date>today)result=bad('尚未到目標日期',null,null,null,'NOT_DUE');else{try{result=primary(id);}catch(e){result=bad('讀取／格式驗證失敗：'+String(e.message||e).slice(0,240),null,null,null,'FAILED');}}
   if(result.status==='PASS'&&['P2-02','P2-03'].includes(id)&&results.find(x=>x.id==='P2-01')?.status!=='PASS')result={...result,status:'BLOCKED',reason:'預測報告已存在，等待 Market Environment 正式驗收'};
   const evidence=(files[id]||[]).filter(p=>exists(p)).slice(0,5);
-  results.push({id,group,label,workflow,expected_date:['P1-03','P1-04'].includes(id)?us:date,actual_date:null,valid_count:null,expected_count:null,...result,status_label:MARK[result.status]||result.status,evidence,latest_run:runs[workflow]||null,next_scheduled_at:nextSchedule(workflow,root,now),retry_hint:group==='P2'?'依上游完整與既有下游排程':'依既有排程；GitHub 實際執行可能延遲'});
+  results.push({id,group,label,workflow,expected_date:['P1-03','P1-04'].includes(id)?us:date,actual_date:null,valid_count:null,expected_count:null,...result,status_label:MARK[result.status]||result.status,evidence,...(rowIds?{proof_paths:(files[id]||[]).filter(p=>exists(p))}:{}),latest_run:runs[workflow]||null,next_scheduled_at:nextSchedule(workflow,root,now),retry_hint:group==='P2'?'依上游完整與既有下游排程':'依既有排程；GitHub 實際執行可能延遲'});
  }
  const report={schema_version:1,date,day_status:dayStatus,mode,checked_at:now.toISOString(),source_commit:sourceCommit||null,base_trade_date:base,us_expected_date:us,deadline: new Date(due).toISOString(),rows:results,counts:stats(results),status:'',note:'本次驗收為截至檢查時間的 repo 內容；歷史重驗不代表原日期當時已可取得。Run 狀態與資料驗收獨立。'};
  report.status=finalDecision(report);return report;

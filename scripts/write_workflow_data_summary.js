@@ -9,7 +9,8 @@ function getArg(argv, name) {
 }
 
 function render(result) {
-  const icon = result.complete ? '🟢' : '🔴';
+  const waiting = ['data_not_updated','partial_data','unconfirmed'].includes(result.status);
+  const icon = result.complete ? '🟢' : waiting ? '🟡' : '🔴';
   const value = (v) => v === null || v === undefined || v === '' ? '無法判定' : String(v);
   const lines = [
     `## ${icon} 資料擷取完整性`,
@@ -24,7 +25,8 @@ function render(result) {
   lines.push(`- 原因：${result.reason || '未提供'}`);
   lines.push(result.complete
     ? '- 狀態：**綠燈；已完整確認資料。**'
-    : '- 狀態：**紅燈；資料未完整確認，不視為成功。**');
+    : waiting ? '- 狀態：**黃燈；等待、部分或證據不足，不視為資料完成。**'
+    : '- 狀態：**紅燈；資料或來源異常，不視為成功。**');
   return `${lines.join('\n')}\n`;
 }
 

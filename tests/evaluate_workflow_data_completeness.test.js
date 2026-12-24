@@ -47,8 +47,11 @@ test('Fubon native completeness counts map cleanly to partial/complete', () => {
   assert.equal(complete.status, 'complete');
 });
 
-test('summary renderer is red unless complete', () => {
-  const red = render(evaluate({ expected_date: '20260828', actual_date: '20260827', crawl_outcome: 'failure' }));
+test('summary distinguishes waiting, genuine failure and verified completion', () => {
+  const waiting = render(evaluate({ expected_date: '20260828', actual_date: '20260827', crawl_outcome: 'failure' }));
+  assert.match(waiting, /🟡/);
+  assert.doesNotMatch(waiting, /🟢/);
+  const red = render(evaluate({ expected_date: '20260828', source_error:'HTTP 503', crawl_outcome: 'failure' }));
   assert.match(red, /🔴/);
   const green = render(evaluate({ expected_date: '20260828', actual_date: '20260828', crawl_outcome: 'success', validation_complete: true }));
   assert.match(green, /🟢/);

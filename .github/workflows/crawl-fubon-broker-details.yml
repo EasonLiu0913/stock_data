@@ -429,6 +429,22 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: 資料驗收摘要（不改變既有執行結果）
+        if: always()
+        shell: bash
+        env:
+          MONITOR_ROW_IDS: "P0-05"
+          MONITOR_TARGET_DATES: ${{ matrix.dates }}
+          MONITOR_JOB_STATUS: ${{ job.status }}
+          MONITOR_SKIP_REASON: ${{ '' }}
+          MONITOR_US_SOURCE: "false"
+        run: |
+          if [ -f scripts/write_daily_monitor_workflow_summary.js ]; then
+            node scripts/write_daily_monitor_workflow_summary.js || echo '## 資料驗收：未驗證（摘要工具異常）' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## 資料驗收：未驗證（未取得摘要工具）' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   crawl-single:
     needs: validate-inputs
     if: needs.validate-inputs.outputs.mode == 'single'
@@ -553,3 +569,19 @@ jobs:
           path: /tmp/fubon-single.log
           if-no-files-found: warn
           retention-days: 7
+
+      - name: 資料驗收摘要（不改變既有執行結果）
+        if: always()
+        shell: bash
+        env:
+          MONITOR_ROW_IDS: "P0-05"
+          MONITOR_TARGET_DATES: ${{ needs.validate-inputs.outputs.target_date }}
+          MONITOR_JOB_STATUS: ${{ job.status }}
+          MONITOR_SKIP_REASON: ${{ '' }}
+          MONITOR_US_SOURCE: "false"
+        run: |
+          if [ -f scripts/write_daily_monitor_workflow_summary.js ]; then
+            node scripts/write_daily_monitor_workflow_summary.js || echo '## 資料驗收：未驗證（摘要工具異常）' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## 資料驗收：未驗證（未取得摘要工具）' >> "$GITHUB_STEP_SUMMARY"
+          fi

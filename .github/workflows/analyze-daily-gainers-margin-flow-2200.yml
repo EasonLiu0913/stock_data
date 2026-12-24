@@ -267,3 +267,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/write_workflow_schedule_summary.js
+
+      - name: 資料驗收摘要（不改變既有執行結果）
+        if: always()
+        shell: bash
+        env:
+          MONITOR_ROW_IDS: "P2-05"
+          MONITOR_TARGET_DATES: ${{ steps.input.outputs.date || inputs.date || '' }}
+          MONITOR_JOB_STATUS: ${{ job.status }}
+          MONITOR_SKIP_REASON: ${{ steps.input.outputs.mode || '' }}
+          MONITOR_US_SOURCE: "false"
+        run: |
+          if [ -f scripts/write_daily_monitor_workflow_summary.js ]; then
+            node scripts/write_daily_monitor_workflow_summary.js || echo '## 資料驗收：未驗證（摘要工具異常）' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## 資料驗收：未驗證（未取得摘要工具）' >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -94,9 +94,11 @@ jobs:
           expected_date=$(node scripts/resolve_taifex_scheduled_date.js --base-date "$base_date")
           echo "TAIFEX scheduled occurrence base date: $base_date"
           echo "TAIFEX expected trading date: $expected_date"
+          echo "expected_date=$expected_date" >> "$GITHUB_OUTPUT"
           file="data_taifex_major_institutional_traders_futures_options/${expected_date}_taifex_major_institutional_traders_futures_options.csv"
           if [ -s "$file" ] && node -e 'require("./scripts/crawl_taifex_major_institutional_traders_futures_options").validateCsv(require("node:fs").readFileSync(process.argv[1],"utf8"),process.argv[2])' "$file" "$expected_date"; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "skip_reason=already_complete" >> "$GITHUB_OUTPUT"
             echo "::notice::SKIPPED_ALREADY_COMPLETE: $expected_date"
             exit 0
           fi
@@ -153,3 +155,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/write_workflow_schedule_summary.js
+
+      - name: 資料驗收摘要（不改變既有執行結果）
+        if: always()
+        shell: bash
+        env:
+          MONITOR_ROW_IDS: "P0-10"
+          MONITOR_TARGET_DATES: ${{ steps.schedule_gate.outputs.expected_date || inputs.date || '' }}
+          MONITOR_JOB_STATUS: ${{ job.status }}
+          MONITOR_SKIP_REASON: ${{ steps.schedule_gate.outputs.skip_reason || '' }}
+          MONITOR_US_SOURCE: "false"
+        run: |
+          if [ -f scripts/write_daily_monitor_workflow_summary.js ]; then
+            node scripts/write_daily_monitor_workflow_summary.js || echo '## 資料驗收：未驗證（摘要工具異常）' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## 資料驗收：未驗證（未取得摘要工具）' >> "$GITHUB_STEP_SUMMARY"
+          fi
