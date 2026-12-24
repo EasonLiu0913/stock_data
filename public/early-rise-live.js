@@ -16,9 +16,15 @@ function evaluate(payload,s,cap,target,now){
  const open=list[0][1].open,qualifies=b=>!!b&&b.close>=bounds.low-EPS&&b.close<=bounds.high+EPS&&b.close>open+EPS;
  let streak=0;for(let t=lastDone;qualifies(bars.get(t));t-=M)streak++;
  const [latestTime,latest]=list.at(-1),current=latestTime===cur,liveOK=current&&qualifies(latest);
- let state;if(streak>=15&&liveOK)state='15 分達標';else if(streak>=15&&current)state='15 分已滿，現價失效';else if(streak>=15)state='15 分已滿，等新成交';else if(!current&&latestTime<lastDone)state='無新成交／連續中斷';else if(current&&!liveOK)state='目前未達標';else state=streak?'連續確認中':'等待條件';
- return {price:latest.close,priceAt:latestTime,open,streak:Math.min(streak,15),state,ready:streak>=15&&liveOK,partial:current,checkedAt:now};
+ let state;if(streak>=15&&liveOK)state='已達成';else if(streak>=15&&current)state='15 分已滿，現價失效';else if(streak>=15)state='15 分已滿，等新成交';else if(!current&&latestTime<lastDone)state='無新成交／連續中斷';else if(current&&!liveOK)state='目前未達標';else state=streak?'連續確認中':'等待條件';
+ // Effective progress drops to zero if the newest traded price breaks a condition.
+ const ready=streak>=15&&liveOK,progress=qualifies(latest)?Math.min(streak,15):0;
+ const trigger=Math.max(bounds.low,nextTick(open));
+ const distance=trigger>bounds.high+EPS?Infinity:Math.max(0,trigger-latest.close,latest.close-bounds.high)/latest.close;
+ return {price:latest.close,priceAt:latestTime,open,streak:Math.min(streak,15),progress,distance,state,ready,partial:current,checkedAt:now};
 }
+// Ready first, then effective completed minutes, then price proximity. Missing data goes last.
+function compareProgress(a,b){const n=v=>Number.isFinite(v?.progress)?v.progress:-1,d=v=>Number.isFinite(v?.distance)?v.distance:Infinity;return Number(!!b?.ready)-Number(!!a?.ready)||n(b)-n(a)||(d(a)===d(b)?0:d(a)<d(b)?-1:1);}
 function retryAt(header,now){const v=Number(header);const t=header&&Number.isFinite(v)?now+v*1000:Date.parse(header||'');return Math.max(now+60000,Number.isFinite(t)?t:now+60000);}
 function createMonitor({getRows,getTarget,onChange,fetcher=fetch,now=()=>Date.now(),isHidden=()=>false,setTimer=setTimeout,clearTimer=clearTimeout}){
  let active=false,key='',timer=null,generation=0,abort=null,requests=[],blockedUntil=0,results=new Map(),message='盤中模式尚未開啟。';
@@ -70,5 +76,5 @@ function createMonitor({getRows,getTarget,onChange,fetcher=fetch,now=()=>Date.no
  function visibilityChanged(){if(!active)return;if(isHidden()){results.clear();message='分頁暫停，返回後重新確認。';emit();}else if(!abort){if(timer!==null)clearTimer(timer);timer=null;void poll();}}
  return {start,stop,visibilityChanged};
 }
-return {LIMIT,clock,session,band,evaluate,retryAt,createMonitor,nextTick};
+return {LIMIT,clock,session,band,evaluate,retryAt,createMonitor,nextTick,compareProgress};
 });
