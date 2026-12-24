@@ -16,13 +16,28 @@ test('early rise thresholds and exact calculated SMA are strict, volumes are ind
 test('published early-rise seed is dated, includes only qualifying stocks and equals its declared count',()=>{
  const d=require('../public/early-rise-data.json');assert.equal(d.status,'ready');assert.match(d.price_date,/^20\d{6}$/);assert.ok(d.market_date<=d.price_date&&d.flow_date<=d.price_date);
  assert.ok(d.coverage.latest_daily/d.coverage.universe>=.95);assert.equal(d.stocks.length,d.coverage.signals);assert.equal(d.coverage.rs5_cutoff_rank,Math.ceil(d.coverage.eligible_rs5*.3));
- for(const s of d.stocks){assert.ok(s.coverage60===60&&s.drawdown60<=-20&&s.return20<0&&s.rank5<=d.coverage.rs5_cutoff_rank);assert.ok(s.close>s.open&&s.close>s.signal_ma5&&s.rsi14>=30&&s.rsi14<=50);assert.equal(s.volume_group,s.volume_ratio20<=.8?'shrink':s.volume_ratio20>=1.5?'expansion':'normal');assert.ok(Math.abs(s.return5-s.changes[5].return_pct)<1e-8);}
+ for(const s of d.stocks){assert.ok(s.coverage60===60&&s.drawdown60<=-20&&s.return20<0&&s.rank5<=d.coverage.rs5_cutoff_rank);assert.ok(s.close>s.open&&s.close>s.signal_ma5&&s.rsi14>=30&&s.rsi14<=50);assert.equal(s.volume_group,s.volume_ratio20<=.8?'shrink':s.volume_ratio20>=1.5?'expansion':'normal');assert.ok(Math.abs(s.return5-s.changes[5].return_pct)<1e-8);assert.ok(Number.isFinite(s.median_volume20_lots)&&s.median_volume20_lots>0);}
 });
 
 test('daily snapshot builds RS and early rise together, filling a missing daily bar from history',()=>{
  const dates=Array.from({length:80},(_,i)=>String(20260101+i)),u={},daily={},hist={};
  // buildRS treats supplied trading dates as opaque ordered dates; fixture tests only price logic.
- for(let i=0;i<501;i++){const c='T'+String(i).padStart(3,'0');u[c]={Name:c,Industry:'test'};hist[c]={};for(let j=0;j<dates.length;j++){const d=dates[j];daily[d]??={};let v=i===0?(j<60?120-j*.65:81-(j-60)*.4):100;if(i===0&&j>=75)v=[73,74,75,76,79][j-75];const bar=[v*.99,v*1.01,v*.98,v,1000];daily[d][c]={bar,sma:{}};if(i===1&&j===50){hist[c][d]=bar;delete daily[d][c];}}}
+ for(let i=0;i<501;i++){const c='T'+String(i).padStart(3,'0');u[c]={Name:c,Industry:'test'};hist[c]={};for(let j=0;j<dates.length;j++){const d=dates[j];daily[d]??={};let v=i===0?(j<60?120-j*.65:81-(j-60)*.4):100;if(i===0&&j>=75)v=[73,74,75,76,79][j-75];const volume=i===0&&j===79?10000:i===0&&j===78?100:i===0&&j>=59&&j<79?j-58:1000;const bar=[v*.99,v*1.01,v*.98,v,volume];daily[d][c]={bar,sma:{}};if(i===1&&j===50){hist[c][d]=bar;delete daily[d][c];}}}
  const r=buildRS({dates,universe:u,daily,hist,market:{data:[]},flow:null,sourceCommit:'test',generatedAt:'fixture'});
- assert.equal(r.coverage.history_fallback_bars,1);assert.equal(r.early_rise.coverage.eligible_rs5,501);assert.deepEqual(r.early_rise.stocks.map(s=>s.code),['T000']);
+ assert.equal(r.coverage.history_fallback_bars,1);assert.equal(r.early_rise.coverage.eligible_rs5,501);assert.deepEqual(r.early_rise.stocks.map(s=>s.code),['T000']);assert.equal(r.early_rise.stocks[0].avg_volume20_lots,14.5);assert.equal(r.early_rise.stocks[0].median_volume20_lots,10.5);assert.equal(r.early_rise.stocks[0].volume_lots,10000);assert.equal(r.early_rise.rule.default_view_avg_volume20_lots,2000);
+});
+
+test('early-rise web controls keep original signals and compose liquidity, median, price and volume filters',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),html=fs.readFileSync(require('node:path').join(__dirname,'../public/early-rise.html'),'utf8');
+ assert.match(html,/<option value="2000" selected>/);const nodes=new Map(),defaults={search:'',volume:'',liq:'2000',median:'0',maxPrice:'0',sort:'dd'};
+ const document={getElementById:id=>{if(!nodes.has(id))nodes.set(id,{value:defaults[id]??'',addEventListener(){}});return nodes.get(id);}};
+ const seed=JSON.parse(JSON.stringify(require('../public/early-rise-data.json')));const liquid={code:'A001',name:'流動性佳',industry:'測試',avg_volume20_lots:2000,median_volume20_lots:500,close:100,volume_group:'normal',drawdown60:-25,rank5:1};
+ seed.stocks=[liquid,{...liquid,code:'A002',avg_volume20_lots:1999.99},{...liquid,code:'A003',close:100.01,median_volume20_lots:null},{...liquid,code:'A004',avg_volume20_lots:500,median_volume20_lots:499.99}];seed.coverage.signals=seed.stocks.length;
+ const ctx=vm.createContext({document,fetch:()=>new Promise(()=>{}),seed});vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],ctx);vm.runInContext('init(seed)',ctx);
+ const count=()=>nodes.get('filtered').textContent;const update=(id,v)=>{nodes.get(id).value=v;vm.runInContext('render()',ctx);};
+ const wanted=seed.stocks.filter(s=>s.avg_volume20_lots>=2000).length;assert.equal(count(),wanted+' / '+seed.stocks.length+' 檔');
+ update('liq','0');assert.equal(count(),seed.stocks.length+' / '+seed.stocks.length+' 檔');
+ update('liq','2000');update('maxPrice','100');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&s.close<=100).length+' / '+seed.stocks.length+' 檔');
+ update('maxPrice','0');update('median','500');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&Number.isFinite(s.median_volume20_lots)&&s.median_volume20_lots>=500).length+' / '+seed.stocks.length+' 檔');
+ assert.match(nodes.get('head').innerHTML,/20日中位數/);assert.match(nodes.get('cards').innerHTML,/20日中位數/);
 });
