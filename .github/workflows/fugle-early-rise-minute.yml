@@ -1,0 +1,62 @@
+name: '[07 研究] Fugle 早期起漲分K驗證'
+on:
+  push:
+    branches: [research/fugle-early-rise-minute]
+    paths:
+      - '.github/workflows/fugle-early-rise-minute.yml'
+      - 'scripts/research_fugle_early_rise.py'
+      - 'tests/test_research_fugle_early_rise.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fugle-early-rise-minute-research
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+    steps:
+      - name: Verify read-only historical candles permission and range
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, urllib.request, urllib.parse, urllib.error, json, collections, datetime, time
+          key = os.environ.get('FUGLE_API_KEY','')
+          if not key:
+              raise SystemExit('FUGLE_API_KEY missing')
+          probes=[('2330','2026-12-18','2026-12-18'),('1326','2026-11-26','2026-11-26'),('2330','2026-11-09','2026-12-18'),('2330','2026-03-10','2026-03-10')]
+          outcomes=[]
+          for symbol, start, end in probes:
+              query=urllib.parse.urlencode({'from':start,'to':end,'timeframe':'1','fields':'open,high,low,close,volume','sort':'asc'})
+              req=urllib.request.Request('https://api.fugle.tw/marketdata/v1.0/stock/historical/candles/'+symbol+'?'+query,headers={'X-API-KEY':key,'Accept':'application/json'})
+              try:
+                  with urllib.request.urlopen(req,timeout=60) as response:
+                      payload=json.load(response)
+              except urllib.error.HTTPError as exc:
+                  print(json.dumps({'symbol':symbol,'start':start,'end':end,'http_status':exc.code}))
+                  outcomes.append(False)
+                  if exc.code in (401,403,429): break
+                  continue
+              data=payload.get('data',[])
+              per_day=collections.Counter()
+              seen=set()
+              valid=0
+              for row in data:
+                  try:
+                      ts=datetime.datetime.fromisoformat(row['date'])
+                      if ts.utcoffset()!=datetime.timedelta(hours=8) or not (start<=ts.date().isoformat()<=end):continue
+                      if not all(isinstance(row[k],(int,float)) and row[k]>0 for k in ('open','high','low','close','volume')):continue
+                      if (ts.hour,ts.minute)<(9,0) or (ts.hour,ts.minute)>(13,33):continue
+                      if ts in seen:continue
+                      seen.add(ts); per_day[ts.date().isoformat()]+=1; valid+=1
+                  except (TypeError,ValueError,KeyError):continue
+              result={'symbol':symbol,'start':start,'end':end,'response_symbol':payload.get('symbol'),'rows':len(data),'valid_rows':valid,'trading_dates':len(per_day),'first_day':min(per_day,default=None),'last_day':max(per_day,default=None),'min_bars_per_day':min(per_day.values(),default=0),'max_bars_per_day':max(per_day.values(),default=0)}
+              print(json.dumps(result))
+              outcomes.append(valid>0 and min(per_day,default=None)==start and max(per_day,default=None)==end)
+              time.sleep(1.5)
+          print('probe outcomes:',outcomes)
+          if len(outcomes)<3 or not all(outcomes[:3]):raise SystemExit('Historical permission or requested range is not validated')
+          PY
