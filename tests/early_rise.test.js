@@ -73,3 +73,10 @@ test('potential filters default to 2,000 lots, 100 actual price cap, <=5% and do
  nodes.get('potentialLiq').value='0';nodes.get('potentialMax').value='0';vm.runInContext('renderPotential()',ctx);assert.equal(nodes.get('potentialCount').textContent,expected(1,0,0));
  assert.match(nodes.get('potentialHead').innerHTML,/預估觸發價/);assert.match(nodes.get('potentialCards').innerHTML,/15分/);
 });
+
+test('early-rise external research permalink does not pull research archive into Pages artifact',()=>{
+ const fs=require('node:fs'),path=require('node:path'),{extractCandidates}=require('../scripts/scan_pages_dependencies.js');
+ const html=fs.readFileSync(path.join(__dirname,'../public/early-rise.html'),'utf8');
+ assert.match(html,/https:\/\/github\.com\/EasonLiu0913\/stock_data\/commit\/1fdd1c5a5063d715211590440114e02e08ba85e1/);
+ assert.equal(extractCandidates(html).directories.has('data_research'),false);
+});
