@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {rankShortRS,selectEarlyRise,buildRS}=require('../scripts/build_rs_deep_pullback');
+const {rankShortRS,selectEarlyRise,buildRS,ceilTick,floorTick,rsiPrice,rsiFromState,potentialBand,followingTradeDate,nextPotential}=require('../scripts/build_rs_deep_pullback');
 test('5-day RS compares all six-bar stocks, rounds top 30% upward, includes ties',()=>{
  const rows=Array.from({length:501},(_,i)=>({code:String(i).padStart(4,'0'),return5:501-i}));
  rows[151].return5=rows[150].return5;
@@ -40,4 +40,36 @@ test('early-rise web controls keep original signals and compose liquidity, media
  update('liq','2000');update('maxPrice','100');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&s.close<=100).length+' / '+seed.stocks.length+' 檔');
  update('maxPrice','0');update('median','500');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&Number.isFinite(s.median_volume20_lots)&&s.median_volume20_lots>=500).length+' / '+seed.stocks.length+' 檔');
  assert.match(nodes.get('head').innerHTML,/20日中位數/);assert.match(nodes.get('cards').innerHTML,/20日中位數/);
+});
+
+test('next-date price band respects tick sizes, strict MA5/20-day and dynamic RSI boundaries',()=>{
+ assert.equal(ceilTick(50,true),50.1);assert.equal(floorTick(50,true),49.95);assert.equal(floorTick(100,true),99.9);assert.equal(ceilTick(9.99,true),10);
+ const f={code:'X',name:'測試',industry:'test',close:80,gain:.4,loss:.5,avg4:80,peak59:120,return20base:100,rs5base:80,avg_volume20_lots:3000,median_volume20_lots:2500,rsi14:rsiFromState({gain:.4,loss:.5})};
+ const p=potentialBand(f,0);assert.ok(p);assert.equal(p.trigger_price,80.1);assert.equal(p.price_ceiling,81.3);assert.equal(p.rsi_max_price,81.3);assert.equal(p.ma5_min_price,80.1);
+ assert.equal(potentialBand({...f,return20base:80.1},0),null);
+ for(const q of [.3,.5]){const price=rsiPrice(f.close,f.gain,f.loss,q),d=price-f.close;assert.ok(Math.abs(rsiFromState({gain:(13*f.gain+Math.max(d,0))/14,loss:(13*f.loss+Math.max(-d,0))/14})-100*q)<1e-8);}
+});
+test('watch date respects holiday and weekend, fails closed for unknown calendar year',()=>{
+ const c={years:{'2026':['20261225'],'2027':['20270101']}};
+ assert.equal(followingTradeDate('20261224',c),'20261228');assert.equal(followingTradeDate('20261231',c),'20270104');assert.equal(followingTradeDate('20261231',{years:{'2026':[]}}),null);
+ assert.equal(followingTradeDate('20261223',null),null);
+});
+test('potential seed has dated price bands, distinct confirmed names and sorted gap',()=>{
+ const d=require('../public/early-rise-data.json'),p=d.potential;
+ assert.equal(p.status,'ready');assert.equal(p.base_date,d.price_date);assert.match(p.target_date,/^20\d{6}$/);
+ assert.ok(p.eligible_rs5>=500);assert.equal(p.cutoff_rank,Math.ceil(p.eligible_rs5*.3));assert.equal(p.rule.confirmation_minutes,15);
+ const old=new Set(d.stocks.map(s=>s.code));let gap=0;
+ for(const s of p.stocks){assert.ok(!old.has(s.code));assert.ok(s.required_rise_pct>=gap&&s.required_rise_pct<=10+1e-8);assert.ok(s.trigger_price>s.close&&s.trigger_price<=s.price_ceiling);assert.ok(s.trigger_price>=s.ma5_min_price&&s.trigger_price>=s.rs5_estimated_min_price&&s.trigger_price>=s.rsi_min_price);assert.ok(s.price_ceiling<=s.rsi_max_price&&s.price_ceiling<=s.return20_max_price&&s.price_ceiling<=s.drawdown_max_price);assert.ok(Math.abs(s.required_rise_pct-(s.trigger_price/s.close-1)*100)<1e-8);assert.ok(s.avg_volume20_lots>0&&s.median_volume20_lots>0);gap=s.required_rise_pct;}
+});
+test('potential filters default to 2,000 lots, 100 actual price cap, <=5% and do not modify official signals',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),html=fs.readFileSync(require('node:path').join(__dirname,'../public/early-rise.html'),'utf8');
+ const nodes=new Map(),defaults={search:'',volume:'',liq:'2000',median:'0',maxPrice:'0',sort:'dd',potentialSearch:'',potentialGap:'5',potentialLiq:'2000',potentialMax:'100'};
+ const document={getElementById:id=>{if(!nodes.has(id))nodes.set(id,{value:defaults[id]??'',addEventListener(){}});return nodes.get(id);}};
+ const seed=require('../public/early-rise-data.json'),p=seed.potential;
+ const ctx=vm.createContext({document,seed,fetch:()=>new Promise(()=>{})});vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],ctx);vm.runInContext('init(seed)',ctx);
+ const expected=(g,liq,cap)=>p.stocks.filter(s=>s.required_rise_pct<=g+1e-8&&s.avg_volume20_lots>=liq&&s.trigger_price<=Math.min(s.price_ceiling,cap||Infinity)+1e-8).length+' / '+p.stocks.length+' 檔';
+ assert.equal(nodes.get('potentialCount').textContent,expected(5,2000,100));const formal=nodes.get('filtered').textContent;
+ nodes.get('potentialGap').value='1';vm.runInContext('renderPotential()',ctx);assert.equal(nodes.get('potentialCount').textContent,expected(1,2000,100));assert.equal(nodes.get('filtered').textContent,formal);
+ nodes.get('potentialLiq').value='0';nodes.get('potentialMax').value='0';vm.runInContext('renderPotential()',ctx);assert.equal(nodes.get('potentialCount').textContent,expected(1,0,0));
+ assert.match(nodes.get('potentialHead').innerHTML,/預估觸發價/);assert.match(nodes.get('potentialCards').innerHTML,/15分/);
 });
