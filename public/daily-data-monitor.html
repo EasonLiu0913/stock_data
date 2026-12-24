@@ -24,10 +24,12 @@ function dataLocation(r){
  if(['X-04','X-05','X-06'].includes(r.id)&&r.actual_date===r.expected_date&&r.status==='PASS'){
   const file={'X-04':'early-rise-data.json','X-05':'rs-deep-pullback-data.json','X-06':'dealer-active-dashboard-data.json'}[r.id];return '<a href="./'+file+'" target="_blank" rel="noopener">📄 網頁目前資料</a><br><small>只代表目前發布版本</small>';
  }
- return r.status==='NA'?'<small>不適用</small>':evidence(r);
+ if(r.status==='NA')return '<small>不適用</small>';
+ const label=r.status==='MISSING'?'本項資料缺失':r.status==='NOT_DUE'?'尚無當日資料檔（待發布）':'尚無已確認本項資料檔';
+ return '<small>'+label+'</small>'+evidence(r);
 }
 function folderLinks(r,sha){const dirs=(r.evidence||[]).filter(p=>validFile(p)&&/\/20\d{6}$/.test(p));return dirs.map(p=>'<br><a href="'+repo+'/tree/'+sha+'/'+p.split('/').map(encodeURIComponent).join('/')+'" target="_blank" rel="noopener">📁 當日完整資料目錄</a>').join('');}
-function evidence(r,primary=''){let a='';if(!['X-04','X-05','X-06','X-09'].includes(r.id)&&/^[a-f0-9]{40}$/.test(report?.source_commit||''))for(const p of r.evidence||[]){if(!validFile(p)||p===primary)continue;const link=repo+'/'+(/\/20\d{6}$/.test(p)?'tree':'blob')+'/'+report.source_commit+'/'+p.split('/').map(encodeURIComponent).join('/');a+='<a href="'+link+'" target="_blank" rel="noopener">'+esc(p)+'</a>';}return a?'<details><summary>'+(primary?'其他資料／驗收證據':'已有資料／驗收證據')+'</summary>'+a+'</details>':primary?'':'<small>尚無當日資料檔</small>';}
+function evidence(r,primary=''){let a='';if(!['X-04','X-05','X-06','X-09'].includes(r.id)&&/^[a-f0-9]{40}$/.test(report?.source_commit||''))for(const p of r.evidence||[]){if(!validFile(p)||p===primary)continue;const link=repo+'/'+(/\/20\d{6}$/.test(p)?'tree':'blob')+'/'+report.source_commit+'/'+p.split('/').map(encodeURIComponent).join('/');a+='<a href="'+link+'" target="_blank" rel="noopener">'+esc(p)+'</a>';}return a?'<details><summary>'+(primary?'其他資料／驗收證據':'上游依賴資料／狀態收據（非本項資料）')+'</summary>'+a+'</details>':'';}
 function production(r){
  const a=proofRecords[r.id],p=r.data_file;
  if(p&&a&&a.id===r.id&&a.path===p.path&&/^[a-f0-9]{40}$/.test(p.blob_sha||'')&&p.blob_sha===a.blob_sha&&/^[a-f0-9]{40}$/.test(a.commit||'')&&/^\d+$/.test(String(a.run_id))&&/^\d+$/.test(String(a.job_id))&&a.proof==='exact_main_push'&&a.job_conclusion==='success'){
