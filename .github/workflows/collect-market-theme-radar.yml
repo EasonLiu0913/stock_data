@@ -1,0 +1,79 @@
+name: "[03 市場環境] Collect Market Theme Radar"
+
+on:
+  schedule:
+    - cron: '40 22 * * *' # Taipei next day 06:40; actual collection time is recorded; weekends included
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: market-theme-radar-daily
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      changed: ${{ steps.archive.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            config
+            scripts
+            tests
+            data_theme_radar
+            public
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Regression tests
+        run: python3 -m unittest discover -s tests -p 'test_market_theme_radar.py'
+      - name: Collect public events and completed US market bars
+        run: python3 scripts/market_theme_radar.py
+      - name: Commit daily archive only when changed
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add data_theme_radar/daily/ public/market-theme-radar-data.json
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: archive public market theme radar"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git fetch origin main --depth=2
+            git rebase origin/main
+            sleep 5
+          done
+          exit 1
+      # schedule-timing-summary:v2
+      - name: Write schedule timing summary
+        if: always() && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
+
+  publish:
+    needs: collect
+    if: needs.collect.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml

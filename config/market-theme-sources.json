@@ -1,0 +1,385 @@
+{
+  "schema_version": 1,
+  "lookback_days": 14,
+  "publish_days": 30,
+  "max_public_events": 500,
+  "max_price_symbols": 45,
+  "sources": [
+    {
+      "id": "federal_register",
+      "name": "美國聯邦公報（產業與能源）",
+      "kind": "federal",
+      "trust": "official",
+      "url": "https://www.federalregister.gov/api/v1/documents.json?per_page=50&order=newest&conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau&conditions%5Bagencies%5D%5B%5D=energy-department",
+      "note": "BIS、能源部，公報日期未必等於首次公開時間；日期精度獨立保留。"
+    },
+    {
+      "id": "ustr",
+      "name": "美國貿易代表署 USTR",
+      "kind": "rss",
+      "trust": "official",
+      "url": "https://ustr.gov/rss.xml",
+      "note": "貿易談判、關稅與產業政策。"
+    },
+    {
+      "id": "doe",
+      "name": "美國能源部 DOE",
+      "kind": "rss",
+      "trust": "official",
+      "url": "https://www.energy.gov/rss",
+      "note": "補助、能源供應、基礎建設與關鍵礦物。"
+    },
+    {
+      "id": "fda",
+      "name": "美國 FDA",
+      "kind": "rss",
+      "trust": "official",
+      "url": "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+      "note": "藥品與器材核准、監管政策。"
+    },
+    {
+      "id": "nasa",
+      "name": "NASA 公開消息",
+      "kind": "rss",
+      "trust": "official",
+      "url": "https://www.nasa.gov/news-release/feed/",
+      "note": "航太、科技研發與產業合作；保留無交易映射事件。"
+    },
+    {
+      "id": "mp_ir",
+      "name": "MP Materials IR",
+      "kind": "rss",
+      "trust": "issuer",
+      "url": "https://investors.mpmaterials.com/rss/PressRelease.aspx",
+      "tickers": [
+        "MP"
+      ],
+      "note": "由稀土事件回溯加入。"
+    },
+    {
+      "id": "rea_ir",
+      "name": "Rare Earths Americas IR",
+      "kind": "rss",
+      "trust": "issuer",
+      "url": "https://ir.rareearthsamericas.com/news-events/press-releases/rss",
+      "tickers": [
+        "REA"
+      ],
+      "note": "12/16 勘探新聞先於 12/17 量價確認。"
+    },
+    {
+      "id": "uuuu_ir",
+      "name": "Energy Fuels IR",
+      "kind": "rss",
+      "trust": "issuer",
+      "url": "https://investors.energyfuels.com/news-releases?pagetemplate=rss",
+      "tickers": [
+        "UUUU"
+      ],
+      "note": "12/15 合作備忘錄先於 12/17 反彈。"
+    },
+    {
+      "id": "news_policy",
+      "name": "跨產業政策與監管",
+      "kind": "rss",
+      "trust": "aggregator",
+      "url": "https://news.google.com/rss/search?q=(%22export%20control%22%20OR%20%22government%20funding%22%20OR%20%22tariff%22%20OR%20%22regulatory%20approval%22%20OR%20%22industrial%20policy%22)%20when%3A3d&hl=en-US&gl=US&ceid=US:en",
+      "note": "公開標題與來源；僅供發現，不能視為已確認消息。"
+    },
+    {
+      "id": "news_supply",
+      "name": "跨產業供應鏈與投資",
+      "kind": "rss",
+      "trust": "aggregator",
+      "url": "https://news.google.com/rss/search?q=(%22supply%20shortage%22%20OR%20%22supply%20agreement%22%20OR%20%22capacity%20expansion%22%20OR%20%22offtake%20agreement%22%20OR%20%22strategic%20investment%22)%20when%3A3d&hl=en-US&gl=US&ceid=US:en",
+      "note": "公開標題與來源；僅供發現，不能視為已確認消息。"
+    },
+    {
+      "id": "news_new",
+      "name": "跨產業新技術與事件",
+      "kind": "rss",
+      "trust": "aggregator",
+      "url": "https://news.google.com/rss/search?q=(%22technology%20breakthrough%22%20OR%20%22contract%20award%22%20OR%20%22FDA%20approval%22%20OR%20%22new%20factory%22%20OR%20%22production%20disruption%22)%20when%3A3d&hl=en-US&gl=US&ceid=US:en",
+      "note": "公開標題與來源；僅供發現，不能視為已確認消息。"
+    },
+    {
+      "id": "news_zh",
+      "name": "中文政策與產業題材",
+      "kind": "rss",
+      "trust": "aggregator",
+      "url": "https://news.google.com/rss/search?q=(%E5%87%BA%E5%8F%A3%E7%AE%A1%E5%88%B6%20OR%20%E4%BE%9B%E6%87%89%E9%8F%88%20OR%20%E7%BC%BA%E8%B2%A8%20OR%20%E6%93%B4%E7%94%A2%20OR%20%E8%A3%9C%E5%8A%A9%20OR%20%E6%96%B0%E8%A8%82%E5%96%AE%20OR%20%E6%8A%80%E8%A1%93%E7%AA%81%E7%A0%B4)%20when%3A3d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant",
+      "note": "公開標題與來源；僅供發現，不能視為已確認消息。"
+    }
+  ],
+  "candidates": [
+    {
+      "id": "sec_edgar",
+      "name": "SEC EDGAR 8-K",
+      "url": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&company=&dateb=&owner=include&start=0&count=100&output=atom",
+      "reason": "公開端點實測403；須待合規存取驗證，不繞過限制。"
+    },
+    {
+      "id": "sec_submissions",
+      "name": "SEC Submissions API",
+      "url": "https://data.sec.gov/",
+      "reason": "實測403，待合規接入。"
+    },
+    {
+      "id": "congress",
+      "name": "Congress.gov 法案 API",
+      "url": "https://api.congress.gov/",
+      "reason": "需官方 API key；未配置，不假設已接入。"
+    },
+    {
+      "id": "senate",
+      "name": "參議院聽證會",
+      "url": "https://www.banking.senate.gov/hearings/",
+      "reason": "自動請求403，保留來源供查核。"
+    },
+    {
+      "id": "mofcom",
+      "name": "中國商務部",
+      "url": "https://english.mofcom.gov.cn/News/PressConference/",
+      "reason": "自動抓取連線重置，保留公開來源。"
+    },
+    {
+      "id": "treasury",
+      "name": "美國財政部",
+      "url": "https://home.treasury.gov/news/press-releases",
+      "reason": "網頁可讀，尚未驗證穩定結構化公告來源。"
+    },
+    {
+      "id": "usar_ir",
+      "name": "USA Rare Earth IR",
+      "url": "https://investors.usare.com/news-releases/rss",
+      "reason": "RSS 403，候選來源。"
+    },
+    {
+      "id": "gdelt",
+      "name": "GDELT DOC",
+      "url": "https://api.gdeltproject.org/",
+      "reason": "實測429，尊重頻率限制，待重新評估。"
+    },
+    {
+      "id": "eia",
+      "name": "美國能源資訊署 EIA",
+      "url": "https://www.eia.gov/rss/todayinenergy.xml",
+      "reason": "RSS 403，候選來源。"
+    }
+  ],
+  "themes": [
+    {
+      "id": "rare_earth",
+      "name": "稀土／關鍵礦物",
+      "keywords": [
+        "rare earth",
+        "rare-earth",
+        "critical mineral",
+        "magnet",
+        "dysprosium",
+        "terbium",
+        "稀土",
+        "關鍵礦物",
+        "稀有金屬"
+      ],
+      "tickers": [
+        "MP",
+        "USAR",
+        "UUUU",
+        "CRML",
+        "NB",
+        "METC",
+        "AREC",
+        "REA",
+        "ALOY"
+      ]
+    },
+    {
+      "id": "semiconductor",
+      "name": "半導體／AI晶片",
+      "keywords": [
+        "semiconductor",
+        "chipmaking",
+        "ai chip",
+        "memory chip",
+        "gpu",
+        "半導體",
+        "晶片",
+        "記憶體",
+        "先進封裝"
+      ],
+      "tickers": [
+        "NVDA",
+        "AMD",
+        "MU",
+        "AVGO",
+        "ASML"
+      ]
+    },
+    {
+      "id": "energy",
+      "name": "能源／電力",
+      "keywords": [
+        "electricity",
+        "power grid",
+        "refiner",
+        "oil",
+        "natural gas",
+        "energy",
+        "電力",
+        "電網",
+        "天然氣",
+        "能源",
+        "煉油"
+      ],
+      "tickers": [
+        "XOM",
+        "CVX",
+        "CEG",
+        "NEE"
+      ]
+    },
+    {
+      "id": "nuclear",
+      "name": "核能／鈾",
+      "keywords": [
+        "nuclear",
+        "uranium",
+        "reactor",
+        "核能",
+        "鈾礦",
+        "核電"
+      ],
+      "tickers": [
+        "CCJ",
+        "CEG",
+        "SMR",
+        "OKLO"
+      ]
+    },
+    {
+      "id": "biotech",
+      "name": "生醫／藥品",
+      "keywords": [
+        "fda",
+        "drug approval",
+        "clinical trial",
+        "biotech",
+        "pharmaceutical",
+        "醫藥",
+        "生技",
+        "臨床"
+      ],
+      "tickers": [
+        "LLY",
+        "MRK",
+        "AMGN",
+        "REGN"
+      ]
+    },
+    {
+      "id": "automation",
+      "name": "機器人／工業自動化",
+      "keywords": [
+        "robot",
+        "automation",
+        "manufacturing automation",
+        "機器人",
+        "自動化"
+      ],
+      "tickers": [
+        "ROK",
+        "TER",
+        "ETN"
+      ]
+    },
+    {
+      "id": "cyber",
+      "name": "資安",
+      "keywords": [
+        "cybersecurity",
+        "cyber attack",
+        "encryption",
+        "資安",
+        "網路攻擊"
+      ],
+      "tickers": [
+        "CRWD",
+        "PANW",
+        "FTNT"
+      ]
+    },
+    {
+      "id": "trade",
+      "name": "貿易／政策",
+      "keywords": [
+        "export control",
+        "tariff",
+        "trade agreement",
+        "trade truce",
+        "sanction",
+        "出口管制",
+        "關稅",
+        "貿易",
+        "制裁"
+      ],
+      "tickers": []
+    },
+    {
+      "id": "aerospace",
+      "name": "航太／衛星",
+      "keywords": [
+        "spacecraft",
+        "satellite",
+        "nasa",
+        "aerospace",
+        "航太",
+        "衛星"
+      ],
+      "tickers": []
+    },
+    {
+      "id": "finance",
+      "name": "金融／資本市場",
+      "keywords": [
+        "banking",
+        "interest rate",
+        "financial regulation",
+        "利率",
+        "銀行",
+        "金融監管"
+      ],
+      "tickers": []
+    }
+  ],
+  "case_notes": [
+    {
+      "date": "2026-12-15",
+      "topic": "稀土",
+      "title": "Energy Fuels 德國磁鐵擴產合作備忘錄",
+      "url": "https://investors.energyfuels.com/2026-12-15-Energy-Fuels-Signs-Memorandum-of-Understanding-with-German-and-Dutch-Governments-and-European-Industrial-Companies-to-Pursue-Expansion-of-Rare-Earth-Magnet-Production-in-Germany",
+      "lesson": "先收集公司 IR，再等量價確認；事後發現，不計入來源領先績效。"
+    },
+    {
+      "date": "2026-12-16",
+      "topic": "稀土",
+      "title": "REA Homer-A 勘探區擴展",
+      "url": "https://ir.rareearthsamericas.com/news-events/press-releases/detail/102/rare-earths-americas-expands-homer-a-discovery-nearly-threefold-since-september-reports-highest-grade-intercepts-and-expanding-heavy-rare-earth-zones",
+      "lesson": "公開利多隔日才出現量價確認；不能只依公告買入。"
+    },
+    {
+      "date": "2026-12-17",
+      "topic": "稀土",
+      "title": "美國出口限制聽證會",
+      "url": "https://www.banking.senate.gov/hearings/oversight-of-u-s-export-controls/",
+      "lesson": "跨公司共同題材，9/9 上漲；值得收錄聽證會來源。"
+    },
+    {
+      "date": "2026-12-23",
+      "topic": "稀土",
+      "title": "出口限制媒體報導後，貿易休戰消息反轉",
+      "url": "https://www.reuters.com/world/china/us-rare-earth-miners-rally-after-reuters-report-china-export-curbs-2026-12-23/",
+      "lesson": "新聞與正式政策區分，保留不利消息及失敗訊號。"
+    }
+  ]
+}

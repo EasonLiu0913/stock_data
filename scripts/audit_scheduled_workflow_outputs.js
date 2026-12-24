@@ -309,6 +309,19 @@ function buildRules() {
       (c) => [`data_mops_monthly_revenue/${previousMonth(c.audit_date)}/monthly_revenue.json`],
       'Scheduled runs in the first half of the month collect the previous revenue month.'),
     {
+      workflow: 'collect-market-theme-radar.yml',
+      semantic: 'calendar_date',
+      note: 'Public global news runs every calendar day independently of TWSE; audited prior Taipei calendar day to allow publication delay. Partial sources explicitly retained.',
+      check(c) {
+        const day = compact(addDays(iso(c.audit_date), -1));
+        if (day < '20261224') return {expected:[],actual:[],ok:true,missing:[]};
+        const file = 'data_theme_radar/daily/'+day+'.json';
+        const p = readJson(file);
+        const ok = p?.date===day && Array.isArray(p.health) && p.health.some(h=>h.status==='ok'||h.status==='no_recent_items') && Array.isArray(p.observations) && Array.isArray(p.outcomes);
+        return {expected:[file],actual:exists(file)?[file]:[],ok:Boolean(ok),missing:ok?[]:[file+' (validated public-source check)']};
+      },
+    },
+    {
       workflow: 'collect-active-etf-flow.yml',
       semantic: 'market_date',
       note: 'MIS/T86 exact disclosure date; portfolio supplement can be incomplete without invalidating official daily flow snapshot.',
