@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Public, append-only market intelligence research (stdlib only)."""
 from __future__ import annotations
-import argparse, concurrent.futures, datetime as dt, email.utils, hashlib, html, json, pathlib, re, statistics, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+import argparse, concurrent.futures, datetime as dt, email.utils, hashlib, html, json, pathlib, re, statistics, urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 UTC=dt.timezone.utc
@@ -43,6 +44,123 @@ def event(src,title,url,pub,publisher=None,publisher_url=None,tickers=(),status=
     explicit=set(src.get("tickers",[]))|set(tickers)
     explicit.update(re.findall(r"\b(?:NASDAQ|NYSE(?: American)?|AMEX|NYSEARCA)\s*:\s*([A-Z]{1,5})\b",title))
     return {"id":identity(title)+"-"+pub[:10],"title":title,"url":link(url),"published_at":pub,"precision":precision,"source_id":src["id"],"publisher":publisher,"publisher_url":publisher_url if publisher_url and publisher_url.startswith("https://") else None,"trust":src["trust"],"tickers":sorted(explicit),"status":status or ("報導／待查證" if src["trust"]=="aggregator" else "公開公告")}
+# Public content retention is policy-bound; no body is copied merely because a URL is public.
+CONTENT_NS="{http://purl.org/rss/1.0/modules/content/}encoded"
+GOV_HOSTS={"federal_register":{"www.federalregister.gov","www.govinfo.gov","govinfo.gov","federalregister.gov"},"ustr":{"ustr.gov","www.ustr.gov"},"doe":{"energy.gov","www.energy.gov"},"fda":{"fda.gov","www.fda.gov"},"nasa":{"nasa.gov","www.nasa.gov","science.nasa.gov"}}
+def body_allowed_url(src,url):
+    try:
+        u=urllib.parse.urlsplit(url or "")
+        return u.scheme=="https" and u.hostname in GOV_HOSTS.get(src["id"],set()) and not u.username and not u.password and u.port in (None,443) and not (src["id"]=="nasa" and "/image-article/" in u.path)
+    except ValueError:return False
+class SameGovernmentRedirect(urllib.request.HTTPRedirectHandler):
+    def __init__(self,src):self.src=src
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        if not body_allowed_url(self.src,newurl):raise ValueError("content redirect outside authorized source")
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+def read_government_body(src,url):
+    if not body_allowed_url(src,url):raise ValueError("outside authorized source")
+    req=urllib.request.Request(url,headers={"User-Agent":UA,"Accept":"text/plain,text/html,application/json"})
+    with urllib.request.build_opener(SameGovernmentRedirect(src)).open(req,timeout=12) as f:
+        raw=f.read(4_000_001)
+        if len(raw)>4_000_000:raise ValueError("body oversized")
+        return raw
+def body_text(raw):
+    # Exclude executable markup and media; preserve the supplied prose and byline.
+    raw=re.sub(r"<(script|style)\b[^>]*>.*?</\1\s*>","",str(raw or ""),flags=re.I|re.S)
+    raw=re.sub(r"</(?:p|div|li|h[1-6])\s*>|<br\s*/?>","\n",raw,flags=re.I)
+    return "\n".join(clean(line) for line in raw.splitlines() if clean(line)).strip()
+def restricted_body(text):
+    return bool(re.search(r"all rights reserved|used (?:by|with) permission|reproduced with permission|not (?:be )?(?:reproduced|republished|redistributed)|copyright\s*(?:©|\(c\)|\d{4})|版權所有|禁止(?:轉載|重製)",text,re.I))
+def content_record(src,kind,text,url):
+    if len(text.encode("utf8"))>500_000:return {"kind":"metadata_only","text":"","source_url":url,"policy":src.get("content_policy","metadata_only"),"policy_url":src.get("content_policy_url"),"status":"body_oversized"}
+    return {"kind":kind,"text":text,"source_url":url,"policy":src.get("content_policy","metadata_only"),"policy_url":src.get("content_policy_url"),"status":"saved" if text else "metadata_only"}
+def feed_content(src,item,url):
+    mode=src.get("content_policy","metadata_only")
+    if mode=="rss_intro" and publisher_host(url)=="cna.com.tw":
+        text=body_text(item.findtext("description"))
+        if text and not restricted_body(text):return content_record(src,"rss_intro",text,url)
+    elif mode=="government_release" and body_allowed_url(src,url):
+        full=body_text(item.findtext(CONTENT_NS));intro=body_text(item.findtext("description"))
+        for kind,text in (("rss_body",full),("rss_intro",intro)):
+            if text and not restricted_body(text):return content_record(src,kind,text,url)
+    return content_record(src,"metadata_only","",url)
+class ArticleMarkup(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True);self.ld=False;self.pre=False;self.json_parts=[];self.pre_parts=[];self.current=[]
+    def handle_starttag(self,tag,attrs):
+        if tag=="script" and dict(attrs).get("type","").lower()=="application/ld+json":self.ld=True;self.current=[]
+        if tag=="pre":self.pre=True;self.current=[]
+    def handle_endtag(self,tag):
+        if tag=="script" and self.ld:self.json_parts.append("".join(self.current));self.ld=False;self.current=[]
+        if tag=="pre" and self.pre:self.pre_parts.append("".join(self.current));self.pre=False;self.current=[]
+    def handle_data(self,data):
+        if self.ld or self.pre:self.current.append(data)
+class VerifiedArticleText(HTMLParser):
+    """Narrow text-only containers verified on DOE and NASA Science release pages."""
+    def __init__(self,body_class):
+        super().__init__(convert_charrefs=True);self.body_class=body_class;self.in_article=0;self.div_depth=0;self.skip=0;self.parts=[];self.found=False
+    def handle_starttag(self,tag,attrs):
+        if tag=="article":self.in_article+=1
+        if self.div_depth and tag in ("figure","script","style","noscript"):self.skip+=1
+        if tag=="div":
+            if self.div_depth:self.div_depth+=1
+            elif self.in_article and self.body_class in dict(attrs).get("class","").split():self.div_depth=1;self.found=True
+        if self.div_depth and not self.skip and tag=="br":self.parts.append("\n")
+    def handle_endtag(self,tag):
+        if self.div_depth and tag in ("figure","script","style","noscript") and self.skip:self.skip-=1
+        if self.div_depth and not self.skip and tag in ("p","li","h2","h3","h4","blockquote"):self.parts.append("\n")
+        if tag=="div" and self.div_depth:
+            self.div_depth-=1
+            if self.div_depth==0:self.parts.append("\n")
+        if tag=="article" and self.in_article:self.in_article-=1
+    def handle_data(self,data):
+        if self.div_depth and not self.skip:self.parts.append(data)
+    def text(self):
+        return "\n".join(clean(line) for line in "".join(self.parts).splitlines() if clean(line)).strip() if self.found else ""
+def find_article_body(obj):
+    if isinstance(obj,dict):
+        if isinstance(obj.get("articleBody"),str) and obj["articleBody"].strip():return obj["articleBody"]
+        for v in obj.values():
+            if result:=find_article_body(v):return result
+    if isinstance(obj,list):
+        for v in obj:
+            if result:=find_article_body(v):return result
+    return None
+def get_full_body(src,e,fetch=read_url):
+    mode=src.get("content_policy","metadata_only")
+    if mode not in ("government_document","government_release"):return e
+    url=e.pop("_document_body_url",None) if mode=="government_document" else e["url"]
+    if not body_allowed_url(src,url):
+        e["content"]["fulltext_status"]="no_authorized_body_url";return e
+    try:
+        raw=(read_government_body(src,url) if fetch is read_url else fetch(url)).decode("utf-8-sig")
+        p=ArticleMarkup();p.feed(raw)
+        if mode=="government_document":
+            text=("\n".join(p.pre_parts) if p.pre_parts else raw if not raw.lstrip().startswith("<") else "").strip()
+            # A plain Federal Register rendition must identify the archived document, not a login or error message.
+            expected=urllib.parse.urlsplit(url).path.rsplit("/",1)[-1].removesuffix(".htm")
+            if not re.search(r"Federal Register|FR Doc\.",text,re.I) or expected not in text:text=""
+        else:
+            text=""
+            for blob in p.json_parts:
+                try:
+                    if candidate:=find_article_body(json.loads(blob)):text=body_text(candidate);break
+                except (ValueError,TypeError):continue
+            if not text and src["id"] in ("doe","nasa"):
+                parser=VerifiedArticleText("field--name-field-text" if src["id"]=="doe" else "entry-content");parser.feed(raw);candidate=parser.text()
+                if len(candidate)>=100:text=candidate
+        if not text:e["content"]["fulltext_status"]="body_not_verified";return e
+        if restricted_body(text) or (mode=="government_release" and re.search(r"all rights reserved|reproduced with permission",raw,re.I)):
+            e["content"]=content_record(src,"metadata_only","",e["url"]);e["content"]["fulltext_status"]="rights_restricted";return e
+        if len(text.encode("utf8"))>500_000:e["content"]["fulltext_status"]="body_oversized";return e
+        e["content"]=content_record(src,"full_text",text,url);e["content"]["fulltext_status"]="saved"
+    except Exception as exc:
+        e["content"]["fulltext_status"]="unavailable";e["content"]["fulltext_error"]=str(exc)[:160]
+        if isinstance(exc,urllib.error.HTTPError) and exc.code in (403,429):e["content"]["fulltext_status"]="access_stop"
+    return e
+def content_public(c):
+    if not c:return None
+    return {**{k:v for k,v in c.items() if k!="text"},"preview":c.get("text",c.get("preview",""))[:400],"characters":len(c["text"]) if "text" in c else c.get("characters",0)}
 def parse_rss(src,raw):
     root=ET.fromstring(raw); items=root.findall(".//item")
     if root.tag.split("}")[-1] not in ("rss","feed","RDF"):raise ValueError("not a feed")
@@ -52,7 +170,8 @@ def parse_rss(src,raw):
         try:
             p=i.find("source")
             e=event(src,i.findtext("title"),i.findtext("link"),i.findtext("pubDate") or i.findtext("{http://purl.org/dc/elements/1.1/}date"),p.text if p is not None else None,p.attrib.get("url") if p is not None else None)
-            if e:out.append(e)
+            if e:
+                e["content"]=feed_content(src,i,e["url"]);out.append(e)
         except (ValueError,TypeError):continue
     if items and not out:raise ValueError("no parseable items")
     return out
@@ -64,7 +183,13 @@ def parse_federal(src,raw):
         try:
             names=", ".join(a.get("name","") for a in r.get("agencies",[]) if a.get("name"))
             e=event(src,r["title"],r["html_url"],r["publication_date"],names or src["name"],status=clean(r.get("type","正式公報")))
-            if e:out.append(e)
+            if e:
+                abstract=body_text(r.get("abstract")) if src.get("content_policy")=="government_document" else ""
+                e["content"]=content_record(src,"rss_intro" if abstract and not restricted_body(abstract) else "metadata_only",abstract if abstract and not restricted_body(abstract) else "",e["url"])
+                # GovInfo's HTML text rendition is derived only from the exact official PDF URL returned by the API.
+                pdf=r.get("pdf_url","")
+                if re.fullmatch(r"https://www\.govinfo\.gov/content/pkg/FR-\d{4}-\d{2}-\d{2}/pdf/\d{4}-\d+\.pdf",pdf):e["_document_body_url"]=pdf.replace("/pdf/","/html/").removesuffix(".pdf")+".htm"
+                out.append(e)
         except (KeyError,ValueError,TypeError):continue
     if rows and not out:raise ValueError("no parseable documents")
     return out
@@ -95,10 +220,12 @@ def combine(observations):
     for obs in sorted(observations,key=lambda x:(x["observed_at"],{"official":0,"issuer":1,"aggregator":2}.get(x["trust"],3),x["source_id"])):
         key=obs["id"]
         if key not in result:
-            result[key]={**obs,"first_seen_at":obs["observed_at"],"historical_discovery":historical(obs),"evidence":[],"tickers":[],"ticker_observations":{}}
+            result[key]={**{k:v for k,v in obs.items() if k!="content" and not k.startswith("_")},"first_seen_at":obs["observed_at"],"historical_discovery":historical(obs),"evidence":[],"tickers":[],"ticker_observations":{}}
         item=result[key]
         if not any(v["source_id"]==obs["source_id"] and v["url"]==obs["url"] for v in item["evidence"]):
-            item["evidence"].append({k:obs[k] for k in ("source_id","publisher","publisher_url","url","published_at","precision","trust","status","observed_at")})
+            evidence={k:obs[k] for k in ("source_id","publisher","publisher_url","url","published_at","precision","trust","status","observed_at")}
+            if obs.get("content"):evidence["content"]=content_public(obs["content"])
+            item["evidence"].append(evidence)
         for ticker in obs.get("tickers",[]):
             item["ticker_observations"].setdefault(ticker,{"observed_at":obs["observed_at"],"source_id":obs["source_id"],"historical_discovery":historical(obs)})
         item["tickers"]=sorted(item["ticker_observations"])
@@ -188,6 +315,21 @@ def run(cfg,prior,now,fetch=read_url):
         for e in rows:
             key=(e["id"],e["source_id"],e["url"])
             if key not in known:known.add(key);new.append(e)
+    # Fetch body only for newly observed official items, with bounded concurrent requests.
+    source_map={s["id"]:s for s in cfg["sources"]}
+    today=now.astimezone(TAIPEI).strftime("%Y%m%d")
+    access_stopped=set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        for start in range(0,len(new),4):
+            batch=new[start:start+4]
+            eligible=[e for e in batch if e["source_id"] not in access_stopped]
+            for e in batch:
+                if e["source_id"] in access_stopped:e["content"]["fulltext_status"]="access_stop"
+            for e in ex.map(lambda e:get_full_body(source_map[e["source_id"]],e,fetch),eligible):
+                if e.get("content",{}).get("fulltext_status")=="access_stop":access_stopped.add(e["source_id"])
+    for e in new:
+        e.pop("_document_body_url",None)
+        if "content" in e:e["content"].update({"archive_date":today,"retrieved_at":stamp(now) if fetch is not read_url else stamp(dt.datetime.now(UTC))})
     events=combine(before+new)
     for e in events.values():e["themes"]=topic_ids(e["title"],cfg)
     cutoff=now-dt.timedelta(days=cfg["publish_days"])
@@ -219,13 +361,20 @@ def run(cfg,prior,now,fetch=read_url):
                 k=ev["publisher"]; item=publishers.setdefault(k,{"name":k,"url":ev["publisher_url"],"mentions":0})
                 item["mentions"]+=1
     today=now.astimezone(TAIPEI).strftime("%Y%m%d")
-    daily={"schema_version":1,"date":today,"checked_at":stamp(now),"health":health,"observations":new,"price_date":asof,"price_coverage":{"expected":len(symbols),"valid_on_date":sum(asof in b for b in prices.values()) if asof else 0,"errors":price_errors,"stale_or_missing_date":{t:max(b,default=None) for t,b in prices.items() if asof not in b}},"groups":groups,"outcomes":fresh_outcomes}
-    payload={"schema_version":1,"checked_at":stamp(now),"price_date":asof,"price_coverage":daily["price_coverage"],"total_events":len(events),"recent_event_count":len(recent),"new_observations":len(new),"source_health":health,"sources":cfg["sources"],"candidates":cfg["candidates"],"publisher_candidates":sorted(publishers.values(),key=lambda x:(-x["mentions"],x["name"]))[:40],"themes":groups,"events":recent[:cfg["max_public_events"]],"scores":scorecard(cfg,list(events.values()),list(previous_outcomes.values())),"case_notes":cfg["case_notes"]}
+    daily={"schema_version":1,"date":today,"checked_at":stamp(now),"health":health,"observations":new,"content_counts":content_counts(new),"price_date":asof,"price_coverage":{"expected":len(symbols),"valid_on_date":sum(asof in b for b in prices.values()) if asof else 0,"errors":price_errors,"stale_or_missing_date":{t:max(b,default=None) for t,b in prices.items() if asof not in b}},"groups":groups,"outcomes":fresh_outcomes}
+    payload={"schema_version":1,"checked_at":stamp(now),"price_date":asof,"price_coverage":daily["price_coverage"],"total_events":len(events),"recent_event_count":len(recent),"new_observations":len(new),"new_content_counts":daily["content_counts"],"source_health":health,"sources":cfg["sources"],"candidates":cfg["candidates"],"publisher_candidates":sorted(publishers.values(),key=lambda x:(-x["mentions"],x["name"]))[:40],"themes":groups,"events":recent[:cfg["max_public_events"]],"scores":scorecard(cfg,list(events.values()),list(previous_outcomes.values())),"case_notes":cfg["case_notes"]}
     return daily,payload
+def content_counts(observations):
+    return {kind:sum(e.get("content",{}).get("kind","metadata_only")==kind for e in observations) for kind in ("full_text","rss_body","rss_intro","metadata_only")}
+def history_metadata(path):
+    data=json.loads(path.read_text(encoding="utf8"))
+    for e in data.get("observations",[]):
+        if e.get("content"):e["content"]=content_public(e["content"])
+    return data
 def main():
     p=argparse.ArgumentParser();p.add_argument("--emit",action="store_true",help="collect, print daily and public output without writing");args=p.parse_args()
     config=json.loads((ROOT/"config/market-theme-sources.json").read_text(encoding="utf8"))
-    archive=ROOT/"data_theme_radar/daily"; prior=[json.loads(p.read_text(encoding="utf8")) for p in sorted(archive.glob("*.json"))]
+    archive=ROOT/"data_theme_radar/daily"; prior=[history_metadata(p) for p in sorted(archive.glob("*.json"))]
     daily,payload=run(config,prior,dt.datetime.now(UTC))
     if args.emit:print(json.dumps({"daily":daily,"payload":payload},ensure_ascii=False,separators=(",",":")));return
     target=archive/(daily["date"]+".json")
@@ -235,7 +384,7 @@ def main():
         public_file=ROOT/"public/market-theme-radar-data.json"
         if not daily["observations"] and not daily["outcomes"] and old_status==new_status and old.get("price_date")==daily["price_date"] and old.get("price_coverage")==daily["price_coverage"] and old.get("groups")==daily["groups"] and public_file.exists():
             print("No new observations, price or coverage changes; retained daily checkpoint.");return
-        daily["observations"]=old.get("observations",[])+daily["observations"];daily["outcomes"]=old.get("outcomes",[])+daily["outcomes"]
+        daily["observations"]=old.get("observations",[])+daily["observations"];daily["content_counts"]=content_counts(daily["observations"]);daily["outcomes"]=old.get("outcomes",[])+daily["outcomes"]
     write_json(target,daily);write_json(ROOT/"public/market-theme-radar-data.json",payload)
     print(json.dumps({"date":daily["date"],"new_observations":len(daily["observations"]),"sources_ready":sum(x["status"]=="ok" for x in daily["health"]),"price_date":daily["price_date"]},ensure_ascii=False))
     if all(h["status"]=="unavailable" for h in daily["health"]):raise SystemExit("all sources unavailable; archive retains previous evidence")

@@ -27,6 +27,40 @@ class RadarTest(unittest.TestCase):
         self.assertEqual(health["recent_count"],2);self.assertTrue(health["possibly_capped"])
         self.assertEqual(r.publisher_host("https://www.cna.com.tw/news"),"cna.com.tw");self.assertEqual(r.publisher_host("https://[invalid"),"")
         self.assertTrue(all(x["publisher"]=="中央通訊社" and x["publisher_url"]=="https://www.cna.com.tw/" and x["trust"]=="aggregator" and "description" not in x for x in obs))
+    def test_content_retention_rights_types_and_public_preview(self):
+        src={**self.src,"id":"cna_finance","name":"中央通訊社","content_policy":"rss_intro","content_policy_url":"https://www.cna.com.tw/about/rss.aspx"}
+        raw=b'<rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Example</title><link>https://example.com/one</link><pubDate>Thu, 24 Dec 2026 11:00:00 +0800</pubDate><description>Original attribution and intro</description><content:encoded>Restricted whole article</content:encoded></item></channel></rss>'
+        h,obs=r.collect_source(src,self.now,lambda _:raw.replace(b"https://example.com/one",b"https://www.cna.com.tw/news/one"))
+        c=obs[0]["content"];self.assertEqual(c["kind"],"rss_intro");self.assertEqual(c["text"],"Original attribution and intro")
+        event=r.combine(obs)[obs[0]["id"]]
+        self.assertNotIn("content",event);self.assertNotIn("text",event["evidence"][0]["content"]);self.assertEqual(event["evidence"][0]["content"]["preview"],c["text"])
+        self.assertEqual(r.content_public(r.content_public(c)),r.content_public(c))
+        m=r.parse_rss({**src,"content_policy":"metadata_only"},raw)[0]["content"];self.assertEqual(m["kind"],"metadata_only");self.assertEqual(m["text"],"")
+        gov={**self.src,"id":"fda","content_policy":"government_release","url":"https://www.fda.gov/rss"}
+        e=r.parse_rss(gov,raw.replace(b"https://example.com/one",b"https://www.fda.gov/news/one"))[0]
+        self.assertEqual(e["content"]["kind"],"rss_body")
+        got=r.get_full_body(gov,e,lambda _:b'<html><script type="application/ld+json">{"articleBody":"Complete official government announcement."}</script></html>')
+        self.assertEqual(got["content"]["kind"],"full_text");self.assertEqual(got["content"]["text"],"Complete official government announcement.")
+        other=r.parse_rss(gov,raw)[0];self.assertEqual(other["content"]["kind"],"metadata_only");self.assertEqual(r.get_full_body(gov,other,lambda _:self.fail("out of scope"))["content"]["fulltext_status"],"no_authorized_body_url")
+        restricted=r.get_full_body(gov,got,lambda _:b'<script type="application/ld+json">{"articleBody":"Private publisher. All rights reserved."}</script>')
+        self.assertEqual(restricted["content"]["fulltext_status"],"rights_restricted");self.assertEqual(restricted["content"]["text"],"")
+    def test_verified_official_article_text_container(self):
+        src={**self.src,"id":"doe","content_policy":"government_release"}
+        html='<article><div class="field--name-field-text"><p>'+('Original government text. '*6)+'</p><figure>Third-party photo caption</figure><p>Final official paragraph.</p></div><div>Excluded sidebar</div></article>'
+        e={"url":"https://www.energy.gov/articles/example","content":r.content_record(src,"metadata_only","","https://www.energy.gov/articles/example")}
+        res=r.get_full_body(src,e,lambda _:html.encode())
+        self.assertEqual(res["content"]["kind"],"full_text");self.assertIn("Final official paragraph.",res["content"]["text"]);self.assertNotIn("Third-party photo caption",res["content"]["text"]);self.assertNotIn("Excluded sidebar",res["content"]["text"])
+        self.assertFalse(r.body_allowed_url({"id":"nasa"},"https://science.nasa.gov/image-article/example/"))
+    def test_federal_body_uses_exact_government_document(self):
+        src={**self.src,"id":"federal_register","kind":"federal","content_policy":"government_document"}
+        raw=json.dumps({"results":[{"title":"Example","html_url":"https://www.federalregister.gov/documents/example","pdf_url":"https://www.govinfo.gov/content/pkg/FR-2026-12-23/pdf/2026-12345.pdf","publication_date":"2026-12-23","abstract":"Official abstract","type":"Notice"}]}).encode()
+        e=r.parse_federal(src,raw)[0]
+        self.assertEqual(e["content"]["text"],"Official abstract")
+        url=e["_document_body_url"]
+        self.assertEqual(url,"https://www.govinfo.gov/content/pkg/FR-2026-12-23/html/2026-12345.htm")
+        result=r.get_full_body(src,e,lambda u:b'<html><pre>Federal Register Volume 91. Official text. FR Doc. 2026-12345</pre></html>')
+        self.assertEqual(result["content"]["kind"],"full_text");self.assertEqual(result["content"]["source_url"],url)
+        self.assertNotIn("_document_body_url",result)
     def test_stale_and_invalid_source(self):
         health,obs=r.collect_source(self.src,self.now,lambda _:b"<html>login</html>")
         self.assertEqual(health["status"],"unavailable");self.assertEqual(obs,[])
