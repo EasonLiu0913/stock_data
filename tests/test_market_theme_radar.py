@@ -61,6 +61,26 @@ class RadarTest(unittest.TestCase):
         result=r.get_full_body(src,e,lambda u:b'<html><pre>Federal Register Volume 91. Official text. FR Doc. 2026-12345</pre></html>')
         self.assertEqual(result["content"]["kind"],"full_text");self.assertEqual(result["content"]["source_url"],url)
         self.assertNotIn("_document_body_url",result)
+    def test_market_tags_independent_and_no_unknown_tag(self):
+        cfg=json.loads((pathlib.Path(__file__).resolve().parents[1]/"config/market-theme-sources.json").read_text())
+        for title,tickers,want in [
+            ("台積電與輝達合作",[],["tw","us"]),
+            ("NVIDIA suppliers in Taiwan supply chain",[],["tw","us"]),
+            ("台股：台塑化營運消息",[],["tw"]),
+            ("美國AI晶片出口管制再升級！法人示警台廠",[],["tw","us"]),
+            ("Trump imposes tariffs on coal",[],["us"]),
+            ("Microsoft announces new product",[],["us"]),
+            ("FDA approves new policy",[],[]),
+            ("中央社英文新聞",[],[]),
+            ("Unrelated discussion",["MP"],["us"]),
+            ("Issuer notice",["TSM"],["tw","us"]),
+            ("TWSE:2330 announcement",[],["tw"]),
+            ("NASDAQX is a generic token",[],[])
+        ]:
+            self.assertEqual(r.market_tags({"title":title,"tickers":tickers},cfg),want,title)
+        e={"title":"供應鏈公告","tickers":[],"evidence":[{"content":{"preview":"涉及台灣供應鏈及 Nvidia"}}]}
+        self.assertEqual(r.market_tags(e,cfg),["tw","us"])
+        self.assertEqual(r.tag_market_counts([{"market_tags":["tw","us"]},{"market_tags":["tw"]},{"market_tags":[]}]),{"tw":2,"us":1,"both":1})
     def test_stale_and_invalid_source(self):
         health,obs=r.collect_source(self.src,self.now,lambda _:b"<html>login</html>")
         self.assertEqual(health["status"],"unavailable");self.assertEqual(obs,[])

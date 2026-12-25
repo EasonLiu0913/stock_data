@@ -230,6 +230,28 @@ def combine(observations):
             item["ticker_observations"].setdefault(ticker,{"observed_at":obs["observed_at"],"source_id":obs["source_id"],"historical_discovery":historical(obs)})
         item["tickers"]=sorted(item["ticker_observations"])
     return result
+def market_term_match(text,term):
+    # Latin aliases match whole tokens; CJK terms can appear without spaces.
+    if term.isascii():
+        return bool(re.search(r"(?<![A-Za-z0-9])"+re.escape(term)+r"(?![A-Za-z0-9])",text,re.I))
+    return term.casefold() in text.casefold()
+def market_tags(event,cfg):
+    """Independent multi-label research tags; no evidence means no tag."""
+    rules=cfg.get("market_tags",{})
+    parts=[event.get("title","")]
+    parts.extend(v.get("content",{}).get("preview","") for v in event.get("evidence",[]) if v.get("content"))
+    text=" ".join(parts)
+    tickers=set(event.get("tickers",[]))
+    tags=set()
+    if tickers:tags.add("us") # existing ticker mappings are explicitly US exchange/issuer-based
+    if tickers.intersection(rules.get("dual_us_tickers",[])) or any(market_term_match(text,x) for x in rules.get("dual_terms",[])):tags.update(("tw","us"))
+    for market in ("tw","us"):
+        if any(market_term_match(text,x) for x in rules.get(market,{}).get("terms",[])):tags.add(market)
+    if re.search(r"(?:美國(?:國會|會)?|川普|特朗普|美中|美晶片).{0,24}(?:晶片|芯片|半導體|出口|關稅|貿易).{0,16}(?:管制|禁令|限制|封鎖|法案|關稅|休戰|休兵)",text,re.I) or re.search(r"\b(?:U\.S\.|US|United States|Trump)\b.{0,45}\b(?:tariffs?|export controls?|chip restrictions?|sanctions?)\b",text,re.I):tags.add("us")
+    if re.search(r"\b(?:TWSE|TPE)\s*:\s*\d{4}(?:[A-Z])?\b",text,re.I) or re.search(r"(?<!\d)\d{4}\.TW(?:O)?\b",text,re.I):tags.add("tw")
+    return [market for market in ("tw","us") if market in tags]
+def tag_market_counts(events):
+    return {"tw":sum("tw" in e.get("market_tags",[]) for e in events),"us":sum("us" in e.get("market_tags",[]) for e in events),"both":sum(set(e.get("market_tags",[]))=={"tw","us"} for e in events)}
 def topic_ids(title,cfg):
     low=title.casefold()
     return [x["id"] for x in cfg["themes"] if any(k.casefold() in low for k in x["keywords"])] or ["unclassified"]
@@ -331,7 +353,8 @@ def run(cfg,prior,now,fetch=read_url):
         e.pop("_document_body_url",None)
         if "content" in e:e["content"].update({"archive_date":today,"retrieved_at":stamp(now) if fetch is not read_url else stamp(dt.datetime.now(UTC))})
     events=combine(before+new)
-    for e in events.values():e["themes"]=topic_ids(e["title"],cfg)
+    for e in events.values():
+        e["themes"]=topic_ids(e["title"],cfg);e["market_tags"]=market_tags(e,cfg)
     cutoff=now-dt.timedelta(days=cfg["publish_days"])
     recent=sorted([e for e in events.values() if when(e["first_seen_at"])>=cutoff],key=lambda e:(e["published_at"],e["first_seen_at"]),reverse=True)
     fixed=list(dict.fromkeys(["SPY"]+[t for x in cfg["themes"] for t in x["tickers"]]))
@@ -362,7 +385,7 @@ def run(cfg,prior,now,fetch=read_url):
                 item["mentions"]+=1
     today=now.astimezone(TAIPEI).strftime("%Y%m%d")
     daily={"schema_version":1,"date":today,"checked_at":stamp(now),"health":health,"observations":new,"content_counts":content_counts(new),"price_date":asof,"price_coverage":{"expected":len(symbols),"valid_on_date":sum(asof in b for b in prices.values()) if asof else 0,"errors":price_errors,"stale_or_missing_date":{t:max(b,default=None) for t,b in prices.items() if asof not in b}},"groups":groups,"outcomes":fresh_outcomes}
-    payload={"schema_version":1,"checked_at":stamp(now),"price_date":asof,"price_coverage":daily["price_coverage"],"total_events":len(events),"recent_event_count":len(recent),"new_observations":len(new),"new_content_counts":daily["content_counts"],"source_health":health,"sources":cfg["sources"],"candidates":cfg["candidates"],"publisher_candidates":sorted(publishers.values(),key=lambda x:(-x["mentions"],x["name"]))[:40],"themes":groups,"events":recent[:cfg["max_public_events"]],"scores":scorecard(cfg,list(events.values()),list(previous_outcomes.values())),"case_notes":cfg["case_notes"]}
+    payload={"schema_version":1,"checked_at":stamp(now),"price_date":asof,"price_coverage":daily["price_coverage"],"total_events":len(events),"recent_event_count":len(recent),"new_observations":len(new),"new_content_counts":daily["content_counts"],"source_health":health,"sources":cfg["sources"],"candidates":cfg["candidates"],"publisher_candidates":sorted(publishers.values(),key=lambda x:(-x["mentions"],x["name"]))[:40],"themes":groups,"events":recent[:cfg["max_public_events"]],"market_counts":tag_market_counts(recent[:cfg["max_public_events"]]),"scores":scorecard(cfg,list(events.values()),list(previous_outcomes.values())),"case_notes":cfg["case_notes"]}
     return daily,payload
 def content_counts(observations):
     return {kind:sum(e.get("content",{}).get("kind","metadata_only")==kind for e in observations) for kind in ("full_text","rss_body","rss_intro","metadata_only")}
