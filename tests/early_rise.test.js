@@ -60,7 +60,7 @@ test('watch date respects holiday and weekend, fails closed for unknown calendar
 test('potential seed has dated price bands, distinct confirmed names and sorted gap',()=>{
  const d=require('../public/early-rise-data.json'),p=d.potential;
  assert.equal(p.status,'ready');assert.equal(p.base_date,d.price_date);assert.match(p.target_date,/^20\d{6}$/);
- assert.ok(p.eligible_rs5>=500);assert.equal(p.cutoff_rank,Math.ceil(p.eligible_rs5*.3));assert.equal(p.rule.confirmation_minutes,15);
+ assert.ok(p.eligible_rs5>=500);assert.equal(p.cutoff_rank,Math.ceil(p.eligible_rs5*.3));assert.equal(p.rule.confirmation_minutes,15);assert.equal(p.rule.intraday_rs_required,false);assert.equal(p.rule.min_intraday_rs_coverage_pct,undefined);assert.match(p.rule.forecast,/after-close candidate estimate, not intraday confirmation/);
  const old=new Set(d.stocks.map(s=>s.code));let gap=0;
  for(const s of p.stocks){assert.ok(!old.has(s.code));assert.ok(s.required_rise_pct>=gap&&s.required_rise_pct<=10+1e-8);assert.ok(s.trigger_price>s.close&&s.trigger_price<=s.price_ceiling);assert.ok(s.trigger_price>=s.ma5_min_price&&s.trigger_price>=s.rs5_estimated_min_price&&s.trigger_price>=s.rsi_min_price);assert.ok(s.price_ceiling<=s.rsi_max_price&&s.price_ceiling<=s.return20_max_price&&s.price_ceiling<=s.drawdown_max_price);assert.ok(Math.abs(s.required_rise_pct-(s.trigger_price/s.close-1)*100)<1e-8);assert.ok(s.avg_volume20_lots>0&&s.median_volume20_lots>0);gap=s.required_rise_pct;}
 });
@@ -83,4 +83,9 @@ test('early-rise external research permalink does not pull research archive into
  const html=fs.readFileSync(path.join(__dirname,'../public/early-rise.html'),'utf8');
  assert.match(html,/https:\/\/github\.com\/EasonLiu0913\/stock_data\/commit\/1fdd1c5a5063d715211590440114e02e08ba85e1/);
  assert.equal(extractCandidates(html).directories.has('data_research'),false);
+});
+
+test('potential rule preserves RS only for after-close candidate estimation, with no live market-wide coverage gate',()=>{
+ const r=nextPotential({result:{price_date:'20261224',source_commit:'fixture'},flatRows:Array.from({length:500},(_,i)=>({code:String(i),return5:0})),features:[{code:'X',name:'測試',close:80,gain:.4,loss:.5,avg4:80,peak59:120,return20base:100,rs5base:80,avg_volume20_lots:3000,median_volume20_lots:2500,rsi14:44}],confirmed:[],calendar:{years:{'2026':['20261225']}}});
+ assert.equal(r.target_date,'20261228');assert.equal(r.eligible_rs5,500);assert.equal(r.cutoff_rank,150);assert.equal(r.rule.intraday_rs_required,false);assert.equal(r.rule.min_intraday_rs_coverage_pct,undefined);assert.match(r.rule.forecast,/after-close candidate estimate, not intraday confirmation/);assert.equal(r.rule.confirmation_minutes,15);assert.equal(r.stocks.length,1);assert.equal(r.stocks[0].trigger_price,80.1);
 });
