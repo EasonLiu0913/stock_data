@@ -16,6 +16,9 @@ def link(s):
     u=urllib.parse.urlsplit(s or "")
     if u.scheme not in ("https","http") or not u.netloc: raise ValueError("invalid public link")
     return urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,u.query,""))
+def publisher_host(url):
+    try:return (urllib.parse.urlsplit(url or "").hostname or "").removeprefix("www.")
+    except ValueError:return ""
 def identity(title): return hashlib.sha256(re.sub(r"[\W_]+","",title.casefold()).encode()).hexdigest()[:24]
 def read_url(url):
     req=urllib.request.Request(link(url),headers={"User-Agent":UA,"Accept":"application/json,application/rss+xml,application/xml,text/xml,*/*"})
@@ -32,7 +35,7 @@ def date_value(raw):
     if t.tzinfo is None:raise ValueError("time lacks zone")
     return stamp(t),"timestamp"
 def event(src,title,url,pub,publisher=None,publisher_url=None,tickers=(),status=None):
-    title=clean(title); publisher=clean(publisher or src["name"])
+    title=clean(title); publisher=clean(publisher or src.get("publisher") or src["name"]); publisher_url=publisher_url or src.get("publisher_url")
     if src["trust"]=="aggregator" and title.endswith(" - "+publisher):title=title[:-(len(publisher)+3)].strip()
     if not title:return None
     pub,precision=date_value(pub)
@@ -79,7 +82,7 @@ def collect_source(src,now,fetch=read_url,lookback=14):
             return cutoff<=pub_day(e)<=now.date()+dt.timedelta(days=1) and (e["precision"]=="date" or when(e["published_at"])<=finish+dt.timedelta(minutes=5))
         recent=[e for e in rows if valid(e)]
         for e in recent:e["observed_at"]=stamp(finish)
-        return {"id":src["id"],"status":"ok" if recent else "no_recent_items","checked_at":stamp(finish),"recent_count":len(recent),"feed_item_count":len(rows),"possibly_capped":len(rows)>=(50 if src["kind"]=="federal" else 100),"latest_publication":max((e["published_at"] for e in recent),default=None)},recent
+        return {"id":src["id"],"status":"ok" if recent else "no_recent_items","checked_at":stamp(finish),"recent_count":len(recent),"feed_item_count":len(rows),"possibly_capped":len(rows)>=src.get("item_cap",50 if src["kind"]=="federal" else 100),"latest_publication":max((e["published_at"] for e in recent),default=None)},recent
     except Exception as exc:
         return {"id":src["id"],"status":"unavailable","checked_at":stamp(dt.datetime.now(UTC) if fetch is read_url else now),"recent_count":None,"error":str(exc)[:180]},[]
 def historical(e):
@@ -207,9 +210,12 @@ def run(cfg,prior,now,fetch=read_url):
     group_events=[x for x in recent if now-when(x["first_seen_at"])<=dt.timedelta(days=3) and not x["historical_discovery"]]
     groups=group_metrics(cfg,prices,asof,group_events)
     publishers={}
+    discovery_sources={s["id"] for s in cfg["sources"] if s.get("discover_publishers",True)}
+    verified_publisher_hosts={h for s in cfg["sources"] if (h:=publisher_host(s.get("publisher_url")))}
     for e in recent:
         for ev in e["evidence"]:
-            if ev["trust"]=="aggregator":
+            host=publisher_host(ev.get("publisher_url"))
+            if ev["trust"]=="aggregator" and ev["source_id"] in discovery_sources and host not in verified_publisher_hosts:
                 k=ev["publisher"]; item=publishers.setdefault(k,{"name":k,"url":ev["publisher_url"],"mentions":0})
                 item["mentions"]+=1
     today=now.astimezone(TAIPEI).strftime("%Y%m%d")

@@ -20,6 +20,13 @@ class RadarTest(unittest.TestCase):
         self.assertEqual(ev["first_seen_at"],raw["observed_at"])
         self.assertEqual(ev["ticker_observations"]["REA"]["observed_at"],late["observed_at"])
         self.assertEqual(ev["ticker_observations"]["REA"]["source_id"],"issuer")
+    def test_direct_news_attribution_and_source_cap(self):
+        src={"id":"cna_finance","name":"中央通訊社（產經證券）","kind":"rss","trust":"aggregator","url":"https://example.com/rss","publisher":"中央通訊社","publisher_url":"https://www.cna.com.tw/","item_cap":2,"discover_publishers":False}
+        raw=('<rss><channel>'+''.join(f'<item><title>News {i}</title><link>https://example.com/{i}</link><pubDate>Thu, 24 Dec 2026 11:00:00 +0800</pubDate><description>Do not archive article body</description></item>' for i in range(2))+'</channel></rss>').encode()
+        health,obs=r.collect_source(src,self.now,lambda _:raw)
+        self.assertEqual(health["recent_count"],2);self.assertTrue(health["possibly_capped"])
+        self.assertEqual(r.publisher_host("https://www.cna.com.tw/news"),"cna.com.tw");self.assertEqual(r.publisher_host("https://[invalid"),"")
+        self.assertTrue(all(x["publisher"]=="中央通訊社" and x["publisher_url"]=="https://www.cna.com.tw/" and x["trust"]=="aggregator" and "description" not in x for x in obs))
     def test_stale_and_invalid_source(self):
         health,obs=r.collect_source(self.src,self.now,lambda _:b"<html>login</html>")
         self.assertEqual(health["status"],"unavailable");self.assertEqual(obs,[])
