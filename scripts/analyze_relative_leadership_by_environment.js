@@ -161,7 +161,9 @@ function main() {
     atomicWriteJson(path.join(OUTPUT_DIR, `${latestDate}.json`), payload);
     fs.writeFileSync(path.join(OUTPUT_DIR, `${latestDate}.md`), markdown(payload), 'utf8');
   }
-  atomicWriteJson(path.join(OUTPUT_DIR, 'manifest.json'), {
+  const manifestFile = path.join(OUTPUT_DIR, 'manifest.json');
+  const existing = readJson(manifestFile, {});
+  if (!existing?.latest_date || (latestDate && latestDate >= existing.latest_date)) atomicWriteJson(manifestFile, {
     schemaVersion: 1,
     generated_at: generatedAt,
     latest_date: latestDate,

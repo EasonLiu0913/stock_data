@@ -6,10 +6,18 @@ on:
     # Advance 1303 minutes; preserve original 39-minute retry interval.
     - cron: '47 16 * * *'
     - cron: '26 17 * * *'
+    # Uncompensated fallback: same Taipei 22:30 / 23:09 if delay is low.
+    - cron: '30 14 * * *'
+    - cron: '9 15 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/daily-prediction-replay.yml'
+      - 'scripts/plan_prediction_replay.js'
   workflow_dispatch:
     inputs:
       replay_date:
-        description: '要覆盤的預測交易日 YYYYMMDD；留空自動使用最新 SMA 結果日'
+        description: '要覆盤的預測交易日 YYYYMMDD；留空自動選擇最近已收盤、已驗收且缺少覆盤的交易日'
         required: false
         default: ''
         type: string
@@ -45,6 +53,7 @@ jobs:
     outputs:
       date: ${{ steps.check.outputs.date }}
       should_run: ${{ steps.check.outputs.should_run }}
+      automatic: ${{ steps.check.outputs.automatic }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,29 +76,29 @@ jobs:
         env:
           DATE: ${{ inputs.replay_date }}
           FORCE_RUN: ${{ inputs.force_comparison }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
           set -euo pipefail
           node --check scripts/resolve_prediction_replay_date.js
-
-          if [ "$EVENT_NAME" = "schedule" ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
-            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
+          node --check scripts/plan_prediction_replay.js
+          if [ -n "${DATE:-}" ]; then
+            date_source="手動指定"
+            date=$(node scripts/resolve_prediction_replay_date.js --date "$DATE")
+            echo "automatic=false" >> "$GITHUB_OUTPUT"
+          else
+            date_source="最近 7 個已收盤交易日（最新覆盤後缺漏依日期補做）"
+            args=()
+            if [ "$FORCE_RUN" = "true" ]; then args+=(--force); fi
+            plan=$(node scripts/plan_prediction_replay.js "${args[@]}")
+            echo "$plan"
+            echo "## 每日預測覆盤：執行前檢查" >> "$GITHUB_STEP_SUMMARY"
+            node -e 'const p=JSON.parse(process.argv[1]); console.log("- 補做狀態："+p.status); for(const c of p.candidates){console.log("- "+c.date+": "+c.status);for(const r of c.checks||[])if(r.status!=="PASS")console.log("  - "+r.id+": "+r.status+" / "+r.reason.replace(/[\r\n]/g," "));}' "$plan" >> "$GITHUB_STEP_SUMMARY"
+            date=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).date||"")' "$plan")
+            echo "automatic=true" >> "$GITHUB_OUTPUT"
+            if [ -z "$date" ]; then
               echo "should_run=false" >> "$GITHUB_OUTPUT"
-              echo "::notice::WAITING_DATA or non-trading date: $resolved"
               exit 0
             fi
-            DATE=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
           fi
-          args=()
-          date_source="最新 SMA 結果日"
-          if [ -n "${DATE:-}" ]; then
-            args+=(--date "$DATE")
-            if [ "$EVENT_NAME" = "schedule" ]; then date_source="補償後預期交易日"; else date_source="手動指定"; fi
-          fi
-
-          date=$(node scripts/resolve_prediction_replay_date.js "${args[@]}")
           [[ "$date" =~ ^20[0-9]{6}$ ]] || { echo "Invalid replay date: $date"; exit 1; }
 
           comparison_file="data_prediction_comparisons/$date/comparison.json"
@@ -97,10 +106,7 @@ jobs:
           dashboard_file="data_predictions/$date/replay-dashboard.json"
 
           should_run=true
-          if [ "$FORCE_RUN" != "true" ] \
-            && [ -s "$comparison_file" ] \
-            && [ -s "$replay_file" ] \
-            && [ -s "$dashboard_file" ]; then
+          if [ "$FORCE_RUN" != "true" ] && node scripts/plan_prediction_replay.js --complete "$date"; then
             should_run=false
           fi
 
@@ -151,6 +157,7 @@ jobs:
           DATE: ${{ needs.preflight.outputs.date }}
           FORCE_RUN: ${{ inputs.force_comparison }}
           FORCE_ENVIRONMENT: ${{ inputs.force_environment }}
+          AUTOMATIC: ${{ needs.preflight.outputs.automatic }}
         run: |
           set -euo pipefail
 
@@ -163,11 +170,9 @@ jobs:
           date=$(node scripts/resolve_prediction_replay_date.js "${args[@]}")
           [[ "$date" =~ ^20[0-9]{6}$ ]] || { echo "Invalid replay date: $date"; exit 1; }
 
+          if [ "$AUTOMATIC" = "true" ]; then node scripts/plan_prediction_replay.js --assert-ready "$date"; fi
           comparison_run=true
-          if [ "$FORCE_RUN" != "true" ] \
-            && [ -s "data_prediction_comparisons/$date/comparison.json" ] \
-            && [ -s "data_predictions/$date/replay.json" ] \
-            && [ -s "data_predictions/$date/replay-dashboard.json" ]; then comparison_run=false; fi
+          if [ "$FORCE_RUN" != "true" ] && node scripts/plan_prediction_replay.js --complete "$date"; then comparison_run=false; fi
           factor_run=false
           if [ "$comparison_run" = "true" ] || [ ! -s "data_prediction_analysis/$date/industry-factor-ranges.json" ]; then factor_run=true; fi
           volume_run=false
@@ -201,6 +206,7 @@ jobs:
 
       - name: Run market environment and strategy tests
         run: |
+          node --test tests/plan_prediction_replay.test.js
           node --check scripts/prediction_tag_strategy_engine.js
           node --check scripts/evaluate_tag_strategy_replay.js
           node --check scripts/evaluate_observation_tag_replay.js
@@ -241,7 +247,7 @@ jobs:
 
       - name: Analyze low-volume exclusion impact
         if: steps.date.outputs.volume_run == 'true'
-        run: node scripts/analyze_replay_volume_filter.js --date "${{ steps.date.outputs.date }}" --low-volume-threshold "${{ inputs.low_volume_threshold }}"
+        run: node scripts/analyze_replay_volume_filter.js --date "${{ steps.date.outputs.date }}" --low-volume-threshold "${{ inputs.low_volume_threshold || '0.75' }}"
 
       - name: Generate V1 and V2 accuracy comparison
         if: steps.date.outputs.run == 'true'
@@ -276,9 +282,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node scripts/plan_prediction_replay.js --complete "${{ steps.date.outputs.date }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data_predictions data_predictions_v2 data_prediction_comparisons data_prediction_analysis data_market_environment
+          if git diff --cached --name-only -- data_predictions data_predictions_v2 | grep -Ev '^data_predictions(_v2)?/20[0-9]{6}/replay(-summary|-mistakes|-dashboard|-v2|-summary-v2)?\.json$'; then
+            echo "::error::覆盤不得修改原始盤前預測"
+            exit 1
+          fi
           if git diff --cached --quiet; then echo "No replay, environment, or analysis changes"; exit 0; fi
           git commit -m "feat: update replay environment and analyses for ${{ steps.date.outputs.date }}"
           test -z "$(git status --porcelain)" || { git status --short; exit 1; }

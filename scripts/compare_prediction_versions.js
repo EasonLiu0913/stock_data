@@ -418,11 +418,15 @@ function main() {
     '',
   ].join('\n');
   write(path.join(outDir, 'comparison.md'), md);
-  writeJson(path.join(ROOT, 'data_prediction_comparisons', 'manifest.json'), {
-    latest_date: date,
-    latest_comparison: `data_prediction_comparisons/${date}/comparison.json`,
-    generated_at: payload.generated_at,
-  });
+  const manifestFile = path.join(ROOT, 'data_prediction_comparisons', 'manifest.json');
+  const existingManifest = readJson(manifestFile, null);
+  if (!existingManifest?.latest_date || compact(existingManifest.latest_date) <= date) {
+    writeJson(manifestFile, {
+      latest_date: date,
+      latest_comparison: `data_prediction_comparisons/${date}/comparison.json`,
+      generated_at: payload.generated_at,
+    });
+  }
   console.log(JSON.stringify({ date, shared: shared.length, changed: changed.length, status: payload.status }, null, 2));
 }
 

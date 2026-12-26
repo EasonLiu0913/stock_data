@@ -471,10 +471,12 @@ function main() {
   ].map(compactDate).filter((value) => /^20\d{6}$/.test(value)))].sort().reverse();
   writeJsonAtomic(manifestFile, {
     ...manifest,
-    latest_volume_filter_date: date,
     available_volume_filter_dates: dates,
-    latest_volume_filter_analysis: path.relative(ROOT, jsonFile),
-    volume_filter_generated_at: generatedAt,
+    ...(!manifest.latest_volume_filter_date || compactDate(manifest.latest_volume_filter_date) <= date ? {
+      latest_volume_filter_date: date,
+      latest_volume_filter_analysis: path.relative(ROOT, jsonFile),
+      volume_filter_generated_at: generatedAt,
+    } : {}),
   });
 
   console.log(JSON.stringify({

@@ -47,3 +47,9 @@ test('factor-range manifest update accepts a missing or invalid manifest', () =>
     generated_at: 'generated-at',
   });
 });
+
+
+test('older gap repair does not replace newer factor manifest', () => {
+  const existing = { latest_date: '20261224', latest_json: 'newer.json', generated_at: 'original', latest_volume_filter_date: '20261224' };
+  assert.deepEqual(buildAnalysisManifest(existing, '20261223', 'repair'), existing);
+});

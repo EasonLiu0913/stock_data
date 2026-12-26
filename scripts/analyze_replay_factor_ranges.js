@@ -39,6 +39,7 @@ function buildAnalysisManifest(existingManifest, date, generatedAt) {
     && !Array.isArray(existingManifest)
     ? existingManifest
     : {};
+  if (existing.latest_date && compact(existing.latest_date) > date) return existing;
   return {
     ...existing,
     latest_date: date,
