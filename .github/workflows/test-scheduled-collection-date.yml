@@ -37,6 +37,10 @@ on:
       - '.github/workflows/calculate-twse-margin-maintenance.yml'
       - '.github/workflows/crawl-market-news.yml'
       - '.github/workflows/publish-daily-gainers-ai-analysis.yml'
+      - '.github/workflows/analyze-daily-gainers-margin-flow-2200.yml'
+      - 'scripts/daily_gainers_pipeline.js'
+      - 'scripts/lib/daily_gainers_pipeline_paths.js'
+      - 'tests/daily_gainers_pipeline.test.js'
       - '.github/workflows/prepare-market-environment.yml'
       - 'scripts/market_environment_schedule_v3.js'
       - 'scripts/preopen_schedule_v4.js'
@@ -84,6 +88,15 @@ jobs:
 
           files=(
             scripts/resolve_scheduled_collection_date.js
+            scripts/daily_gainers_pipeline.js
+            scripts/lib/daily_gainers_pipeline_paths.js
+            scripts/plan_prediction_replay.js
+            scripts/build_daily_data_monitor.js
+            scripts/lib/daily_gainers_ai_contract.js
+            scripts/annotate_daily_gainers_facts_completeness.js
+            config/daily-gainers-ai-contract.json
+            config/daily-gainers-theme-taxonomy.json
+            tests/daily_gainers_pipeline.test.js
             scripts/sma_main_schedule_v3.js
             scripts/market_environment_schedule_v3.js
             scripts/preopen_schedule_v4.js
@@ -136,6 +149,7 @@ jobs:
             calculate-twse-margin-maintenance.yml
             crawl-market-news.yml
             publish-daily-gainers-ai-analysis.yml
+            analyze-daily-gainers-margin-flow-2200.yml
             prepare-market-environment.yml
             daily-stock-prediction.yml
             crawl-external-market-indicators.yml
@@ -217,9 +231,23 @@ jobs:
           news=.github/workflows/crawl-market-news.yml
           gainers=.github/workflows/publish-daily-gainers-ai-analysis.yml
           environment=.github/workflows/prepare-market-environment.yml
-          for file in "$chart" "$margin" "$news" "$gainers"; do
+          for file in "$chart" "$margin" "$news"; do
             grep -q 'resolve_scheduled_collection_date.js' "$file" || { echo "Missing shared scheduled resolver in $file"; exit 1; }
           done
+          # Daily gainers is a closed-date dependency consumer, not a daily source
+          # collector: retry verified dates without applying cron-offset dates.
+          facts=.github/workflows/analyze-daily-gainers-margin-flow-2200.yml
+          grep -q 'daily_gainers_pipeline.js plan-publish' "$gainers"
+          grep -q 'daily_gainers_pipeline.js assert-pending' "$gainers"
+          grep -q 'EXPECTED_FACTS' "$gainers"
+          grep -q 'daily_gainers_pipeline.js plan-facts' "$facts"
+          grep -q 'verify_daily_gainers_official_numeric.js' "$facts"
+          grep -q 'daily_gainers_pipeline.js assert-s01' "$facts"
+          if grep -q 'resolve_scheduled_collection_date.js' "$gainers"; then
+            echo 'Publisher must not choose its date from a cron occurrence' >&2
+            exit 1
+          fi
+          node --test tests/daily_gainers_pipeline.test.js
           grep -q -- '--day-boundary-hour 8' "$chart"
           grep -q -- '--policy same_calendar_date' "$news"
           grep -q 'crawl_market_news.js --date' "$news"
@@ -240,7 +268,7 @@ jobs:
           assert 'steps.existing.outputs.skip' in text
           assert '--scope environment' in text and '--scope stock-universe' in text
           PY
-          echo 'Verified five second-wave workflow contracts including environment V4.'
+          echo 'Verified second-wave source contracts, environment V4, and closed-date Facts/S01/AI dependency gate.'
 
       - name: Verify third-wave workflow semantics
         shell: bash
