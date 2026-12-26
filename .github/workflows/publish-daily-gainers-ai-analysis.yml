@@ -14,16 +14,18 @@ on:
       - 'scripts/publish_daily_gainers_unified_analysis.js'
       - 'scripts/build_daily_gainers_market_summary.js'
       - 'scripts/validate_daily_gainers_market_summary.js'
+      - 'scripts/daily_gainers_pipeline.js'
+      - 'scripts/lib/daily_gainers_pipeline_paths.js'
       - '.github/workflows/publish-daily-gainers-ai-analysis.yml'
   schedule:
-    - cron: '50 10 * * 1-5'
-    - cron: '20 11 * * 1-5'
-    - cron: '5 22 * * 0-4'
-    - cron: '35 22 * * 0-4'
+    - cron: '50 10 * * *'
+    - cron: '20 11 * * *'
+    - cron: '5 22 * * *'
+    - cron: '35 22 * * *'
   workflow_dispatch:
     inputs:
       date:
-        description: '分析日期 YYYYMMDD；留空時晚間用台北當日、上午用最近 pending 日期'
+        description: '分析日期 YYYYMMDD；留空時選最近已收盤、S01 通過且待發布的 pending'
         required: false
         default: ''
 
@@ -86,7 +88,6 @@ jobs:
         env:
           INPUT_DATE: ${{ github.event.inputs.date }}
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_SCHEDULE: ${{ github.event.schedule }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
@@ -112,131 +113,28 @@ jobs:
               target_date="$(basename "$changed_path" .json)"
               mode="${mode:-pending_push}"
             else
-              # A workflow-only change is an explicit retry of the newest existing pending AI candidate.
-              workflow_changed="$(jq -r '[.commits[]? | (.added[]?, .modified[]?)] | any(. == ".github/workflows/publish-daily-gainers-ai-analysis.yml")' "$GITHUB_EVENT_PATH")"
-              # GitHub push payload may omit/truncate commits on large repositories.
-              # Verify the HEAD tree delta without relaxing the facts snapshot gate.
-              if [ "$workflow_changed" != true ] && git diff-tree --no-commit-id --name-only -r HEAD | grep -Fxq '.github/workflows/publish-daily-gainers-ai-analysis.yml'; then
-                workflow_changed=true
-              fi
-              if [ "$workflow_changed" = true ]; then
-                target_date="$(find research_pending/daily-gainers-ai -maxdepth 1 -type f -name '20??????.json' -printf '%f\n' 2>/dev/null | sed 's/\.json$//' | sort | tail -1)"
-                mode="workflow_recheck"
-                echo "Workflow retry for latest pending date: $target_date"
-                if [ -z "$target_date" ]; then
-                  echo "target_date=" >> "$GITHUB_OUTPUT"
-                  echo "mode=$mode" >> "$GITHUB_OUTPUT"
-                  exit 0
-                fi
-              else
-                target_date=""
-                mode="code_or_workflow_push"
-                echo "No pending AI file changed in this push after payload and git-diff checks; skip data publication."
-                echo "target_date=" >> "$GITHUB_OUTPUT"
-                echo "mode=$mode" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
+              target_date=""
+              mode="closed_session_backlog"
             fi
-          elif [ "$EVENT_NAME" = "schedule" ]; then
-            occurrence_json="$(node scripts/resolve_scheduled_collection_date.js \
-              --event-name "$EVENT_NAME" \
-              --schedule "$EVENT_SCHEDULE" \
-              --policy same_calendar_date \
-              --json)"
-            logical_date="$(printf '%s' "$occurrence_json" | jq -r '.target_date')"
-            scheduled_at="$(printf '%s' "$occurrence_json" | jq -r '.scheduled_at_utc')"
-            logical_hour="$(node - "$scheduled_at" <<'NODE'
-          const date = new Date(process.argv[2]);
-          const parts = new Intl.DateTimeFormat('en-US', {
-            timeZone: 'Asia/Taipei',
-            hour: '2-digit',
-            hourCycle: 'h23',
-          }).formatToParts(date);
-          process.stdout.write(parts.find((part) => part.type === 'hour').value);
-          NODE
-            )"
-            if [ "$logical_hour" -lt 12 ]; then
-              target_date="$(find research_pending/daily-gainers-ai -maxdepth 1 -type f -name '20??????.json' -printf '%f\n' 2>/dev/null | sed 's/\.json$//' | sort | tail -1)"
-              mode="next_day_recheck"
-              if [ -z "$target_date" ]; then
-                echo "No pending AI synthesis exists for morning recheck"
-                echo "target_date=" >> "$GITHUB_OUTPUT"
-                echo "mode=$mode" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-            else
-              target_date="$logical_date"
-              mode="same_day"
-            fi
-            echo "Logical scheduled occurrence: $scheduled_at (Taipei hour $logical_hour, date $logical_date)"
           else
-            hour="$(TZ='Asia/Taipei' date '+%H')"
-            if [ "$hour" -lt 12 ]; then
-              target_date="$(find research_pending/daily-gainers-ai -maxdepth 1 -type f -name '20??????.json' -printf '%f\n' 2>/dev/null | sed 's/\.json$//' | sort | tail -1)"
-              mode="next_day_recheck"
-              if [ -z "$target_date" ]; then
-                echo "No pending AI synthesis exists for morning recheck"
-                echo "target_date=" >> "$GITHUB_OUTPUT"
-                echo "mode=$mode" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-            else
-              target_date="$(TZ='Asia/Taipei' date '+%Y%m%d')"
-              mode="same_day"
-            fi
+            target_date=""
+            mode="closed_session_backlog"
+          fi
+          if [ -z "$target_date" ]; then
+            plan=$(node scripts/daily_gainers_pipeline.js plan-publish)
+            echo "$plan"
+            echo "## AI 發布缺漏補做" >> "$GITHUB_STEP_SUMMARY"
+            node -e 'const p=JSON.parse(process.argv[1]);for(const c of p.candidates)console.log("- "+c.date+": "+c.stage);' "$plan" >> "$GITHUB_STEP_SUMMARY"
+            target_date=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).date||"")' "$plan")
+          fi
+          if [ -z "$target_date" ]; then
+            echo "target_date=" >> "$GITHUB_OUTPUT"
+            echo "mode=$mode" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           [[ "$target_date" =~ ^20[0-9]{6}$ ]] || { echo "Invalid date: $target_date" >&2; exit 1; }
           echo "target_date=$target_date" >> "$GITHUB_OUTPUT"
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-
-      - name: Upgrade deterministic facts to current contract
-        if: steps.date.outputs.target_date != ''
-        id: facts
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          date="${{ steps.date.outputs.target_date }}"
-          facts="data_daily_gain_over_5/analysis-facts/${date}.json"
-
-          latest=false
-          if [ -s "$facts" ] && node scripts/daily_gainers_ai_contract_cli.js facts-latest "$facts"; then
-            latest=true
-          fi
-
-          if [ "$latest" != true ]; then
-            echo "Facts are missing or outside current contract; regenerating ${date}"
-            node --check scripts/build_daily_gainers_ai_facts.js
-            node scripts/build_daily_gainers_ai_facts.js "$date"
-            node scripts/daily_gainers_ai_contract_cli.js assert-facts "$facts"
-
-            git add -- "$facts"
-            if ! git diff --cached --quiet; then
-              git commit -m "analysis: upgrade 5% AI facts ${date} to current contract"
-              pushed=false
-              for attempt in 1 2 3 4 5; do
-                if git push origin HEAD:main; then
-                  pushed=true
-                  break
-                fi
-                git fetch origin main
-                git reset --hard origin/main
-                node scripts/build_daily_gainers_ai_facts.js "$date"
-                node scripts/daily_gainers_ai_contract_cli.js assert-facts "$facts"
-                git add -- "$facts"
-                if git diff --cached --quiet; then
-                  pushed=true
-                  break
-                fi
-                git commit -m "analysis: upgrade 5% AI facts ${date} to current contract"
-                sleep 5
-              done
-              [ "$pushed" = true ] || { echo "Failed to push upgraded facts" >&2; exit 1; }
-            fi
-          fi
-
-          echo "latest=true" >> "$GITHUB_OUTPUT"
 
       - name: Check pending AI against semantic facts snapshot
         id: pending
@@ -250,17 +148,23 @@ jobs:
           fi
           facts="data_daily_gain_over_5/analysis-facts/${date}.json"
           pending="research_pending/daily-gainers-ai/${date}.json"
-          ready=true
-          reason="ready"
-          [ -s "$facts" ] || { ready=false; reason="facts_missing"; }
-          [ -s "$pending" ] || { ready=false; reason="pending_missing"; }
+          state=$(node scripts/daily_gainers_pipeline.js status "$date")
+          echo "$state"
+          ready=$(node -e 'const s=JSON.parse(process.argv[1]);process.stdout.write(String(s.pending_ready&&!s.final_ready))' "$state")
+          reason=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).stage)' "$state")
+          if [ "$ready" = true ]; then
+            for key in facts_sha256 news_sha256 pending_sha256; do
+              value=$(node -e 'process.stdout.write(JSON.parse(process.argv[1])[process.argv[2]])' "$state" "$key")
+              echo "$key=$value" >> "$GITHUB_OUTPUT"
+            done
+          fi
 
           if [ "$ready" = true ] && ! node scripts/daily_gainers_ai_contract_cli.js ai-latest "$pending"; then
             ready=false
             reason="pending_outdated"
           fi
 
-          if [ "$ready" = true ]; then
+          if [ "$ready" = true ] && ! node -e 'const p=require("./"+process.argv[1]);process.exit(p.source_facts_sha256&&p.source_news_sha256?0:1)' "$pending"; then
             ai_time="$(node -e 'const p=require("./'"$pending"'"); process.stdout.write(String(p.generated_at||""))')"
             base_commit="$(git log --format='%H %cI' -- "$facts" | awk -v t="$ai_time" '$2 <= t && !found {print $1; found=1}')"
             if [ -z "$base_commit" ]; then
@@ -327,11 +231,16 @@ jobs:
           date="${{ steps.date.outputs.target_date }}"
           node --check scripts/validate_daily_gainers_ai_analysis.js
           node scripts/daily_gainers_ai_contract_cli.js assert-ai "research_pending/daily-gainers-ai/${date}.json"
+          node scripts/validate_daily_gainers_news_analysis.js "$date"
           node scripts/validate_daily_gainers_ai_analysis.js "$date" "research_pending/daily-gainers-ai/${date}.json"
 
       - name: Promote AI, unified analysis, and market summary in one commit
         if: steps.pending.outputs.ready == 'true'
         shell: bash
+        env:
+          EXPECTED_FACTS: ${{ steps.pending.outputs.facts_sha256 }}
+          EXPECTED_NEWS: ${{ steps.pending.outputs.news_sha256 }}
+          EXPECTED_PENDING: ${{ steps.pending.outputs.pending_sha256 }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -346,9 +255,18 @@ jobs:
           for attempt in 1 2 3 4 5; do
             git fetch origin main
             git reset --hard origin/main
-            [ -s "$pending" ] || { echo "Pending AI file disappeared before publish: $pending" >&2; exit 1; }
+            # Revalidate S01 and the exact verified input snapshot after every sync.
+            # A concurrent source/pending change requires a fresh candidate.
+            node scripts/daily_gainers_pipeline.js assert-pending "$date"
+            state=$(node scripts/daily_gainers_pipeline.js status "$date")
+            node -e 'const s=JSON.parse(process.argv[1]);if(s.facts_sha256!==process.env.EXPECTED_FACTS||s.news_sha256!==process.env.EXPECTED_NEWS||s.pending_sha256!==process.env.EXPECTED_PENDING)throw Error("Publisher inputs changed since validation");' "$state"
+            if node -e 'process.exit(JSON.parse(process.argv[1]).final_ready?0:1)' "$state"; then
+              echo "AI, unified analysis, and market summary are already current"
+              exit 0
+            fi
             node scripts/daily_gainers_ai_contract_cli.js assert-facts "data_daily_gain_over_5/analysis-facts/${date}.json"
             node scripts/daily_gainers_ai_contract_cli.js assert-ai "$pending"
+            node scripts/validate_daily_gainers_news_analysis.js "$date"
             node scripts/validate_daily_gainers_ai_analysis.js "$date" "$pending"
             mkdir -p "$(dirname "$ai_published")"
             cp "$pending" "$ai_published"
@@ -362,6 +280,8 @@ jobs:
           const summary = JSON.parse(fs.readFileSync(file, 'utf8'));
           if (summary.status !== 'final') throw new Error(`Expected final market summary; got ${summary.status}`);
           NODE
+            state=$(node scripts/daily_gainers_pipeline.js status "$date")
+            node -e 'if(!JSON.parse(process.argv[1]).final_ready)throw Error("Published outputs did not match validated inputs");' "$state"
             git add -- "$ai_published" "$unified" "$market_summary" "$market_manifest"
             if git diff --cached --quiet; then
               echo "AI, unified analysis, and market summary are already current"

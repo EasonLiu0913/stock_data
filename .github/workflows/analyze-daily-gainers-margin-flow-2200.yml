@@ -6,10 +6,13 @@ on:
     - cron: '57 16 * * 0-4'
     - cron: '27 17 * * 0-4'
     - cron: '57 17 * * 0-4'
+    # Uncompensated retries, including holidays for closed-session recovery.
+    - cron: '40 14 * * *'
+    - cron: '10 15 * * *'
   workflow_dispatch:
     inputs:
       date:
-        description: '分析日期 YYYYMMDD；留空時使用最新已有 5% 清單日期'
+        description: '分析日期 YYYYMMDD；留空時檢查最近 7 個已收盤交易日的 Facts／S01 缺漏'
         required: false
         default: ''
       receipt_key:
@@ -38,6 +41,8 @@ on:
       - 'scripts/daily_gainers_ai_contract_cli.js'
       - 'scripts/build_daily_gainers_ai_facts.js'
       - 'scripts/annotate_daily_gainers_facts_completeness.js'
+      - 'scripts/daily_gainers_pipeline.js'
+      - 'scripts/lib/daily_gainers_pipeline_paths.js'
       - '.github/workflows/analyze-daily-gainers-margin-flow-2200.yml'
 
 permissions:
@@ -62,13 +67,15 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Test closed-date Facts/S01 pipeline
+        run: node --test tests/daily_gainers_pipeline.test.js
+
       - name: Resolve target date from schedule, dispatch, or late source push
         id: input
         shell: bash
         env:
           INPUT_DATE: ${{ inputs.date || github.event.inputs.date || '' }}
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
         run: |
           set -euo pipefail
           d="${INPUT_DATE:-}"
@@ -89,20 +96,8 @@ jobs:
             [ "$bound" = true ] || { echo 'Receipt binding timed out; no Facts built' >&2; exit 1; }
           fi
 
-          # A reusable workflow inherits the calling schedule event. The parent-supplied
-          # exact closed date must win over the caller\'s cron occurrence.
-          if [ -z "$d" ] && [ "$EVENT_NAME" = "schedule" ]; then
-            resolved=$(node scripts/resolve_scheduled_collection_date.js --event-name schedule --schedule "$EVENT_SCHEDULE" --policy same_trade_date --schedule-advance-minutes 1303 --json)
-            if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due && p.is_trading_date ? 0 : 1)' "$resolved"; then
-              echo "date=" >> "$GITHUB_OUTPUT"
-              echo "mode=waiting_data" >> "$GITHUB_OUTPUT"
-              echo "::notice::WAITING_DATA or non-trading date: $resolved"
-              exit 0
-            fi
-            d=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
-            mode="scheduled_intended_trade_date"
-          fi
-
+          # An explicit caller or late-source date wins. Otherwise scan closed
+          # trading sessions for a missing current Facts/S01 pair.
           if [ -z "$d" ] && [ "$EVENT_NAME" = "push" ]; then
             d="$(node - "$GITHUB_EVENT_PATH" <<'NODE'
           const fs = require('node:fs');
@@ -127,12 +122,16 @@ jobs:
           fi
 
           if [ -z "$d" ]; then
-            d="$(find data_daily_gain_over_5 -maxdepth 1 -type f -name '20??????.json' -printf '%f\n' 2>/dev/null | sed 's/\.json$//' | sort | tail -1)"
-            mode="latest_available_raw"
+            plan=$(node scripts/daily_gainers_pipeline.js plan-facts)
+            echo "$plan"
+            echo "## Facts／S01 缺漏補做" >> "$GITHUB_STEP_SUMMARY"
+            node -e 'const p=JSON.parse(process.argv[1]);for(const c of p.candidates)console.log("- "+c.date+": "+c.stage+" / "+c.missing.join(","));' "$plan" >> "$GITHUB_STEP_SUMMARY"
+            d=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).date||"")' "$plan")
+            mode="closed_session_backlog"
           fi
 
           if [ -z "$d" ]; then
-            echo "No daily 5% raw list is available yet; nothing to build."
+            echo "No eligible closed-session Facts/S01 gap; nothing to build."
             echo "date=" >> "$GITHUB_OUTPUT"
             echo "mode=no_raw" >> "$GITHUB_OUTPUT"
             exit 0
@@ -149,45 +148,16 @@ jobs:
         run: |
           set -euo pipefail
           d="${{ steps.input.outputs.date }}"
-          list="data_daily_gain_over_5/${d}.json"
-          margin="data_twse_margin_balance/${d}_twse_margin_balance.csv"
-          broker="data_fubon_broker_details/fubon_${d}_券商分點進出明細.json"
-          mi="data_twse_mi_index/${d}_twse_mi_index.json"
-          ready=true
-          reasons=()
-
-          [ -s "$list" ] || { ready=false; reasons+=("daily_gainers"); }
-          [ -s "$margin" ] || { ready=false; reasons+=("margin"); }
-
-          node - "$broker" <<'NODE' || { ready=false; reasons+=("broker_details"); }
-          const fs = require('node:fs');
-          const f = process.argv[2];
-          if (!fs.existsSync(f) || fs.statSync(f).size <= 0) process.exit(1);
-          try {
-            const p = JSON.parse(fs.readFileSync(f, 'utf8'));
-            process.exit(p?.complete === true && p?.stocks && typeof p.stocks === 'object' ? 0 : 1);
-          } catch { process.exit(1); }
-          NODE
-
-          node - "$mi" <<'NODE' || { ready=false; reasons+=("mi_index"); }
-          const fs = require('node:fs');
-          const f = process.argv[2];
-          if (!fs.existsSync(f) || fs.statSync(f).size <= 0) process.exit(1);
-          try {
-            const p = JSON.parse(fs.readFileSync(f, 'utf8'));
-            process.exit(Array.isArray(p?.tables) && p.tables.length ? 0 : 1);
-          } catch { process.exit(1); }
-          NODE
-
+          state=$(node scripts/daily_gainers_pipeline.js status "$d")
+          echo "$state"
+          ready=$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).source_ready))' "$state")
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
           echo "## 晚間 6/7/10 Facts readiness" >> "$GITHUB_STEP_SUMMARY"
           echo "- 日期：$d" >> "$GITHUB_STEP_SUMMARY"
           echo "- 觸發模式：${{ steps.input.outputs.mode }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Base ready：$ready" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$ready" != true ]; then
-            if [ -n "$P2_RECEIPT_KEY" ]; then echo 'Receipt inputs not ready' >&2; exit 1; fi
-            echo "- 缺少：${reasons[*]}" >> "$GITHUB_STEP_SUMMARY"
-            echo "Base inputs are not ready yet; keep existing Facts unchanged."
+          node -e 'const s=JSON.parse(process.argv[1]);console.log("- 階段："+s.stage); console.log("- 缺少："+s.missing.join(", "));' "$state" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ready" != true ] && [ -n "$P2_RECEIPT_KEY" ]; then
+            echo 'Receipt inputs not ready' >&2; exit 1
           fi
 
       - name: Build and annotate latest facts
@@ -196,25 +166,9 @@ jobs:
         run: |
           set -euo pipefail
           d="${{ steps.input.outputs.date }}"
-          facts="data_daily_gain_over_5/analysis-facts/${d}.json"
-          node --check scripts/build_daily_gainers_ai_facts.js
-          node --check scripts/annotate_daily_gainers_facts_completeness.js
-          node scripts/build_daily_gainers_ai_facts.js "$d"
-          node scripts/annotate_daily_gainers_facts_completeness.js "$facts"
-          node scripts/daily_gainers_ai_contract_cli.js assert-facts "$facts"
-          node - "$facts" <<'NODE'
-          const fs = require('node:fs');
-          const p = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-          if (p.stock_count && p.stocks.every((x) => !x?.flow?.broker || x.flow.broker.status !== 'available')) throw new Error('broker facts missing for all stocks');
-          if (p.stock_count && p.stocks.every((x) => !x?.flow?.margin || x.flow.margin.margin_now == null)) throw new Error('margin facts missing for all stocks');
-          console.log(JSON.stringify({ stocks: p.stock_count, source_status: p.source_status, source_completeness: p.source_completeness }, null, 2));
-          NODE
-          status="$(node -e 'const p=require("./'"$facts"'"); process.stdout.write(p.source_completeness?.status || "partial")')"
-          missing="$(node -e 'const p=require("./'"$facts"'"); process.stdout.write((p.source_completeness?.missing_sources || []).join(", ") || "none")')"
-          echo "- Facts completeness：$status" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Missing semantic sources：$missing" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/daily_gainers_pipeline.js refresh-facts "$d"
 
-      - name: Commit refreshed facts
+      - name: Commit refreshed Facts and official numeric PASS
         id: publish
         if: steps.readiness.outputs.ready == 'true'
         shell: bash
@@ -222,6 +176,7 @@ jobs:
           set -euo pipefail
           d="${{ steps.input.outputs.date }}"
           f="data_daily_gain_over_5/analysis-facts/${d}.json"
+          receipt="data_daily_gain_over_5/verification/official-numeric/${d}.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
@@ -230,13 +185,19 @@ jobs:
               node scripts/lib/p2_facts_source_guard.js "$P2_RECEIPT_KEY" "$d"
               node -e 'const p=require("./"+process.argv[1]);const a=require("./scripts/annotate_daily_gainers_facts_completeness");if(p.target_date!==process.argv[2]||a.REQUIRED_SOURCES.some(k=>p.source_status?.[k]!=="available")||p.source_completeness?.status!=="complete")throw Error("Receipt Facts incomplete");' "$f" "$d"
             fi
-            git add -- "$f"
+            # Reconcile exact source bytes before a single atomic Facts/S01 push.
+            # Do not rewrite an accepted receipt or publish a failed receipt.
+            if ! node scripts/daily_gainers_pipeline.js assert-s01 "$d"; then
+              node scripts/verify_daily_gainers_official_numeric.js "$d"
+              node scripts/daily_gainers_pipeline.js assert-s01 "$d"
+            fi
+            git add -- "$f" "$receipt"
             if git diff --cached --quiet; then
               echo "Facts already current"
               echo "result_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            git commit -m "analysis: refresh 5% AI facts ${d}"
+            git commit -m "analysis: refresh 5% AI facts and official numeric PASS ${d}"
             if git push origin HEAD:main; then
               echo "result_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
               exit 0
@@ -246,9 +207,7 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
             if [ -n "$P2_RECEIPT_KEY" ]; then node scripts/lib/p2_facts_source_guard.js "$P2_RECEIPT_KEY" "$d"; fi
-            node scripts/build_daily_gainers_ai_facts.js "$d"
-            node scripts/annotate_daily_gainers_facts_completeness.js "$f"
-            node scripts/daily_gainers_ai_contract_cli.js assert-facts "$f"
+            node scripts/daily_gainers_pipeline.js refresh-facts "$d"
             sleep 5
           done
           exit 1

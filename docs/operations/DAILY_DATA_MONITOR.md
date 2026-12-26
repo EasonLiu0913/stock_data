@@ -32,3 +32,12 @@ C 擴充既有 Scheduled Workflow Outputs，沿用 1303 分鐘補償及新增名
 - 覆盤排程保留提前 1303 分鐘的兩輪，增加無補償 22:30、23:09 兩輪，並只在覆盤 workflow／planner 程式變更時額外啟動。資料寫入不會再觸發本 workflow。所有觸發共用既有 writer concurrency。
 - 自動選擇最近 7 個已收盤（台灣時間 13:30）TWSE 交易日，優先補做最新已發布覆盤之後的缺漏（依交易日由早到晚，以保留前一日市場環境），再查較早缺漏；只選 P0-09、P2-01、P2-02、P2-03 正式驗收 PASS 的交易日；休市仍可補做，未收盤或未知日曆不選，缺品質資料列出原因並在下一輪重驗。每輪只補一日，已通過 P2-04 及四份 replay 檔案不重跑；手動日期沿用明確指定方式。更早的歷史缺漏可手動指定。資料準備合格後仍須經原本覆盤／策略驗證、正式 P2-04 共同樣本驗收及 main push 才算成功。
 - 覆盤只讀原始預測，歷史補盤不重建盤前預測；歷史補做不得讓比較、產業因子、量能或環境研究的 latest manifest 日期倒退。所有預測 PIT 規則與 YouTube 上傳鎖不變。
+
+
+## P2-05 → P2-06 → P2-07 精確日期依賴流程（2026-12-26）
+
+- 12/24 Facts 61 檔、6/6 來源已寫入，但舊 workflow 未自動產生 S01；AI 撰寫排程暫停，沒有同日 pending，發布流程曾誤選 12/25 休市日。P2-07 舊版分析存在不等於 FINAL。
+- Facts 原補償三輪保留，加 22:40／23:10 台灣時間無補償備援。未指定日期的觸發由 `scripts/daily_gainers_pipeline.js plan-facts` 在最近 7 個已收盤 TWSE 交易日選有完整來源且未有合格 Facts/S01 的最新日期；精確手動及 caller 日期優先，不選休市或盤中。晚到來源會以同日重驗。沒有候選就 no-op，不重爬已取得的來源。使用既有 deterministic builder、6/6、官方 numeric verifier；語意未改的 Facts 保留原始 bytes，S01 必須綁定指定日期的原始 10 路徑與 SHA256，Facts 及 PASS 收據同一 commit，失敗不發布假 PASS。每輪最多一日，保留既有 P2 receipt pilot 的原始來源／Run 綁定。
+- ChatGPT 分析專用排程沿用既有研究方式，不包含影片、不新增付費 API。只處理 S01 已通過且新聞或 AI 候選缺漏的日期；研究時使用相符的公開證據、完整股票順序、現行 contract，保留真實證據強度，沒有明確催化時不能杜撰。候選攜帶 `source_facts_sha256`、`source_news_sha256` 以綁定實際 Facts 與新聞內容，不重寫已合格資料。分析是盤後事後研究，不能作為事前預測。既有影片及 YouTube 安全鎖保持不變。
+- Publisher 只消費同日已通過 S01、新聞及 AI 候選的資料，不再自行重建 Facts。精確 pending push 立即發布，既有四個晚間／晨間排程同樣只找已收盤未完成日期；不將最新檔案或休市日當作目標。原有 legacy pending 仍須舊語意 snapshot gate；新候選兩個 SHA 必須同時相符。每次重新同步 main 後再次檢查 S01、候選、Facts、新聞 SHA，驗證新聞／AI schema、Unified 與 FINAL summary 來源和覆蓋後一併 commit。完整且內容相符的日期不重跑。
+- P2-05 理由分辨來源不全、缺 S01、收據雜湊不同；P2-06 分辨等待 S01、等待新聞研究、等待 ChatGPT 候選、等待驗證發布或候選過時；P2-07 保留正式上游驗收 gate。其證據仍是目標日期的真實檔案、實際成功 producer Action 和獨立 S01 Run，不以最新 green Action 代替。歷史正式驗收報告維持其檢查時間，不假造舊日結果。
