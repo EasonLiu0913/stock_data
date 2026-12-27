@@ -1,0 +1,114 @@
+name: "[07 研究] 起漲盤中 15 分／60 分確認回測"
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/research_early_rise_confirmation.py
+      - scripts/research_early_rise_intraday.py
+      - tests/test_research_early_rise_confirmation.py
+      - .github/workflows/research-early-rise-confirmation.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: early-rise-confirmation-research
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout research code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/research_early_rise_confirmation.py
+            /scripts/research_early_rise_intraday.py
+            /tests/test_research_early_rise_confirmation.py
+            /public/early-rise-confirmation-daily.json
+            /public/early-rise-confirmation-minute.json
+      - name: Test no-lookahead signals and execution
+        run: python3 -m unittest discover -s tests -p test_research_early_rise_confirmation.py -v
+      - name: Read pinned public daily source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,re,os
+          x=json.load(open('public/early-rise-confirmation-daily.json'))
+          assert x['status']=='ready' and re.fullmatch('[a-f0-9]{40}',x['source_commit'])
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('sha='+x['source_commit']+'\n')
+          PY
+      - name: Checkout only pinned price sources
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: research-price-data
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data_twse/twse_industry_Stock.json
+            /data_twse_market_chart/market_chart.json
+            /data_history_sma/*.json
+            /data_fubon/*_sma.json
+          persist-credentials: false
+      - name: Rebuild exact candidate list without lookahead
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/research_early_rise_confirmation.py --root research-price-data --source "$SOURCE_SHA" --output "$RUNNER_TEMP/daily.json" --plans "$RUNNER_TEMP/early-rise-plans.json"
+          python3 - <<'PY'
+          import json,os
+          expected=json.load(open('public/early-rise-confirmation-daily.json'))
+          actual=json.load(open(os.path.join(os.environ['RUNNER_TEMP'],'daily.json')))
+          assert actual==expected,'daily source reconstruction mismatch'
+          PY
+      - name: Run candidate-only read-only Fugle research
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+        run: python3 -u scripts/research_early_rise_intraday.py --plans "$RUNNER_TEMP/early-rise-plans.json" --daily "$RUNNER_TEMP/daily.json" --output "$RUNNER_TEMP/minute.json"
+      - name: Publish aggregate only, never raw candles or key
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os
+          x=json.load(open(os.path.join(os.environ['RUNNER_TEMP'],'minute.json')))
+          assert x['status']=='ready' and x['accepted_days']>=.8*x['total_days']
+          x['producer_run_id']=os.environ['GITHUB_RUN_ID']
+          x['producer_run_url']='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+os.environ['GITHUB_RUN_ID']
+          open(os.path.join(os.environ['RUNNER_TEMP'],'minute.json'),'w').write(json.dumps(x,ensure_ascii=False,separators=(',',':'))+'\n')
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            python3 - <<'PY'
+          import json,os
+          result=json.load(open(os.path.join(os.environ['RUNNER_TEMP'],'minute.json')))
+          daily=json.load(open('public/early-rise-confirmation-daily.json'))
+          assert result['source_commit']==daily['source_commit'],'source changed; refuse stale publication'
+          PY
+            cp "$RUNNER_TEMP/minute.json" public/early-rise-confirmation-minute.json
+            git add public/early-rise-confirmation-minute.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "data: publish candidate-only intraday confirmation backtest"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep "$((attempt*10))"
+          done
+          exit 1
+  deploy:
+    needs: research
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
