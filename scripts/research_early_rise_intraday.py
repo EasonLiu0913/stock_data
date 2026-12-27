@@ -20,6 +20,8 @@ from research_early_rise_confirmation import valid_bar, summarize, FEE, TAX, EPS
 API='https://api.fugle.tw/marketdata/v1.0/stock/historical/candles/'
 RULES={
  'confirm15':'15根已完成1分K連續符合候選價格區間及紅K；下一分鐘開盤成交',
+ 'confirm15_hour_ready':'15分確認＋當日至少一根完整60分K（10:00後進場；時間對照組）',
+ 'confirm15_macd_repair':'15分確認＋最新3根完整60分K MACD負柱皆為負、連續兩次縮短；不要求價格創低',
  'divergence60':'已完成60分K低點低於先前確認的波段低點，MACD負柱縮短且DIF不低於先前；下一分鐘開盤成交',
  'divergence_reversal60':'60分K底背離，再加長下影／多頭吞噬及量≥此前3根60分K均量1.2倍',
  'confirm15_and_60':'60分K底背離完成後，同日再達15根連續條件（不重算全市場RS）'
@@ -69,7 +71,11 @@ def download(code,frame,start,end,key,lim):
         time.sleep(4)
     return {},'network'
 
-def hourly_events(hours,dates):
+def negative_histogram_repair(previous_two,current):
+    """Strict improvement in three consecutive completed bars, all below zero."""
+    return len(previous_two)==2 and previous_two[0]<previous_two[1]<current<0
+
+def hourly_events(hours,dates,momentum_state=None):
     """Only completed hours. Previous swing low needs a right neighbor, already observed.
     No future bar needed for the current lower low. No incomplete last hour."""
     recent=[];ema12=ema26=dea=0.;events={};ready={}
@@ -82,6 +88,8 @@ def hourly_events(hours,dates):
             else:ema12+=(b[3]-ema12)*2/13;ema26+=(b[3]-ema26)*2/27
             dif=ema12-ema26;dea+=(dif-dea)*2/10;hist=dif-dea
             ready[d,m+60]=len(recent)>=59
+            if momentum_state is not None:
+                momentum_state[d,m+60]=ready[d,m+60] and negative_histogram_repair([x[2] for x in recent[-2:]],hist)
             if len(recent)>=59:
                 # Latest confirmed swing low among past 20 complete bars; pivot not last prior bar.
                 candidates=[j for j in range(max(1,len(recent)-20),len(recent)-1) if recent[j][0][2]<recent[j-1][0][2] and recent[j][0][2]<=recent[j+1][0][2]]
@@ -97,14 +105,21 @@ def hourly_events(hours,dates):
             recent.append((b,dif,hist))
     return events,ready
 
-def replay(plan,mins,events,ready,date):
+def replay(plan,mins,events,ready,date,momentum_state=None):
     """Same pre-open plan, strict consecutive minutes, entry only after bar completion."""
     if not mins or not ready.get((date,60)):return {},False
     day_open=mins[min(mins)][0];lo=plan['low'];hi=plan['upper']
     if abs(day_open/plan['prevclose']-1)>.12:return {},True
     streak=0;active=None;pending=set();buys={}
+    hour_ready=hist_repair=False
+    momentum_state=momentum_state or {}
     for m in range(MINUTES):
         b=mins.get(m)
+        # A completed hourly bar becomes knowable exactly at the boundary.
+        # Missing/new failing bars invalidate the prior gate; never use tomorrow or an unfinished bar.
+        if m in (60,120,180,240):
+            hour_ready=ready.get((date,m),False)
+            hist_repair=hour_ready and momentum_state.get((date,m),False)
         # 60-minute candles ending exactly here are complete, e.g. 09:00 ends 10:00.
         event=events.get((date,m))
         if event and m<MINUTES and lo-EPS<=event['close']<=hi+EPS and event['close']>day_open:
@@ -113,6 +128,8 @@ def replay(plan,mins,events,ready,date):
         if b and active is not None and b[0]<active:active=None
         if b:
             for r in sorted(pending):
+                if r=='confirm15_hour_ready' and not hour_ready:continue
+                if r=='confirm15_macd_repair' and not hist_repair:continue
                 if r not in buys and lo-EPS<=b[0]<=hi+EPS and b[0]>day_open and b[0]/plan['prevclose']<1.095:
                     # Conservatively exclude opens within 0.5 percentage points of limit-up; do not use future minute OHLC.
                     buys[r]=b[0]
@@ -121,7 +138,7 @@ def replay(plan,mins,events,ready,date):
         ok=b is not None and lo-EPS<=b[3]<=hi+EPS and b[3]>day_open
         streak=streak+1 if ok else 0
         if streak>=15:
-            pending.add('confirm15')
+            pending.update(('confirm15','confirm15_hour_ready','confirm15_macd_repair'))
             if active is not None:pending.add('confirm15_and_60')
     return buys,True
 
@@ -137,11 +154,12 @@ def main():
     def one(c):
         h,he=download(c,60,'2026-10-01','2026-12-18',key,lim)
         m,me=download(c,1,'2026-11-09','2026-12-18',key,lim)
-        ev,ready=hourly_events(h,daily_dates)
+        momentum={}
+        ev,ready=hourly_events(h,daily_dates,momentum)
         results={}
         for d,day in days.items():
             if c not in day['plans']:continue
-            plan=day['plans'][c];buys,ok=replay(plan,m.get(d,{}),ev,ready,d)
+            plan=day['plans'][c];buys,ok=replay(plan,m.get(d,{}),ev,ready,d,momentum)
             results[d]=(buys,ok,plan['exit_close'])
         return c,results,he,me
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -161,7 +179,7 @@ def main():
     accepted={d for d,q in coverage.items() if q['planned'] and q['complete_warmup_and_minute']/q['planned']>=.9}
     scope={'all':lambda d:True,'bull':lambda d:days[d]['regime']=='bull','bear':lambda d:days[d]['regime']=='bear','sideways':lambda d:days[d]['regime']=='sideways','deep_bear':lambda d:days[d]['deep']}
     stats={name:{r:summarize([x for d in accepted if fn(d) for x in records[d,r]]) for r in RULES} for name,fn in scope.items()}
-    out={'schema_version':1,'status':'ready' if len(accepted)>=.8*len(days) else 'insufficient_coverage','source_commit':source['source_commit'],'date_range':[start,end],'warmup_start':'20261001','rules':RULES,'stats':stats,'candidate_symbols':len(codes),'accepted_days':len(accepted),'total_days':len(days),'zero_candidate_days':len(all_days)-len(days),'coverage':{d:dict(q) for d,q in coverage.items()},'source_errors':dict(errors),'methodology':'Only prior-close candidate list (estimated rise ≤5%, liquidity ≥2000, price ≤100) is queried. No current full-market RS. Full 60min bars only (09:00–13:00), minimum 60 contiguous complete bars, 20-hour confirmed swing low; next traded minute open conditional fill; sell third trading session close incl entry. Same warmup and daily coverage gate across strategies; no real order or raw candles published.'}
+    out={'schema_version':1,'status':'ready' if len(accepted)>=.8*len(days) else 'insufficient_coverage','source_commit':source['source_commit'],'date_range':[start,end],'warmup_start':'20261001','rules':RULES,'stats':stats,'candidate_symbols':len(codes),'accepted_days':len(accepted),'total_days':len(days),'zero_candidate_days':len(all_days)-len(days),'coverage':{d:dict(q) for d,q in coverage.items()},'source_errors':dict(errors),'comparison_revision':'macd-negative-shrink-2-v1','methodology':'The original 15-minute strategy is unchanged. The timing control and MACD variant both require a completed same-day 60m bar, evaluated at the next-minute open boundary; MACD histogram must remain negative and increase twice in the last three completed bars. No new-low requirement. Only prior-close candidate list (estimated rise ≤5%, liquidity ≥2000, price ≤100) is queried. No current full-market RS. Full 60min bars only (09:00–13:00), minimum 60 contiguous complete bars, 20-hour confirmed swing low; next traded minute open conditional fill; sell third trading session close incl entry. Same warmup and daily coverage gate across strategies; no real order or raw candles published.'}
     a.output.write_text(json.dumps(out,ensure_ascii=False,separators=(',',':'))+'\n')
     print(json.dumps({k:out[k] for k in ('status','accepted_days','total_days','candidate_symbols','stats')},ensure_ascii=False),flush=True)
     if out['status']!='ready':raise SystemExit('Insufficient comparable intraday coverage')

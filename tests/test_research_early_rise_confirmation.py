@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 from research_early_rise_confirmation import *
-from research_early_rise_intraday import replay, hourly_events
+from research_early_rise_intraday import replay, hourly_events, negative_histogram_repair
 
 def bar(o,c=None,v=1000):
     c=o if c is None else c
@@ -44,6 +44,33 @@ class Tests(unittest.TestCase):
     self.assertEqual(out,{'divergence60':10.4,'divergence_reversal60':10.4})
     self.assertEqual(replay(p,m,event,{},d),({},False))
     self.assertFalse(hourly_events({d:{0:bar(10)}},[d])[1][d,60])
+ def test_macd_negative_repair_strict(self):
+    self.assertTrue(negative_histogram_repair([-3,-2],-1))
+    for past,current in [([-3,-3],-1),([-2,-3],-1),([-3,-2],0),([-3,-2],1),([-3],-1)]:
+        self.assertFalse(negative_histogram_repair(past,current))
+ def test_macd_timing_control_and_no_lookahead(self):
+    d='20261218';p={'low':10.2,'upper':10.8,'prevclose':10,'exit_close':11}
+    m={0:bar(10.1),**{i:bar(10.25,10.3) for i in range(1,125)}}
+    ready={(d,60):True,(d,120):True}
+    momentum={(d,60):False,(d,120):True}
+    # Hourly value at 120 must not change any pre-120 execution.
+    out,ok=replay(p,m,{},ready,d,momentum)
+    self.assertTrue(ok)
+    self.assertEqual(out,{'confirm15':10.25,'confirm15_hour_ready':10.25,'confirm15_macd_repair':10.25})
+    prefix={i:b for i,b in m.items() if i<120}
+    self.assertNotIn('confirm15_macd_repair',replay(p,prefix,{},ready,d,momentum)[0])
+    self.assertIn('confirm15_hour_ready',replay(p,prefix,{},ready,d,momentum)[0])
+    # Distinct prices prove the delay control and actual new boundary fill.
+    m[16]=bar(10.31,10.3);m[60]=bar(10.41,10.3);m[120]=bar(10.51,10.3)
+    self.assertEqual(replay(p,m,{},ready,d,momentum)[0],{'confirm15':10.31,'confirm15_hour_ready':10.41,'confirm15_macd_repair':10.51})
+ def test_macd_gate_expires_at_new_hour(self):
+    d='20261218';p={'low':10.2,'upper':10.8,'prevclose':10,'exit_close':11}
+    m={0:bar(10.1),**{i:bar(10.25,10.3) for i in range(105,122)}}
+    ready={(d,60):True,(d,120):True}
+    out=replay(p,m,{},ready,d,{(d,60):True,(d,120):False})[0]
+    self.assertIn('confirm15_hour_ready',out)
+    self.assertNotIn('confirm15_macd_repair',out)
+    self.assertNotIn('confirm15_hour_ready',replay(p,m,{}, {(d,60):True},d,{(d,60):True})[0])
  def test_candidate_future_independent(self):
     f={'close':10,'gain':.1,'loss':.2,'avg4':9.95,'peak59':20,'retcap':12,'rsbase':10,'nextvol':3000}
     a=potential_plan(f,0)
