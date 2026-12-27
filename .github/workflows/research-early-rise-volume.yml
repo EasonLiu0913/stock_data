@@ -1,0 +1,126 @@
+name: "[07 研究] 起漲縮量放量與同時段量能回測"
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/research_early_rise_volume.py
+      - scripts/research_early_rise_sameclock_volume.py
+      - tests/test_research_early_rise_volume.py
+      - .github/workflows/research-early-rise-volume.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+# Share the existing Fugle research concurrency group, so free API limits are not pooled.
+concurrency:
+  group: early-rise-confirmation-research
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout research code and pinned baseline
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/research_early_rise_confirmation.py
+            /scripts/research_early_rise_intraday.py
+            /scripts/research_early_rise_volume.py
+            /scripts/research_early_rise_sameclock_volume.py
+            /tests/test_research_early_rise_volume.py
+            /public/early-rise-confirmation-daily.json
+            /public/early-rise-volume-daily.json
+            /public/early-rise-volume-minute.json
+      - name: Regression tests
+        run: python3 -m unittest discover -s tests -p test_research_early_rise_volume.py -v
+      - name: Verify original source pin
+        id: source
+        run: |
+          python3 - <<'PY'
+          import os,json,re
+          x=json.load(open('public/early-rise-confirmation-daily.json'))
+          assert x['status']=='ready' and re.fullmatch('[a-f0-9]{40}',x['source_commit'])
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('sha='+x['source_commit']+'\n')
+          PY
+      - name: Checkout exact pinned daily source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: research-price-data
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data_twse/twse_industry_Stock.json
+            /data_twse_market_chart/market_chart.json
+            /data_history_sma/*.json
+            /data_fubon/*_sma.json
+          persist-credentials: false
+      - name: Reproduce base and run daily volume variants
+        run: |
+          set -euo pipefail
+          cp public/early-rise-confirmation-daily.json "$RUNNER_TEMP/baseline.json"
+          python3 -u scripts/research_early_rise_volume.py --root research-price-data --baseline "$RUNNER_TEMP/baseline.json" --output "$RUNNER_TEMP/volume-daily.json" --plans "$RUNNER_TEMP/volume-plans.json"
+      - name: Publish daily aggregate and preserve source pin
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 - <<'PY'
+          import json,os
+          p=os.path.join(os.environ['RUNNER_TEMP'],'volume-daily.json')
+          x=json.load(open(p));assert x['status']=='ready'
+          x['producer_run_id']=os.environ['GITHUB_RUN_ID']
+          open(p,'w').write(json.dumps(x,ensure_ascii=False,separators=(',',':'))+'\n')
+          PY
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            cmp public/early-rise-confirmation-daily.json "$RUNNER_TEMP/baseline.json"
+            cp "$RUNNER_TEMP/volume-daily.json" public/early-rise-volume-daily.json
+            git add public/early-rise-volume-daily.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "data: publish early-rise daily volume and secondary breakout results"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep "$((attempt*10))"
+          done
+          exit 1
+      - name: Compare same-clock volume using only candidate minute data
+        env:
+          FUGLE_API_KEY: ${{ secrets.FUGLE_API_KEY }}
+        run: python3 -u scripts/research_early_rise_sameclock_volume.py --plans "$RUNNER_TEMP/volume-plans.json" --baseline "$RUNNER_TEMP/baseline.json" --output "$RUNNER_TEMP/volume-minute.json"
+      - name: Publish only matched intraday aggregate
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os
+          p=os.path.join(os.environ['RUNNER_TEMP'],'volume-minute.json')
+          x=json.load(open(p));assert x['status']=='ready' and x['accepted_days']>=0.8*x['total_days']
+          x['producer_run_id']=os.environ['GITHUB_RUN_ID']
+          open(p,'w').write(json.dumps(x,ensure_ascii=False,separators=(',',':'))+'\n')
+          PY
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            cmp public/early-rise-confirmation-daily.json "$RUNNER_TEMP/baseline.json"
+            cmp public/early-rise-volume-daily.json "$RUNNER_TEMP/volume-daily.json"
+            cp "$RUNNER_TEMP/volume-minute.json" public/early-rise-volume-minute.json
+            git add public/early-rise-volume-minute.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "data: publish matched same-clock volume confirmation results"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep "$((attempt*10))"
+          done
+          exit 1
+  deploy:
+    needs: research
+    # If minute access is denied, publish the verified independent daily results anyway.
+    if: ${{ always() && needs.research.result != 'cancelled' }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
