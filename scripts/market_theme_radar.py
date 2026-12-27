@@ -46,7 +46,7 @@ def event(src,title,url,pub,publisher=None,publisher_url=None,tickers=(),status=
     return {"id":identity(title)+"-"+pub[:10],"title":title,"url":link(url),"published_at":pub,"precision":precision,"source_id":src["id"],"publisher":publisher,"publisher_url":publisher_url if publisher_url and publisher_url.startswith("https://") else None,"trust":src["trust"],"tickers":sorted(explicit),"status":status or ("報導／待查證" if src["trust"]=="aggregator" else "公開公告")}
 # Public content retention is policy-bound; no body is copied merely because a URL is public.
 CONTENT_NS="{http://purl.org/rss/1.0/modules/content/}encoded"
-GOV_HOSTS={"federal_register":{"www.federalregister.gov","www.govinfo.gov","govinfo.gov","federalregister.gov"},"ustr":{"ustr.gov","www.ustr.gov"},"doe":{"energy.gov","www.energy.gov"},"fda":{"fda.gov","www.fda.gov"},"nasa":{"nasa.gov","www.nasa.gov","science.nasa.gov"}}
+GOV_HOSTS={"federal_register":{"www.federalregister.gov","www.govinfo.gov","govinfo.gov","federalregister.gov"},"ustr":{"ustr.gov","www.ustr.gov"},"doe":{"energy.gov","www.energy.gov"},"fda":{"fda.gov","www.fda.gov"},"nasa":{"nasa.gov","www.nasa.gov","science.nasa.gov"},"fed_press":{"www.federalreserve.gov","federalreserve.gov"},"moea_news":{"www.moea.gov.tw","moea.gov.tw"}}
 def body_allowed_url(src,url):
     try:
         u=urllib.parse.urlsplit(url or "")
@@ -207,7 +207,14 @@ def collect_source(src,now,fetch=read_url,lookback=14):
             return cutoff<=pub_day(e)<=now.date()+dt.timedelta(days=1) and (e["precision"]=="date" or when(e["published_at"])<=finish+dt.timedelta(minutes=5))
         recent=[e for e in rows if valid(e)]
         for e in recent:e["observed_at"]=stamp(finish)
-        return {"id":src["id"],"status":"ok" if recent else "no_recent_items","checked_at":stamp(finish),"recent_count":len(recent),"feed_item_count":len(rows),"possibly_capped":len(rows)>=src.get("item_cap",50 if src["kind"]=="federal" else 100),"latest_publication":max((e["published_at"] for e in recent),default=None)},recent
+        cap=src.get("item_cap",50 if src["kind"]=="federal" else 100)
+        health={"id":src["id"],"status":"ok" if recent else "no_recent_items","checked_at":stamp(finish),"recent_count":len(recent),"feed_item_count":len(rows),"possibly_capped":len(rows)>=cap,"latest_publication":max((e["published_at"] for e in recent),default=None),"earliest_publication":min((e["published_at"] for e in recent),default=None),"earliest_feed_publication":min((e["published_at"] for e in rows),default=None)}
+        if src["kind"]=="federal":
+            meta=json.loads(raw);available=meta.get("count")
+            if isinstance(available,int) and available>=0:
+                returned=len(meta.get("results",[]))
+                health.update({"available_count":available,"returned_record_count":returned,"possibly_capped":available>returned or len(rows)>=cap})
+        return health,recent
     except Exception as exc:
         return {"id":src["id"],"status":"unavailable","checked_at":stamp(dt.datetime.now(UTC) if fetch is read_url else now),"recent_count":None,"error":str(exc)[:180]},[]
 def historical(e):
@@ -312,7 +319,11 @@ def evaluate_event(e,prices,asof):
         if not all(d in b for d in days):continue
         if any(abs(b[d]["open"]/b[days[i-1]]["close"]-1)>.30 for i,d in enumerate(days) if i):continue
         returns=(b[days[2]]["close"]/b[days[0]]["open"]-1)*100
-        hits=[i+1 for i,d in enumerate(days) if (m:=price_metrics(b,d,benchmark)) and m["return_pct"]>=5 and m["above_ma5"]]
+        # All five sessions must be scoreable, including each session's 20-day
+        # warmup. Missing warmup is pending, not a permanently archived miss.
+        metrics=[price_metrics(b,d,benchmark) for d in days]
+        if any(m is None for m in metrics):continue
+        hits=[i+1 for i,m in enumerate(metrics) if m["return_pct"]>=5 and m["above_ma5"]]
         out.append({"id":e["id"]+":"+ticker,"event_id":e["id"],"source_id":mapped["source_id"],"ticker":ticker,"entry_day":days[0],"exit_day":days[2],"mature_day":days[4],"return_3d_pct":round(returns,3),"first_5pct_ma5_session":hits[0] if hits else None,"method":"next_full_session_open_to_third_close; no fees"})
     return out
 def scorecard(cfg,events,outcomes):
@@ -403,7 +414,8 @@ def main():
     target=archive/(daily["date"]+".json")
     if target.exists():
         old=json.loads(target.read_text(encoding="utf8"))
-        old_status={x["id"]:x["status"] for x in old.get("health",[])};new_status={x["id"]:x["status"] for x in daily["health"]}
+        # Meaningful coverage changes must be saved even when no new title appears.
+        old_status={x["id"]:{k:v for k,v in x.items() if k!="checked_at"} for x in old.get("health",[])};new_status={x["id"]:{k:v for k,v in x.items() if k!="checked_at"} for x in daily["health"]}
         public_file=ROOT/"public/market-theme-radar-data.json"
         if not daily["observations"] and not daily["outcomes"] and old_status==new_status and old.get("price_date")==daily["price_date"] and old.get("price_coverage")==daily["price_coverage"] and old.get("groups")==daily["groups"] and public_file.exists():
             print("No new observations, price or coverage changes; retained daily checkpoint.");return

@@ -108,6 +108,40 @@ class RadarTest(unittest.TestCase):
         self.assertEqual(r.evaluate_event(e,{"SPY":b,"X":b},"2026-12-26"),[])
         x=r.evaluate_event(e,{"SPY":b,"X":b},"2026-12-29")[0]
         self.assertEqual(x["entry_day"],"2026-12-24");self.assertEqual(x["exit_day"],"2026-12-26");self.assertEqual(x["mature_day"],"2026-12-28")
+    def test_maturity_waits_for_full_warmup_then_replays(self):
+        days=[(dt.date(2026,12,1)+dt.timedelta(days=i)).isoformat() for i in range(30)]
+        b={d:{"open":100+i,"high":104+i,"low":99+i,"close":102+i,"volume":1000} for i,d in enumerate(days)}
+        e={"id":"event","source_id":"issuer","first_seen_at":"2026-12-23T20:00:00Z","historical_discovery":False,"tickers":["X"]}
+        missing={d:v for d,v in b.items() if d!=days[10]}
+        self.assertTrue(all(d in missing for d in days[23:28]))
+        pending=r.evaluate_event(e,{"SPY":b,"X":missing},"2026-12-29")
+        self.assertEqual(pending,[])
+        cfg={"sources":[{"id":"issuer"}]}
+        self.assertIsNone(r.scorecard(cfg,[{"source_id":"issuer","historical_discovery":False}],pending)[0]["no_hit"])
+        results=r.evaluate_event(e,{"SPY":b,"X":b},"2026-12-29")
+        self.assertEqual(len(results),1);self.assertIsNone(results[0]["first_5pct_ma5_session"])
+        self.assertEqual(r.scorecard(cfg,[{"source_id":"issuer","historical_discovery":False}],results)[0]["no_hit"],1)
+        # Even a real hit cannot be frozen until all five sessions can be scored.
+        hit={d:dict(v) for d,v in b.items()}
+        hit[days[24]]["close"]=140;hit[days[24]]["high"]=141
+        self.assertEqual(r.evaluate_event(e,{"SPY":b,"X":hit},"2026-12-29")[0]["first_5pct_ma5_session"],2)
+        self.assertEqual(r.evaluate_event(e,{"SPY":b,"X":{d:v for d,v in hit.items() if d!=days[10]}},"2026-12-29"),[])
+    def test_federal_coverage_separates_access_and_total(self):
+        src={"id":"federal_register","name":"Federal Register","kind":"federal","trust":"official","url":"https://www.federalregister.gov/api/v1/documents.json?per_page=100","item_cap":100}
+        raw=json.dumps({"count":75,"results":[{"title":"Rule","html_url":"https://www.federalregister.gov/documents/example","publication_date":"2026-12-21","type":"Notice"}]}).encode()
+        h,obs=r.collect_source(src,self.now,lambda _:raw)
+        self.assertEqual(h["status"],"ok")
+        self.assertEqual(h["available_count"],75);self.assertEqual(h["returned_record_count"],1)
+        self.assertTrue(h["possibly_capped"]);self.assertEqual(h["earliest_publication"],"2026-12-21")
+    def test_new_government_rss_sources_and_allowed_hosts(self):
+        for sid,domain in [("moea_news","www.moea.gov.tw"),("fed_press","www.federalreserve.gov")]:
+            src={"id":sid,"name":"Official","kind":"rss","trust":"official","url":"https://"+domain+"/feed","content_policy":"government_release"}
+            raw=('<rss><channel><item><title>Official notice</title><link>https://'+domain+'/notice</link><pubDate>Thu, 24 Dec 2026 01:00:00 GMT</pubDate><description>Official release introduction</description></item></channel></rss>').encode()
+            health,obs=r.collect_source(src,self.now,lambda _:raw)
+            self.assertEqual(health["status"],"ok")
+            self.assertEqual(obs[0]["content"]["kind"],"rss_intro")
+            self.assertEqual(obs[0]["published_at"],"2026-12-24T01:00:00Z")
+            self.assertFalse(r.body_allowed_url(src,"https://example.com/notice"))
     def test_seed_provenance_and_registry(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         cfg=json.loads((root/"config/market-theme-sources.json").read_text())
