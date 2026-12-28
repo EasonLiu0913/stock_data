@@ -1,0 +1,80 @@
+name: "[07 研究] 深跌底部型態突破回測"
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/research_bottom_pattern.py
+      - tests/test_research_bottom_pattern.py
+      - .github/workflows/research-bottom-pattern.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bottom-pattern-research
+  cancel-in-progress: false
+jobs:
+  research:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout independent research code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/research_early_rise_confirmation.py
+            /scripts/research_bottom_pattern.py
+            /tests/test_research_bottom_pattern.py
+            /public/bottom-pattern-backtest-data.json
+      - name: Offline regression tests
+        run: python3 -m unittest discover -s tests -p test_research_bottom_pattern.py -v
+      - name: Checkout pinned daily OHLCV source
+        uses: actions/checkout@v7
+        with:
+          ref: 52ef7bb1bb1712fa81d507a98e368c51b303bb6e
+          path: research-price-data
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data_twse/twse_industry_Stock.json
+            /data_twse_market_chart/market_chart.json
+            /data_history_sma/*.json
+            /data_fubon/*_sma.json
+          persist-credentials: false
+      - name: Backtest causal three-bottom and inverse head-and-shoulders signals
+        run: |
+          set -euo pipefail
+          python3 -u scripts/research_bottom_pattern.py --root research-price-data --source 52ef7bb1bb1712fa81d507a98e368c51b303bb6e --start 20260310 --end 20261224 --output "$RUNNER_TEMP/bottom-pattern.json"
+      - name: Publish verified aggregate and event data only
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 - <<'PY'
+          import json,os
+          p=os.path.join(os.environ['RUNNER_TEMP'],'bottom-pattern.json')
+          d=json.load(open(p));assert d['status']=='ready' and d['accepted_days']>=.8*d['total_days']
+          d['producer_run_id']=os.environ['GITHUB_RUN_ID']
+          open(p,'w').write(json.dumps(d,ensure_ascii=False,separators=(',',':'))+'\n')
+          PY
+          for attempt in 1 2 3 4 5; do
+            git fetch --no-tags --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            cp "$RUNNER_TEMP/bottom-pattern.json" public/bottom-pattern-backtest-data.json
+            git add public/bottom-pattern-backtest-data.json
+            if git diff --cached --quiet; then exit 0; fi
+            git commit -m "data: publish independent bottom pattern backtest"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep "$((attempt*10))"
+          done
+          exit 1
+  deploy:
+    needs: research
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml
