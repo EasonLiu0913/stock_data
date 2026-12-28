@@ -1,0 +1,75 @@
+name: "[03 市場環境] Collect MOPS Material Announcements"
+
+on:
+  schedule:
+    - cron: '21 * * * *' # Taipei every hour at :21; includes weekends
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: mops-material-announcements
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.57.0-noble
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            tests
+            data_mops_material
+            public
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install pinned Playwright package (browser included in container)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Regression tests
+        run: node --test tests/collect_mops_material.test.js
+      - name: Collect listed-company official announcements
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/collect_mops_material.js | tee /tmp/market-material-result.json
+          {
+            echo '## Official MOPS actual collection'
+            echo '```json'
+            cat /tmp/market-material-result.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit only changed data
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add data_mops_material/daily/ public/market-material-data.json
+          if git diff --cached --quiet; then
+            echo 'UNCHANGED: no new data or verification evidence'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore: archive MOPS listed-company material announcements'
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            git fetch origin main --depth=2
+            git rebase origin/main
+            sleep 5
+          done
+          exit 1
+      # schedule-timing-summary:v2
+      - name: Write schedule timing summary
+        if: always() && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js

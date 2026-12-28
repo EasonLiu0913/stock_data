@@ -321,6 +321,19 @@ function buildRules() {
       },
     },
     {
+      workflow: 'collect-mops-material.yml',
+      semantic: 'calendar_date',
+      note: 'Official MOPS current-date listed-company announcements; prior Taipei calendar day can be explicit zero, but API-only recovery is not proof of live collection.',
+      check(c) {
+        const day = compact(addDays(iso(c.audit_date), -1));
+        if (day < '20261228') return {expected:[],actual:[],ok:true,missing:[]};
+        const file = 'data_mops_material/daily/'+day+'.json';
+        const p = readJson(file);
+        const ok = p?.date===day && p.version===1 && !!p.checked_at && Number.isInteger(p.source_count) && p.source_count>=0 && Array.isArray(p.records) && p.records.length>=p.source_count;
+        return {expected:[file],actual:exists(file)?[file]:[],ok:Boolean(ok),missing:ok?[]:[file+' (validated same-date official disclosure list)']};
+      },
+    },
+    {
       workflow: 'collect-market-theme-radar.yml',
       semantic: 'calendar_date',
       note: 'Public global news runs every calendar day independently of TWSE; audited prior Taipei calendar day to allow publication delay. Partial sources explicitly retained.',

@@ -62,12 +62,13 @@ test('audit registry covers every known scheduled workflow from the completed in
   const rules = buildRules();
   const names = rules.map((rule) => rule.workflow);
   assert.equal(new Set(names).size, names.length);
-  assert.equal(names.length, 51);
+  assert.equal(names.length, 52);
   for (const expected of [
     'build-tsmc-equipment-demand-dashboard.yml',
     'build-industry-heatmap.yml',
     'collect-active-etf-flow.yml',
     'collect-market-theme-radar.yml',
+    'collect-mops-material.yml',
     'crawl-cnn-fear-and-greed.yml',
     'crawl-eia-crude-spot.yml',
     'crawl-finra-margin-debt.yml',
@@ -97,6 +98,7 @@ test('source-owned and non-daily workflows are not mislabeled as market-date exa
   assert.equal(semantics['crawl-refined-product-tightness.yml'], 'source_observation_date');
   assert.equal(semantics['crawl-tdcc-shareholding-snapshot.yml'], 'source_observation_date');
   assert.equal(semantics['crawl-mops-monthly-revenue.yml'], 'revenue_month');
+  assert.equal(semantics['collect-mops-material.yml'], 'calendar_date');
   assert.equal(semantics['crawl-twse-quarterly-financial-quality.yml'], 'fiscal_quarter');
   assert.equal(semantics['momentum-history-replay.yml'], 'repository_versioned_snapshot');
   assert.equal(semantics['refresh-finmind-quarterly-financial-quality-due.yml'], 'repository_versioned_snapshot');
