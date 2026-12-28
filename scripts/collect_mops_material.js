@@ -46,7 +46,8 @@ async function collectBrowser(day,seen,old,{maxDetails=12}={}){
   if(!res||res.status()>=400)throw Error('official page HTTP '+res?.status());
   const listed=page.getByText('上市公司',{exact:true}).filter({visible:true});
   await listed.waitFor({timeout:45000});await listed.click();
-  const table=page.locator('table:visible').filter({hasText:'公司代號'});await table.waitFor({timeout:15000});
+  const table=page.locator('table:visible').filter({hasText:'公司代號'});
+  await Promise.any([table.waitFor({timeout:15000}),page.getByText('查無資料',{exact:true}).filter({visible:true}).waitFor({timeout:15000})]);
   const raw=await table.locator('tr').evaluateAll(trs=>trs.map(tr=>[...tr.querySelectorAll('td')].map(td=>td.innerText.trim())).filter(cols=>cols.length>=4&&/^\d{4}$/.test(cols[0])));
   const sourceText=await page.locator('body').innerText();
   const roc=String(Number(day.slice(0,4))-1911)+'/'+day.slice(4,6)+'/'+day.slice(6);
@@ -64,7 +65,7 @@ async function collectBrowser(day,seen,old,{maxDetails=12}={}){
     const content=fields['說明'];const time=normalize(fields['發言時間']);
     if(!content||rocDay(fields['發言日期'])!==day||subjectKey(fields['主旨'])!==subjectKey(r.title)||time.slice(0,5)!==r.published_at.slice(11,16)||!(await popup.locator('body').innerText()).includes(r.code))throw Error('detail identity mismatch');
     details.set(r.id,{published_at:published(day,time),precision:'second',sequence:normalize(fields['序號']),clause:normalize(fields['符合條款']),fact_date:rocDay(fields['事實發生日']),body_sha256:digest(content),detail_status:'verified_metadata',detail_checked_at:new Date().toISOString()});
-   }catch(e){console.warn('Official detail unavailable; preserve list:',String(e.message).slice(0,140));break}finally{if(popup)await popup.close()}
+   }catch(e){console.warn('Official detail unavailable; preserve list:',String(e.message).slice(0,140));details.set(r.id,{detail_status:'unverified',detail_checked_at:new Date().toISOString()});break}finally{if(popup)await popup.close()}
    await new Promise(resolve=>setTimeout(resolve,300));
   }
   return {rows,details,seen:actualSeen};

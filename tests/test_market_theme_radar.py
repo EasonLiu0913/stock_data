@@ -272,6 +272,45 @@ raw=null;local=null;await assert.rejects(newestRadar());
         self.assertEqual(later["observations"],[])
         self.assertEqual(second["events"][0]["first_seen_at"],e["first_seen_at"])
 
+    def test_reference_publisher_registry_and_explicit_identity(self):
+        cfg=json.loads((pathlib.Path(__file__).resolve().parents[1]/"config/market-theme-sources.json").read_text())
+        self.assertEqual(len(cfg["reference_publishers"]),21)
+        self.assertEqual(len({x["id"] for x in cfg["reference_publishers"]}),21)
+        src=next(x for x in cfg["sources"] if x["id"]=="news_ref_edn")
+        raw=b'<rss><channel><item><title>Example report</title><link>https://news.google.com/a</link><pubDate>Thu, 24 Dec 2026 03:00:00 GMT</pubDate><source url="https://money.udn.com">EDN</source></item><item><title>Wrong source</title><link>https://news.google.com/b</link><pubDate>Thu, 24 Dec 2026 03:00:00 GMT</pubDate><source url="https://example.com">Other</source></item></channel></rss>'
+        h,rows=r.collect_source(src,self.now,lambda _:raw)
+        self.assertEqual(h["recent_count"],1)
+        self.assertEqual(h["feed_item_count"],2)
+        self.assertEqual(rows[0]["publisher"],"EDN")
+        self.assertEqual(rows[0]["content"]["kind"],"metadata_only")
+
+    def test_public_clusters_preserve_all_headline_ids(self):
+        cfg={"sources":[self.src],"themes":[],"lookback_days":14,"publish_days":30,"max_public_events":500,"max_price_symbols":35,"candidates":[],"case_notes":[]}
+        raw=b'<rss><channel><item><title>TSMC production begins</title><link>https://example.com/one</link><pubDate>Thu, 24 Dec 2026 03:00:00 GMT</pubDate></item></channel></rss>'
+        daily,p=r.run(cfg,[],self.now,lambda _:raw,mode="news")
+        self.assertEqual([e["id"] for e in p["events"]],[x for c in p["event_clusters"] for x in c["member_event_ids"]])
+        self.assertEqual(p["event_clusters"][0]["company_mentions"],["台積電 / TSMC"])
+        self.assertEqual(p["cluster_scope"]["headline_count"],1)
+        self.assertEqual(len(daily["observations"]),1)
+
+    def test_grouped_event_frontend_keeps_original_links_and_raw_mode(self):
+        root=pathlib.Path(__file__).resolve().parents[1]
+        html=(root/"public/market-theme-radar.html").read_text()
+        app=html.split("<script>",1)[1].split("function init(d)",1)[0]
+        stub="""
+const assert=require('node:assert/strict');
+const els=Object.fromEntries(['search','theme','market','trust','recent','eventView','clusterSort','clusterNotice','count','timeline','more','referenceCount','referenceRows'].map(id=>[id,{value:'',innerHTML:'',textContent:'',hidden:false}]));
+global.document={getElementById:id=>els[id]};
+"""
+        run=r"""
+const r=(id,title,publisher,url)=>({id,title,publisher,url,trust:'aggregator',tickers:[],themes:[],market_tags:['tw'],published_at:'2026-12-28T01:00:00Z',first_seen_at:'2026-12-28T02:00:00Z',evidence:[{publisher,url,trust:'aggregator',published_at:'2026-12-28T01:00:00Z',status:'報導'}]});
+data={events:[r('a','First release','A','https://example.com/a'),r('b','Second report','B','https://example.com/b')],event_clusters:[{id:'z',title:'First release',member_event_ids:['a','b'],member_count:2,publisher_count:2,evidence_count:2,publishers:[{name:'A'},{name:'B'}],tickers:['2330.TW'],company_mentions:['台積電'],themes:[],market_tags:['tw'],first_published_at:'2026-12-28T01:00:00Z',first_published_publisher:'A',first_seen_at:'2026-12-28T02:00:00Z'}]};
+els.eventView.value='clusters';renderEvents();assert.match(els.count.textContent,/1 \/ 1/);assert.match(els.timeline.innerHTML,/2 媒體群組/);assert.match(els.timeline.innerHTML,/example.com\/a/);assert.match(els.timeline.innerHTML,/example.com\/b/);assert.match(els.timeline.innerHTML,/2330.TW/);
+els.search.value='2330';renderEvents();assert.match(els.count.textContent,/1 \/ 1/);els.search.value='';els.eventView.value='headlines';renderEvents();assert.match(els.count.textContent,/2 \/ 2/);
+renderReferences({reference_publishers:[{name:'來源',url:'https://example.com',reference_articles_7d:12,display_category:'專業媒體',status:'verified_discovery',discovery_source_ids:['a']}],source_health:[{id:'a',status:'ok',recent_count:4}]});assert.match(els.referenceRows.innerHTML,/1\/1 成功/);
+"""
+        subprocess.run(["node","-e",stub+app+run],check=True)
+
     def test_seed_provenance_and_registry(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         cfg=json.loads((root/"config/market-theme-sources.json").read_text())

@@ -4,6 +4,10 @@ from __future__ import annotations
 import argparse, concurrent.futures, datetime as dt, email.utils, hashlib, html, json, pathlib, re, statistics, urllib.parse, urllib.request, urllib.error, xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
+try:
+    from market_event_clusters import cluster_events
+except ModuleNotFoundError:
+    from scripts.market_event_clusters import cluster_events
 
 UTC=dt.timezone.utc
 NY=ZoneInfo("America/New_York")
@@ -169,6 +173,10 @@ def parse_rss(src,raw):
     for i in items:
         try:
             p=i.find("source")
+            # Targeted Google discovery queries still need source identity validation.
+            if domain:=src.get("reference_publisher_domain"):
+                host=publisher_host(p.attrib.get("url")) if p is not None else ""
+                if host!=domain and not host.endswith("."+domain):continue
             e=event(src,i.findtext("title"),i.findtext("link"),i.findtext("pubDate") or i.findtext("{http://purl.org/dc/elements/1.1/}date"),p.text if p is not None else None,p.attrib.get("url") if p is not None else None)
             if e:
                 e["content"]=feed_content(src,i,e["url"]);out.append(e)
@@ -208,7 +216,8 @@ def collect_source(src,now,fetch=read_url,lookback=14):
         recent=[e for e in rows if valid(e)]
         for e in recent:e["observed_at"]=stamp(finish)
         cap=src.get("item_cap",50 if src["kind"]=="federal" else 100)
-        health={"id":src["id"],"status":"ok" if recent else "no_recent_items","checked_at":stamp(finish),"recent_count":len(recent),"feed_item_count":len(rows),"possibly_capped":len(rows)>=cap,"latest_publication":max((e["published_at"] for e in recent),default=None),"earliest_publication":min((e["published_at"] for e in recent),default=None),"earliest_feed_publication":min((e["published_at"] for e in rows),default=None)}
+        raw_count=len(ET.fromstring(raw).findall(".//item")) if src.get("reference_publisher_domain") else len(rows)
+        health={"id":src["id"],"status":"ok" if recent else "no_recent_items","checked_at":stamp(finish),"recent_count":len(recent),"feed_item_count":raw_count,"possibly_capped":raw_count>=cap,"latest_publication":max((e["published_at"] for e in recent),default=None),"earliest_publication":min((e["published_at"] for e in recent),default=None),"earliest_feed_publication":min((e["published_at"] for e in rows),default=None)}
         if src["kind"]=="federal":
             meta=json.loads(raw);available=meta.get("count")
             if isinstance(available,int) and available>=0:
@@ -423,6 +432,11 @@ def run(cfg,prior,now,fetch=read_url,mode="full"):
     today=now.astimezone(TAIPEI).strftime("%Y%m%d")
     daily={"schema_version":1,"date":today,"checked_at":stamp(now),"health":health,"observations":new,"content_counts":content_counts(new),"collection_mode":mode,"price_checked_at":price_checked_at,"price_date":asof,"price_coverage":coverage,"groups":groups,"outcomes":fresh_outcomes}
     payload={"schema_version":1,"checked_at":stamp(now),"collection_mode":mode,"price_checked_at":price_checked_at,"price_date":asof,"price_coverage":daily["price_coverage"],"total_events":len(events),"recent_event_count":len(recent),"new_observations":len(new),"new_content_counts":daily["content_counts"],"source_health":health,"sources":cfg["sources"],"candidates":cfg["candidates"],"publisher_candidates":sorted(publishers.values(),key=lambda x:(-x["mentions"],x["name"]))[:40],"themes":groups,"events":recent[:cfg["max_public_events"]],"market_counts":tag_market_counts(recent[:cfg["max_public_events"]]),"scores":scorecard(cfg,list(events.values()),list(previous_outcomes.values())),"case_notes":cfg["case_notes"]}
+    # Presentation-layer candidates only; original archive and outcomes remain untouched.
+    payload["event_clusters"]=cluster_events(payload["events"])
+    payload["cluster_scope"]={"headline_count":len(payload["events"]),"candidate_group_count":len(payload["event_clusters"]),"within_public_snapshot":True}
+    payload["reference_publishers"]=cfg.get("reference_publishers",[])
+    payload["reference_publishers_metadata"]=cfg.get("reference_publishers_metadata",{})
     return daily,payload
 def content_counts(observations):
     return {kind:sum(e.get("content",{}).get("kind","metadata_only")==kind for e in observations) for kind in ("full_text","rss_body","rss_intro","metadata_only")}
@@ -444,7 +458,7 @@ def main():
         # Meaningful coverage changes must be saved even when no new title appears.
         old_status={x["id"]:{k:v for k,v in x.items() if k!="checked_at"} for x in old.get("health",[])};new_status={x["id"]:{k:v for k,v in x.items() if k!="checked_at"} for x in daily["health"]}
         public_file=ROOT/"public/market-theme-radar-data.json"
-        if not daily["observations"] and not daily["outcomes"] and old_status==new_status and old.get("price_date")==daily["price_date"] and old.get("price_coverage")==daily["price_coverage"] and old.get("groups")==daily["groups"] and public_file.exists() and "price_checked_at" in old and (args.mode=="news" or old.get("collection_mode")=="full"):
+        if not daily["observations"] and not daily["outcomes"] and old_status==new_status and old.get("price_date")==daily["price_date"] and old.get("price_coverage")==daily["price_coverage"] and old.get("groups")==daily["groups"] and public_file.exists() and json.loads(public_file.read_text(encoding="utf8")).get("event_clusters") is not None and json.loads(public_file.read_text(encoding="utf8")).get("reference_publishers")==payload["reference_publishers"] and "price_checked_at" in old and (args.mode=="news" or old.get("collection_mode")=="full"):
             print(json.dumps({"date":daily["date"],"mode":args.mode,"status":"UNCHANGED","new_observations":0,"sources_ready":sum(x["status"]=="ok" for x in daily["health"]),"sources_total":len(daily["health"]),"price_date":daily["price_date"],"checked_at":daily["checked_at"],"retained_checkpoint_at":old["checked_at"]},ensure_ascii=False));return
         daily["observations"]=old.get("observations",[])+daily["observations"];daily["content_counts"]=content_counts(daily["observations"]);daily["outcomes"]=old.get("outcomes",[])+daily["outcomes"]
     write_json(target,daily);write_json(ROOT/"public/market-theme-radar-data.json",payload)

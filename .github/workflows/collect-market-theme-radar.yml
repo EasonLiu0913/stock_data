@@ -43,7 +43,9 @@ jobs:
         with:
           node-version: '24'
       - name: Regression tests
-        run: python3 -m unittest discover -s tests -p 'test_market_theme_radar.py'
+        run: |
+          python3 -m unittest discover -s tests -p 'test_market_theme_radar.py'
+          python3 -m unittest discover -s tests -p 'test_market_event_clusters.py'
       - name: Select collection mode
         id: mode
         env:
