@@ -337,7 +337,27 @@ def scorecard(cfg,events,outcomes):
 def write_json(path,data):
     path.parent.mkdir(parents=True,exist_ok=True); temp=path.with_suffix(".tmp")
     temp.write_text(json.dumps(data,ensure_ascii=False,separators=(",",":"))+"\n",encoding="utf8");temp.replace(path)
-def run(cfg,prior,now,fetch=read_url):
+def cached_market(cfg,prior,group_events):
+    """Reuse the latest recorded completed-session snapshot, never refresh quotes in news mode."""
+    previous=max((a for a in prior if a.get("price_date") and a.get("price_coverage")),
+                 key=lambda a:a.get("price_checked_at") or a.get("checked_at",""),default=None)
+    if previous is None:
+        return None,{"expected":0,"valid_on_date":0,"errors":{},"stale_or_missing_date":{}},group_metrics(cfg,{},None,group_events),None
+    old_groups={g["id"]:g for g in previous.get("groups",[])}
+    empty_groups={g["id"]:g for g in group_metrics(cfg,{},None,group_events)}
+    groups=[]
+    for theme in cfg["themes"]:
+        gid=theme["id"]; group=old_groups.get(gid)
+        symbols=theme.get("tickers",[])
+        if group is None or group.get("expected")!=len(symbols) or any(m["ticker"] not in symbols for m in group.get("members",[])):
+            group=empty_groups[gid]
+        # A newly reported event cannot retrospectively confirm a prior day's price action.
+        groups.append({**group,"name":theme["name"],"event_count":empty_groups[gid]["event_count"]})
+    return previous["price_date"],previous["price_coverage"],groups,previous.get("price_checked_at") or previous.get("checked_at")
+
+
+def run(cfg,prior,now,fetch=read_url,mode="full"):
+    if mode not in ("full","news"):raise ValueError("invalid collection mode")
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as ex:
         fetched=list(ex.map(lambda s:collect_source(s,now,fetch,cfg["lookback_days"]),cfg["sources"]))
     health=[x[0] for x in fetched]
@@ -368,23 +388,28 @@ def run(cfg,prior,now,fetch=read_url):
         e["themes"]=topic_ids(e["title"],cfg);e["market_tags"]=market_tags(e,cfg)
     cutoff=now-dt.timedelta(days=cfg["publish_days"])
     recent=sorted([e for e in events.values() if when(e["first_seen_at"])>=cutoff],key=lambda e:(e["published_at"],e["first_seen_at"]),reverse=True)
-    fixed=list(dict.fromkeys(["SPY"]+[t for x in cfg["themes"] for t in x["tickers"]]))
-    # Explicit ticker mentions expand the coverage dynamically; no guesses from company names.
-    discovered=list(dict.fromkeys(t for e in recent if not e["historical_discovery"] for t in e["tickers"] if re.fullmatch(r"[A-Z]{1,5}",t)))
-    symbols=list(dict.fromkeys(fixed+discovered))[:cfg["max_price_symbols"]]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-        quote_results=list(ex.map(lambda t:quote(t,now,fetch),symbols))
-    prices={t:b for t,b,err in quote_results if b}
-    price_errors={t:err for t,b,err in quote_results if err}
-    asof=max(prices.get("SPY",{}),default=None)
-    if asof and (now.astimezone(NY).date()-dt.date.fromisoformat(asof)).days>5:asof=None
     previous_outcomes={o["id"]:o for a in prior for o in a.get("outcomes",[])}
     fresh_outcomes=[]
-    for e in recent:
-        for o in evaluate_event(e,prices,asof):
-            if o["id"] not in previous_outcomes:previous_outcomes[o["id"]]=o;fresh_outcomes.append(o)
     group_events=[x for x in recent if now-when(x["first_seen_at"])<=dt.timedelta(days=3) and not x["historical_discovery"]]
-    groups=group_metrics(cfg,prices,asof,group_events)
+    if mode=="full":
+        fixed=list(dict.fromkeys(["SPY"]+[t for x in cfg["themes"] for t in x["tickers"]]))
+        # Explicit ticker mentions expand the coverage dynamically; no guesses from company names.
+        discovered=list(dict.fromkeys(t for e in recent if not e["historical_discovery"] for t in e["tickers"] if re.fullmatch(r"[A-Z]{1,5}",t)))
+        symbols=list(dict.fromkeys(fixed+discovered))[:cfg["max_price_symbols"]]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            quote_results=list(ex.map(lambda t:quote(t,now,fetch),symbols))
+        prices={t:b for t,b,err in quote_results if b}
+        price_errors={t:err for t,b,err in quote_results if err}
+        asof=max(prices.get("SPY",{}),default=None)
+        if asof and (now.astimezone(NY).date()-dt.date.fromisoformat(asof)).days>5:asof=None
+        for e in recent:
+            for o in evaluate_event(e,prices,asof):
+                if o["id"] not in previous_outcomes:previous_outcomes[o["id"]]=o;fresh_outcomes.append(o)
+        groups=group_metrics(cfg,prices,asof,group_events)
+        coverage={"expected":len(symbols),"valid_on_date":sum(asof in b for b in prices.values()) if asof else 0,"errors":price_errors,"stale_or_missing_date":{t:max(b,default=None) for t,b in prices.items() if asof not in b}}
+        price_checked_at=stamp(now)
+    else:
+        asof,coverage,groups,price_checked_at=cached_market(cfg,prior,group_events)
     publishers={}
     discovery_sources={s["id"] for s in cfg["sources"] if s.get("discover_publishers",True)}
     verified_publisher_hosts={h for s in cfg["sources"] if (h:=publisher_host(s.get("publisher_url")))}
@@ -395,8 +420,8 @@ def run(cfg,prior,now,fetch=read_url):
                 k=ev["publisher"]; item=publishers.setdefault(k,{"name":k,"url":ev["publisher_url"],"mentions":0})
                 item["mentions"]+=1
     today=now.astimezone(TAIPEI).strftime("%Y%m%d")
-    daily={"schema_version":1,"date":today,"checked_at":stamp(now),"health":health,"observations":new,"content_counts":content_counts(new),"price_date":asof,"price_coverage":{"expected":len(symbols),"valid_on_date":sum(asof in b for b in prices.values()) if asof else 0,"errors":price_errors,"stale_or_missing_date":{t:max(b,default=None) for t,b in prices.items() if asof not in b}},"groups":groups,"outcomes":fresh_outcomes}
-    payload={"schema_version":1,"checked_at":stamp(now),"price_date":asof,"price_coverage":daily["price_coverage"],"total_events":len(events),"recent_event_count":len(recent),"new_observations":len(new),"new_content_counts":daily["content_counts"],"source_health":health,"sources":cfg["sources"],"candidates":cfg["candidates"],"publisher_candidates":sorted(publishers.values(),key=lambda x:(-x["mentions"],x["name"]))[:40],"themes":groups,"events":recent[:cfg["max_public_events"]],"market_counts":tag_market_counts(recent[:cfg["max_public_events"]]),"scores":scorecard(cfg,list(events.values()),list(previous_outcomes.values())),"case_notes":cfg["case_notes"]}
+    daily={"schema_version":1,"date":today,"checked_at":stamp(now),"health":health,"observations":new,"content_counts":content_counts(new),"collection_mode":mode,"price_checked_at":price_checked_at,"price_date":asof,"price_coverage":coverage,"groups":groups,"outcomes":fresh_outcomes}
+    payload={"schema_version":1,"checked_at":stamp(now),"collection_mode":mode,"price_checked_at":price_checked_at,"price_date":asof,"price_coverage":daily["price_coverage"],"total_events":len(events),"recent_event_count":len(recent),"new_observations":len(new),"new_content_counts":daily["content_counts"],"source_health":health,"sources":cfg["sources"],"candidates":cfg["candidates"],"publisher_candidates":sorted(publishers.values(),key=lambda x:(-x["mentions"],x["name"]))[:40],"themes":groups,"events":recent[:cfg["max_public_events"]],"market_counts":tag_market_counts(recent[:cfg["max_public_events"]]),"scores":scorecard(cfg,list(events.values()),list(previous_outcomes.values())),"case_notes":cfg["case_notes"]}
     return daily,payload
 def content_counts(observations):
     return {kind:sum(e.get("content",{}).get("kind","metadata_only")==kind for e in observations) for kind in ("full_text","rss_body","rss_intro","metadata_only")}
@@ -406,21 +431,21 @@ def history_metadata(path):
         if e.get("content"):e["content"]=content_public(e["content"])
     return data
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--emit",action="store_true",help="collect, print daily and public output without writing");args=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument("--emit",action="store_true",help="collect, print daily and public output without writing");p.add_argument("--mode",choices=("full","news"),default="full",help="news only, or news and completed-session prices/outcomes");args=p.parse_args()
     config=json.loads((ROOT/"config/market-theme-sources.json").read_text(encoding="utf8"))
     archive=ROOT/"data_theme_radar/daily"; prior=[history_metadata(p) for p in sorted(archive.glob("*.json"))]
-    daily,payload=run(config,prior,dt.datetime.now(UTC))
+    daily,payload=run(config,prior,dt.datetime.now(UTC),mode=args.mode)
     if args.emit:print(json.dumps({"daily":daily,"payload":payload},ensure_ascii=False,separators=(",",":")));return
+    if all(h["status"]=="unavailable" for h in daily["health"]):raise SystemExit("all sources unavailable; retained previous archive")
     target=archive/(daily["date"]+".json")
     if target.exists():
         old=json.loads(target.read_text(encoding="utf8"))
         # Meaningful coverage changes must be saved even when no new title appears.
         old_status={x["id"]:{k:v for k,v in x.items() if k!="checked_at"} for x in old.get("health",[])};new_status={x["id"]:{k:v for k,v in x.items() if k!="checked_at"} for x in daily["health"]}
         public_file=ROOT/"public/market-theme-radar-data.json"
-        if not daily["observations"] and not daily["outcomes"] and old_status==new_status and old.get("price_date")==daily["price_date"] and old.get("price_coverage")==daily["price_coverage"] and old.get("groups")==daily["groups"] and public_file.exists():
-            print("No new observations, price or coverage changes; retained daily checkpoint.");return
+        if not daily["observations"] and not daily["outcomes"] and old_status==new_status and old.get("price_date")==daily["price_date"] and old.get("price_coverage")==daily["price_coverage"] and old.get("groups")==daily["groups"] and public_file.exists() and "price_checked_at" in old and (args.mode=="news" or old.get("collection_mode")=="full"):
+            print(json.dumps({"date":daily["date"],"mode":args.mode,"status":"UNCHANGED","new_observations":0,"sources_ready":sum(x["status"]=="ok" for x in daily["health"]),"sources_total":len(daily["health"]),"price_date":daily["price_date"],"checked_at":daily["checked_at"],"retained_checkpoint_at":old["checked_at"]},ensure_ascii=False));return
         daily["observations"]=old.get("observations",[])+daily["observations"];daily["content_counts"]=content_counts(daily["observations"]);daily["outcomes"]=old.get("outcomes",[])+daily["outcomes"]
     write_json(target,daily);write_json(ROOT/"public/market-theme-radar-data.json",payload)
-    print(json.dumps({"date":daily["date"],"new_observations":len(daily["observations"]),"sources_ready":sum(x["status"]=="ok" for x in daily["health"]),"price_date":daily["price_date"]},ensure_ascii=False))
-    if all(h["status"]=="unavailable" for h in daily["health"]):raise SystemExit("all sources unavailable; archive retains previous evidence")
+    print(json.dumps({"date":daily["date"],"mode":args.mode,"status":"UPDATED","checked_at":daily["checked_at"],"price_checked_at":daily["price_checked_at"],"sources_total":len(daily["health"]),"new_observations":payload["new_observations"],"daily_observations":len(daily["observations"]),"sources_ready":sum(x["status"]=="ok" for x in daily["health"]),"price_date":daily["price_date"]},ensure_ascii=False))
 if __name__=="__main__":main()

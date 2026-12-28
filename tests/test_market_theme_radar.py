@@ -1,4 +1,5 @@
-import datetime as dt, importlib.util, pathlib, unittest, json
+import datetime as dt, importlib.util, pathlib, unittest, json, subprocess, tempfile, sys, os, textwrap
+from unittest.mock import patch
 spec=importlib.util.spec_from_file_location("radar",pathlib.Path(__file__).resolve().parents[1]/"scripts/market_theme_radar.py")
 r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
 class RadarTest(unittest.TestCase):
@@ -142,6 +143,106 @@ class RadarTest(unittest.TestCase):
             self.assertEqual(obs[0]["content"]["kind"],"rss_intro")
             self.assertEqual(obs[0]["published_at"],"2026-12-24T01:00:00Z")
             self.assertFalse(r.body_allowed_url(src,"https://example.com/notice"))
+    def test_hourly_news_only_preserves_completed_market(self):
+        cfg={"sources":[self.src],"themes":[{"id":"minerals","name":"Minerals","tickers":["REA","MP"],"keywords":["Materials"]}],"lookback_days":14,"publish_days":30,"max_public_events":500,"max_price_symbols":35,"candidates":[],"case_notes":[]}
+        news=b'<rss><channel><item><title>Materials expansion</title><link>https://example.com/one</link><pubDate>Thu, 24 Dec 2026 03:00:00 GMT</pubDate></item></channel></rss>'
+        member={"ticker":"REA","close":10,"return_pct":5,"above_ma5":True,"red":True,"volume_ratio":2}
+        previous={"date":"20261223","checked_at":"2026-12-23T02:00:00Z","price_date":"2026-12-22","price_coverage":{"expected":3,"valid_on_date":2},"groups":[{"id":"minerals","name":"Minerals","event_count":0,"expected":2,"coverage":1,"rising":None,"above_ma5":None,"red_expansion":None,"level":"資料不足","members":[member]}],"observations":[],"outcomes":[]}
+        def fetch(url):
+            self.assertEqual(url,self.src["url"],"news mode must not call Yahoo")
+            return news
+        daily,payload=r.run(cfg,[previous],self.now,fetch,mode="news")
+        self.assertEqual(daily["collection_mode"],"news")
+        self.assertEqual(daily["price_checked_at"],previous["checked_at"])
+        self.assertEqual(daily["price_date"],previous["price_date"])
+        self.assertEqual(daily["price_coverage"],previous["price_coverage"])
+        self.assertEqual(daily["groups"][0]["members"],[member])
+        self.assertEqual(daily["groups"][0]["level"],"資料不足")
+        self.assertEqual(daily["groups"][0]["event_count"],1)
+        self.assertEqual(payload["new_observations"],1)
+        self.assertEqual(daily["outcomes"],[])
+        self.assertEqual(payload["events"][0]["first_seen_at"],r.stamp(self.now))
+        later=self.now+dt.timedelta(hours=1)
+        again,repeated=r.run(cfg,[previous,daily],later,fetch,mode="news")
+        self.assertEqual(again["observations"],[])
+        self.assertEqual(repeated["events"][0]["first_seen_at"],r.stamp(self.now))
+        self.assertEqual(repeated["price_checked_at"],previous["checked_at"])
+        fresh,p=r.run(cfg,[],self.now,fetch,mode="news")
+        self.assertIsNone(fresh["price_date"]); self.assertIsNone(p["price_checked_at"])
+        self.assertEqual(fresh["outcomes"],[])
+
+    def test_hourly_checkpoint_append_and_noop(self):
+        cfg={"sources":[self.src],"themes":[],"lookback_days":14,"publish_days":30,"max_public_events":500,"max_price_symbols":35,"candidates":[],"case_notes":[]}
+        news=b'<rss><channel><item><title>Materials expansion</title><link>https://example.com/one</link><pubDate>Thu, 24 Dec 2026 03:00:00 GMT</pubDate></item></channel></rss>'
+        later=b'<rss><channel><item><title>Second report</title><link>https://example.com/two</link><pubDate>Thu, 24 Dec 2026 04:30:00 GMT</pubDate></item></channel></rss>'
+        responses=[news,later,later]
+        with tempfile.TemporaryDirectory() as path:
+            root=pathlib.Path(path);(root/"config").mkdir();(root/"config/market-theme-sources.json").write_text(json.dumps(cfg))
+            target=root/"data_theme_radar/daily/20261224.json"
+            for i,raw in enumerate(responses):
+                moment=self.now+dt.timedelta(hours=i)
+                original=r.run
+                def collect(config,prior,_now,mode):
+                    return original(config,prior,moment,lambda _:raw,mode)
+                with patch.object(r,"ROOT",root),patch.object(r,"run",side_effect=collect),patch.object(sys,"argv",["radar","--mode","news"]):
+                    r.main()
+                saved=json.loads(target.read_text())
+                if i==0:self.assertEqual(len(saved["observations"]),1)
+                if i==1:
+                    self.assertEqual(len(saved["observations"]),2);checkpoint=target.read_bytes();public_checkpoint=(root/"public/market-theme-radar-data.json").read_bytes()
+                if i==2:
+                    self.assertEqual(target.read_bytes(),checkpoint);self.assertEqual((root/"public/market-theme-radar-data.json").read_bytes(),public_checkpoint)
+            self.assertEqual(saved["observations"][0]["observed_at"],r.stamp(self.now))
+            self.assertEqual(saved["observations"][1]["observed_at"],r.stamp(self.now+dt.timedelta(hours=1)))
+
+    def test_full_mode_still_refreshes_prices(self):
+        cfg={"sources":[self.src],"themes":[{"id":"minerals","name":"Minerals","tickers":["REA","MP"],"keywords":["Materials"]}],"lookback_days":14,"publish_days":30,"max_public_events":500,"max_price_symbols":35,"candidates":[],"case_notes":[]}
+        raw=b'<rss><channel><item><title>Materials expansion</title><link>https://example.com/one</link><pubDate>Thu, 24 Dec 2026 03:00:00 GMT</pubDate></item></channel></rss>'
+        days=[(dt.date(2026,11,27)+dt.timedelta(days=i)).isoformat() for i in range(27)]
+        bars={day:{"open":100+i,"high":104+i,"low":99+i,"close":102+i,"volume":1000} for i,day in enumerate(days)}
+        with patch.object(r,"quote",side_effect=lambda t,now,fetch:(t,bars,None)) as quote:
+            daily,payload=r.run(cfg,[],self.now,lambda _:raw,mode="full")
+        self.assertEqual({call.args[0] for call in quote.call_args_list},{"SPY","REA","MP"})
+        self.assertEqual(daily["price_date"],days[-1])
+        self.assertEqual(daily["price_checked_at"],r.stamp(self.now))
+        self.assertEqual(payload["price_coverage"]["valid_on_date"],3)
+        self.assertEqual(daily["groups"][0]["coverage"],2)
+
+    def test_schedule_mode_dispatch_contract(self):
+        root=pathlib.Path(__file__).resolve().parents[1]
+        workflow=(root/".github/workflows/collect-market-theme-radar.yml").read_text()
+        self.assertIn("cron: '10 * * * *'",workflow)
+        self.assertIn("cron: '40 22 * * *'",workflow)
+        self.assertIn("needs.collect.outputs.mode == 'full'",workflow)
+        mode_step=workflow.split("      - name: Select collection mode",1)[1].split("      - name:",1)[0]
+        bash=textwrap.dedent(mode_step.split("        run: |\n",1)[1])
+        with tempfile.TemporaryDirectory() as tmp:
+            for event,cron,manual,expected in [
+                ("schedule","10 * * * *","","news"),
+                ("schedule","40 22 * * *","","full"),
+                ("workflow_dispatch","","news","news"),
+                ("workflow_dispatch","","full","full")]:
+                output=pathlib.Path(tmp)/"output";output.unlink(missing_ok=True)
+                subprocess.run(["bash","-c",bash],env={**os.environ,"EVENT_NAME":event,"EVENT_SCHEDULE":cron,"INPUT_MODE":manual,"GITHUB_OUTPUT":str(output)},check=True)
+                self.assertEqual(output.read_text().strip(),"mode="+expected)
+
+    def test_browser_selects_newest_valid_snapshot_with_fallback(self):
+        root=pathlib.Path(__file__).resolve().parents[1]
+        html=(root/"public/market-theme-radar.html").read_text()
+        code=html.split("async function readRadar(url){",1)[1].split("newestRadar().then(init)",1)[0]
+        js="""const assert=require('node:assert/strict'); let raw,local;
+const payload=(date)=>({schema_version:1,checked_at:date,events:[],source_health:[],themes:[]});
+global.fetch=async (url)=>{const value=url.startsWith('https:')?raw:local;if(value===null)throw Error('offline');return {ok:true,json:async()=>value};};
+"""+"async function readRadar(url){"+code+"""
+(async()=>{const a=payload('2026-12-28T04:00:00Z'), b=payload('2026-12-28T05:00:00Z');
+raw=b;local=a;assert.equal(await newestRadar(),b);
+raw=null;assert.equal(await newestRadar(),a);
+raw={schema_version:99};assert.equal(await newestRadar(),a);
+raw=a;local=b;assert.equal(await newestRadar(),b);
+raw=null;local=null;await assert.rejects(newestRadar());
+})().catch(e=>{console.error(e);process.exitCode=1});"""
+        subprocess.run(["node","-e",js],check=True)
+
     def test_seed_provenance_and_registry(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         cfg=json.loads((root/"config/market-theme-sources.json").read_text())
