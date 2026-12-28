@@ -37,6 +37,13 @@ class PatternTests(unittest.TestCase):
         self.assertFalse(b.matched_patterns(a,59))
     def test_no_breakout(self):
         self.assertFalse(b.matched_patterns(example(breakout=72),59))
+    def test_300_price_cap(self):
+        a=[tuple(v*4 if k<4 else v for k,v in enumerate(row)) for row in example()]
+        self.assertEqual(b.FILTERS['liquid300'],(2000,300))
+        self.assertIsNone(b.outcome(a,59,3,300)[1])
+        self.assertEqual(b.outcome(a,59,3,100),(None,'price_cap'))
+        a=[tuple(v*1.1 if k<4 else v for k,v in enumerate(row)) for row in a]
+        self.assertEqual(b.outcome(a,59,3,300),(None,'price_cap'))
     def test_entry_exit_and_cap(self):
         a=example()
         self.assertEqual(b.outcome(a,59,3,50),(None,'price_cap'))

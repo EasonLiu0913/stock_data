@@ -10,6 +10,7 @@ import research_early_rise_confirmation as base
 HORIZONS=(1,3,5,10)
 SCOPES=('all','bull','bear','sideways','deep_bear')
 FILTERS={
+ 'liquid300': (2000,300),
  'liquid100': (2000,100),
  'liquid_any': (2000,None),
  'medium_any': (500,None),
