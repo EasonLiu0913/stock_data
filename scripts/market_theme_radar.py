@@ -299,8 +299,9 @@ def group_metrics(cfg,prices,asof,events):
         level="資料不足"
         if enough:
             level="起漲確認（待回測）" if ma/n>=.7 and strong>=3 and news else "初步轉強（待回測）" if breadth/n>=.6 and ma/n>=.5 and news else "僅有事件／觀察" if news else "量價觀察"
+        elif group.get("risk_only"):level="風險事件觀察（非買賣訊號）"
         elif not symbols:level="尚未建立股池"
-        out.append({"id":group["id"],"name":group["name"],"event_count":len(news),"coverage":n,"expected":len(symbols),"rising":breadth if enough else None,"above_ma5":ma if enough else None,"red_expansion":strong if enough else None,"level":level,"members":members})
+        out.append({"id":group["id"],"name":group["name"],**({"risk_only":True} if group.get("risk_only") else {}),"event_count":len(news),"coverage":n,"expected":len(symbols),"rising":breadth if enough else None,"above_ma5":ma if enough else None,"red_expansion":strong if enough else None,"level":level,"members":members})
     return out
 def evaluate_event(e,prices,asof):
     """Prospective research only, never credit pre-discovery publication."""

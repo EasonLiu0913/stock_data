@@ -243,6 +243,35 @@ raw=null;local=null;await assert.rejects(newestRadar());
 })().catch(e=>{console.error(e);process.exitCode=1});"""
         subprocess.run(["node","-e",js],check=True)
 
+    def test_geopolitical_and_transport_feeds_are_observation_only(self):
+        cfg=json.loads((pathlib.Path(__file__).resolve().parents[1]/"config/market-theme-sources.json").read_text())
+        ids={"news_geo_en","news_geo_zh","news_transport_en","news_transport_zh","cna_world"}
+        sources=[x for x in cfg["sources"] if x["id"] in ids]
+        self.assertEqual({x["id"] for x in sources},ids)
+        self.assertTrue(all(x["kind"]=="rss" and x["trust"]=="aggregator" and x["content_policy"]=="metadata_only" for x in sources))
+        for title,want in [("Lawmakers warn against military action", "geopolitical_risk"),("外交緊張與制裁升級", "geopolitical_risk"),("Shipping disruption threatens oil supply", "transport_risk"),("海峽封鎖恐造成能源供應中斷", "transport_risk")]:
+            self.assertIn(want,r.topic_ids(title,cfg))
+        self.assertNotIn("geopolitical_risk",r.topic_ids("New pharmaceutical clinical trial",cfg))
+        self.assertNotIn("transport_risk",r.topic_ids("New semiconductor factory",cfg))
+        self.assertIn("trade",r.topic_ids("外交緊張與制裁升級",cfg))
+        cfg={**cfg,"sources":[x for x in sources if x["id"]=="news_geo_en"]}
+        raw=b'<rss><channel><item><title>Lawmakers warn against military action</title><link>https://example.com/risk</link><pubDate>Wed, 23 Dec 2026 02:00:00 GMT</pubDate><description>Do not copy this body</description><source url="https://example.com">Publisher</source></item></channel></rss>'
+        daily,payload=r.run(cfg,[],self.now,lambda _:raw,mode="news")
+        e=payload["events"][0]
+        self.assertEqual(e["first_seen_at"],r.stamp(self.now))
+        self.assertNotEqual(e["first_seen_at"],e["published_at"])
+        self.assertEqual(e["tickers"],[])
+        self.assertEqual(e["trust"],"aggregator")
+        self.assertEqual(e["evidence"][0]["content"]["kind"],"metadata_only")
+        self.assertEqual(daily["outcomes"],[])
+        risk=next(g for g in payload["themes"] if g["id"]=="geopolitical_risk")
+        self.assertEqual(risk["event_count"],1)
+        self.assertEqual(risk["members"],[])
+        self.assertEqual(risk["level"],"風險事件觀察（非買賣訊號）")
+        later,second=r.run(cfg,[daily],self.now+dt.timedelta(hours=1),lambda _:raw,mode="news")
+        self.assertEqual(later["observations"],[])
+        self.assertEqual(second["events"][0]["first_seen_at"],e["first_seen_at"])
+
     def test_seed_provenance_and_registry(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         cfg=json.loads((root/"config/market-theme-sources.json").read_text())
