@@ -253,8 +253,13 @@ def _feature(event):
     # to match the same actor and stage.
     if BILL.search(text) and "export_control" in object_set:
         object_set=object_set|{"export_control_legislation"}
+    # Recurring ranking lists can differ solely by market and numbered part.
+    # Do not collapse those distinct reports despite high headline similarity.
+    listing_scope=frozenset(tag for tag,pattern in (("twse",r"上市(?:個股|股票|公司)|\btwse\b"),("tpex",r"上櫃(?:個股|股票|公司)|\btpex\b")) if re.search(pattern,text))
+    part=re.search(r"\(\s*([一二三四五六七八九十0-9]+)\s*\)\s*$|第([一二三四五六七八九十0-9]+)[篇部]",text)
+    part_key=next((x for x in part.groups() if x),None) if part else None
     return {"id":event["id"],"text":text,"normalized":key_text(text),"en":en,"han":han,"lang":lang,"phase":phase,
-            "direction":direction,"negative":bool(NEGATION.search(text)), "numbers":numbers,
+            "direction":direction,"negative":bool(NEGATION.search(text)), "numbers":numbers,"listing_scope":listing_scope,"part":part_key,
             "actors":actor_set,"objects":object_set,"roles":_role_parties(event.get("title")),"codes":frozenset(explicit_stock_codes(event)),
             "published":published,"date_only":event.get("precision")=="date" or bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}",str(event.get("published_at","")))),
             "seen":seen}
@@ -294,6 +299,10 @@ def _compatible(a,b):
     if a["negative"]!=b["negative"] and not (a["phase"]==b["phase"]=="legal_no_signature"):
         return False
     if a["direction"] and b["direction"] and a["direction"].isdisjoint(b["direction"]):
+        return False
+    if a["listing_scope"] and b["listing_scope"] and a["listing_scope"].isdisjoint(b["listing_scope"]):
+        return False
+    if (a["part"] or b["part"]) and a["part"]!=b["part"]:
         return False
     if _number_conflict(a["numbers"],b["numbers"]):
         return False

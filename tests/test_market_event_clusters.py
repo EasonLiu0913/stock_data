@@ -43,6 +43,10 @@ class EventClusterTests(unittest.TestCase):
         self.assertEqual(g["first_seen_at"],x["first_seen_at"])
         self.assertEqual(g["member_event_ids"],["a","b"])
 
+    def test_numbered_market_reports_are_not_a_single_event(self):
+        titles=["週一(28日)外資券商主要進出上市個股(一)","週一(28日)外資券商主要進出上市個股(二)","週一(28日)外資券商主要進出上櫃個股(一)","週一(28日)外資券商主要進出上櫃個股(二)"]
+        self.assertEqual(len(cluster_events([event(str(i),t) for i,t in enumerate(titles)])),4)
+
     def test_different_counterparty_or_location_or_numbers(self):
         titles=[
             ("Acme signs major solar panel supply agreement with Delta Corporation",
