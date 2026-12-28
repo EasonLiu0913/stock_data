@@ -1,0 +1,92 @@
+name: "[03 市場環境] 更新上市產業熱力圖"
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/build_industry_heatmap.py
+      - tests/test_build_industry_heatmap.py
+      - tests/industry_heatmap_frontend.test.js
+      - .github/workflows/build-industry-heatmap.yml
+      - public/industry-heatmap.html
+      - public/industry-heatmap.js
+  schedule:
+    - cron: '40 8 * * 1-5' # Taiwan 16:40, after MI_INDEX and T86
+    - cron: '40 13 * * 1-5' # Taiwan 21:40, late data recovery
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: industry-heatmap
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.publish.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build_industry_heatmap.py
+            /tests/test_build_industry_heatmap.py
+            /tests/industry_heatmap_frontend.test.js
+            /public/industry-heatmap.js
+            /data_history_sma/trading_days.json
+            /data_twse/twse_industry_Stock.json
+            /data_concept_stocks/concept-stock-lists.json
+            /data_concept_stocks/electronics-industry-lists.json
+            /data_research/industry-heatmap/
+            /public/industry-heatmap-data/
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Verify calculations and exact-date contracts
+        run: |
+          python3 -m unittest discover -s tests -p test_build_industry_heatmap.py -v
+          node --test tests/industry_heatmap_frontend.test.js
+      - name: Build and publish compact exact-date snapshots
+        id: publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3; do
+            git fetch --no-tags --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            python3 scripts/build_industry_heatmap.py --plan > /tmp/heatmap-source-paths.txt
+            {
+              printf '%s\n' /scripts/build_industry_heatmap.py /tests/test_build_industry_heatmap.py /data_history_sma/trading_days.json /data_twse/twse_industry_Stock.json /data_concept_stocks/concept-stock-lists.json /data_concept_stocks/electronics-industry-lists.json /data_research/industry-heatmap/ /public/industry-heatmap-data/
+              sed '/^$/d;s#^#/#' /tmp/heatmap-source-paths.txt
+            } | sort -u | git sparse-checkout set --no-cone --stdin
+            python3 scripts/build_industry_heatmap.py | tee /tmp/industry-heatmap-summary.json
+            cat /tmp/industry-heatmap-summary.json >> "$GITHUB_STEP_SUMMARY"
+            git add -- public/industry-heatmap-data data_research/industry-heatmap
+            if git diff --cached --quiet; then
+              echo 'ALREADY_COMPLETE: no source or output changed' >> "$GITHUB_STEP_SUMMARY"
+              echo 'changed=false' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git commit -m 'data: refresh industry heatmap snapshots'
+            if git push origin HEAD:main; then
+              echo 'changed=true' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo 'Concurrent repository update; rebuild against latest main'
+          done
+          exit 1
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml

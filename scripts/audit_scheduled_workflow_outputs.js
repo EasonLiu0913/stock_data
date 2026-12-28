@@ -309,6 +309,18 @@ function buildRules() {
       (c) => [`data_mops_monthly_revenue/${previousMonth(c.audit_date)}/monthly_revenue.json`],
       'Scheduled runs in the first half of the month collect the previous revenue month.'),
     {
+      workflow: 'build-industry-heatmap.yml',
+      semantic: 'market_date',
+      note: 'Exact-date TWSE listed ordinary stock heatmap; T86 missing records are explicitly nullable, no raw source crawl.',
+      check(c) {
+        if (c.target_trade_date < '20261228') return {expected:[],actual:[],ok:true,missing:[]};
+        const file = `public/industry-heatmap-data/${c.target_trade_date}.json`;
+        const p = readJson(file);
+        const ok = p?.version===1 && p.date===c.target_trade_date && p.universe>0 && p.quote_count>=.95*p.universe && p.total>0 && p.rows && Object.keys(p.rows).length===p.quote_count && !!p.source?.quote;
+        return {expected:[file],actual:exists(file)?[file]:[],ok:Boolean(ok),missing:ok?[]:[file+' (validated same-date snapshot)']};
+      },
+    },
+    {
       workflow: 'collect-market-theme-radar.yml',
       semantic: 'calendar_date',
       note: 'Public global news runs every calendar day independently of TWSE; audited prior Taipei calendar day to allow publication delay. Partial sources explicitly retained.',
