@@ -1,8 +1,9 @@
 name: "[01 台股資料] Collect CTBC 00406A Derivatives"
 
-# Live endpoint acceptance first. This manual run must create the dated
-# issuer-verified file before adding recurring schedule slots.
 on:
+  schedule:
+    - cron: '5 11 * * 1-5' # Taipei 19:05
+    - cron: '35 14 * * 1-5' # Taipei 22:35 fallback; valid snapshot is a no-op
   workflow_dispatch:
     inputs:
       date:
@@ -12,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: ctbc-00406a-derivatives
@@ -31,6 +33,8 @@ jobs:
           sparse-checkout: |
             /scripts/
             /config/
+            /.github/workflows/
+            /data_history_sma/non_trading_days.json
             /tests/ctbc-00406a-derivatives.test.js
             /tests/fixtures/ctbc-00406a-synthetic.json
             /data_active_etf_flow/derivatives/00406A/
@@ -39,16 +43,42 @@ jobs:
           node-version: '24'
       - name: Test exact dates, values, and dynamic token request
         run: node --test tests/ctbc-00406a-derivatives.test.js
-      - name: Collect exact-date issuer derivatives
+      - name: Resolve exact scheduled trading date
+        id: target
         env:
-          TARGET_DATE: ${{ inputs.date }}
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE_EXPR: ${{ github.event.schedule || '' }}
+          INPUT_DATE: ${{ inputs.date || '' }}
         run: |
           set -euo pipefail
-          node -e 'const s=require("./scripts/lib/twse_trading_day").getTradingDayStatus(process.env.TARGET_DATE); if(!s.calendarCovered||!s.isTradingDay) throw Error("Not a verified TWSE trading date");'
-          node scripts/collect_ctbc_00406a_derivatives.js "$TARGET_DATE"
-      - name: Commit validated derived snapshot only
+          if [ "$EVENT_NAME" = schedule ]; then
+            resolved=$(node scripts/resolve_scheduled_collection_date.js --schedule-advance-minutes 0 --event-name "$EVENT_NAME" --schedule "$SCHEDULE_EXPR" --policy same_trade_date --json)
+            TARGET_DATE=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
+            echo "Delay-safe scheduled date: $resolved"
+          else
+            TARGET_DATE="$INPUT_DATE"
+          fi
+          export TARGET_DATE
+          if ! node -e 'const s=require("./scripts/lib/twse_trading_day").getTradingDayStatus(process.env.TARGET_DATE); if(!s.calendarCovered) throw Error("Trading calendar not covered"); process.exit(s.isTradingDay?0:2);'; then
+            # Re-evaluate explicitly; only a confirmed closed date is a valid scheduled skip.
+            if [ "$EVENT_NAME" = schedule ] && node -e 'const s=require("./scripts/lib/twse_trading_day").getTradingDayStatus(process.env.TARGET_DATE);process.exit(s.calendarCovered&&!s.isTradingDay?0:1)'; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "NON_TRADING_DATE: $TARGET_DATE; no collection" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            exit 1
+          fi
+          echo "date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+      - name: Collect exact-date issuer derivatives
+        if: steps.target.outputs.skip == 'false'
         env:
-          TARGET_DATE: ${{ inputs.date }}
+          TARGET_DATE: ${{ steps.target.outputs.date }}
+        run: node scripts/collect_ctbc_00406a_derivatives.js "$TARGET_DATE"
+      - name: Commit validated derived snapshot only
+        if: steps.target.outputs.skip == 'false'
+        env:
+          TARGET_DATE: ${{ steps.target.outputs.date }}
         run: |
           set -euo pipefail
           FILE="data_active_etf_flow/derivatives/00406A/$TARGET_DATE.json"
@@ -71,3 +101,8 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Write schedule timing summary
+        if: always() && github.event_name == 'schedule'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js
