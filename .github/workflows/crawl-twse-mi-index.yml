@@ -41,6 +41,9 @@ concurrency:
 jobs:
   crawl-twse-mi-index:
     runs-on: ubuntu-24.04
+    outputs:
+      target_date: ${{ steps.existing.outputs.target_date }}
+      recover_daily_gainers: ${{ steps.recovery.outputs.needed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -231,6 +234,38 @@ jobs:
 
           echo "Failed to push TWSE MI_INDEX data after 5 attempts."
           exit 1
+      - name: Check for deferred 5% list after MI_INDEX is durable
+        id: recovery
+        if: steps.existing.outputs.waiting != 'true' && steps.existing.outputs.target_date != ''
+        shell: bash
+        env:
+          TARGET_DATE: ${{ steps.existing.outputs.target_date }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_DATE" =~ ^20[0-9]{6}$ ]] || { echo "Invalid target date"; exit 1; }
+          git fetch origin main
+          # No crawler, no data write. This is only a cheap existence preflight.
+          # The reusable list workflow revalidates the same date from latest main
+          # inside its existing concurrency group before producing anything.
+          nonempty() {
+            local size
+            size=$(git cat-file -s "origin/main:$1" 2>/dev/null) || return 1
+            [ "$size" -gt 0 ]
+          }
+          if ! nonempty "data_twse_mi_index/${TARGET_DATE}_twse_mi_index.json"; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::MI_INDEX not durable for $TARGET_DATE; no downstream call."
+          elif ! nonempty "data_fubon/fubon_${TARGET_DATE}_sma.json"; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::SMA not yet durable for $TARGET_DATE; keep normal SMA handoff."
+          elif nonempty "data_daily_gain_over_5/${TARGET_DATE}.json" && nonempty "data_daily_gain_over_5/market-summary/${TARGET_DATE}.json"; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::5% outputs already present for $TARGET_DATE."
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Recheck existing SMA quality and recover deferred 5% list for $TARGET_DATE."
+          fi
+
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
@@ -253,3 +288,17 @@ jobs:
           else
             echo '## 資料驗收：未驗證（未取得摘要工具）' >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  recover-daily-gainers:
+    name: MI_INDEX 到齊後重驗 SMA 並補做當日 5% 清單
+    needs: crawl-twse-mi-index
+    if: needs.crawl-twse-mi-index.result == 'success' && needs.crawl-twse-mi-index.outputs.recover_daily_gainers == 'true'
+    permissions:
+      actions: read
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/daily-gainers-over-5.yml
+    with:
+      date: ${{ needs.crawl-twse-mi-index.outputs.target_date }}
+      mi_index_recovery: true

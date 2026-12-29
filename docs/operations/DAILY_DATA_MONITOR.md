@@ -41,3 +41,10 @@ C 擴充既有 Scheduled Workflow Outputs，沿用 1303 分鐘補償及新增名
 - ChatGPT 分析專用排程沿用既有研究方式，不包含影片、不新增付費 API。只處理 S01 已通過且新聞或 AI 候選缺漏的日期；研究時使用相符的公開證據、完整股票順序、現行 contract，保留真實證據強度，沒有明確催化時不能杜撰。候選攜帶 `source_facts_sha256`、`source_news_sha256` 以綁定實際 Facts 與新聞內容，不重寫已合格資料。分析是盤後事後研究，不能作為事前預測。既有影片及 YouTube 安全鎖保持不變。
 - Publisher 只消費同日已通過 S01、新聞及 AI 候選的資料，不再自行重建 Facts。精確 pending push 立即發布，既有四個晚間／晨間排程同樣只找已收盤未完成日期；不將最新檔案或休市日當作目標。原有 legacy pending 仍須舊語意 snapshot gate；新候選兩個 SHA 必須同時相符。每次重新同步 main 後再次檢查 S01、候選、Facts、新聞 SHA，驗證新聞／AI schema、Unified 與 FINAL summary 來源和覆蓋後一併 commit。完整且內容相符的日期不重跑。
 - P2-05 理由分辨來源不全、缺 S01、收據雜湊不同；P2-06 分辨等待 S01、等待新聞研究、等待 ChatGPT 候選、等待驗證發布或候選過時；P2-07 保留正式上游驗收 gate。其證據仍是目標日期的真實檔案、實際成功 producer Action 和獨立 S01 Run，不以最新 green Action 代替。歷史正式驗收報告維持其檢查時間，不假造舊日結果。
+
+## MI_INDEX 晚到時補做 5% 清單（2026-12-29）
+
+- 12/28 富邦 SMA 於 20:50 已有 1,390/1,395 檔，但正式 gate 因當日 TWSE MI_INDEX 尚缺而拒絕。MI_INDEX 原 14:30 排程晚約 634 分鐘，次日 01:08 才寫入；SMA 下一輪 02:25 才通過並產生 37 檔清單。
+- MI_INDEX 成功寫入 main（或已驗證同日檔案存在）後，檢查最新 main 的同日 SMA checkpoint 與清單、market-summary 是否缺少。只在機會成立時直接呼叫既有 `daily-gainers-over-5.yml`，明確傳入來源 target_date 和 `mi_index_recovery: true`。不重新爬取富邦，不新增 cron 或 dispatch。
+- 既有清單 workflow 的 concurrency 內再次 checkout 最新 main，使用原 `sma_incremental_plan.js`／`sma_quality_gate.js`，正式日曆、同日官方成交值、整體覆蓋 ≥95%、核心股全數、重要股覆蓋 ≥98% 原封不動。缺資料、異日、品質未過、兩份下游檔案均已存在均安全跳過；若資料後來由 SMA 先完成，也不重複產生。此檢查不修改 SMA 或交易日曆，原 SMA 流程仍負責其維護。
+- 通過才沿用原清單產生、摘要 validator、main commit 和 Pages 發布路徑；Facts/S01/AI、預測 PIT 與 YouTube 上傳鎖不變。須以實際清單、成功 producer job 和日期確認完成，而非綠燈。

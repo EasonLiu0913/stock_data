@@ -28,6 +28,11 @@ on:
         required: false
         type: string
         default: ''
+      mi_index_recovery:
+        description: '只在同日 MI_INDEX 與既有 SMA 正式品質閘門通過、且清單／摘要缺少時補做'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -81,8 +86,35 @@ jobs:
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
+          MI_INDEX_RECOVERY: ${{ inputs.mi_index_recovery || false }}
         run: |
           set -euo pipefail
+
+          if [ "$MI_INDEX_RECOVERY" = "true" ]; then
+            # Exact caller date only. Check after fresh main checkout, inside the
+            # existing shared daily-gainers concurrency group. Never recrawl SMA.
+            [[ "$INPUT_DATE" =~ ^20[0-9]{6}$ && -z "$INPUT_DATES" ]] || {
+              echo "::error::MI_INDEX recovery requires exactly one explicit date."
+              exit 1
+            }
+            git sparse-checkout add \
+              /scripts/check_mi_index_sma_recovery.js \
+              /scripts/sma_incremental_plan.js /scripts/sma_quality_gate.js \
+              /scripts/twse_important_stocks.js /scripts/lib/twse_trading_day.js \
+              /config/twse_non_trading_days.json /data_twse/twse_industry.csv \
+              "/data_fubon/fubon_${INPUT_DATE}_sma.json" \
+              "/data_fubon/fubon_${INPUT_DATE}_sma_failedList.json" \
+              "/data_twse_mi_index/${INPUT_DATE}_twse_mi_index.json"
+            result=$(node scripts/check_mi_index_sma_recovery.js "$INPUT_DATE")
+            echo "$result"
+            echo "## MI_INDEX 晚到：同日既有 SMA 重驗" >> "$GITHUB_STEP_SUMMARY"
+            echo "- $result" >> "$GITHUB_STEP_SUMMARY"
+            if ! node -e 'process.exit(JSON.parse(process.argv[1]).ready===true?0:1)' "$result"; then
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::MI_INDEX recovery skipped; see same-date gate result."
+              exit 0
+            fi
+          fi
 
           mapfile -t all_dates < <(
             git ls-tree -r --name-only HEAD data_fubon \
