@@ -52,6 +52,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The Playwright container does not retain checkout's temporary HOME
+          # trust setting. Trust only this checkout, never a broad wildcard.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" rev-parse --show-toplevel
           git add data_mops_material/daily/ public/market-material-data.json
           if git diff --cached --quiet; then
             echo 'UNCHANGED: no new data or verification evidence'
