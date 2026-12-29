@@ -65,7 +65,7 @@ async function post(fetcher,stage,pathname,query,body){
   const url=new URL(pathname,BASE);
   url.searchParams.set('token',query);
   const headers={Accept:'application/json, text/plain, */*',Origin:BASE,Referer:BASE+'/Etf/00682450/Combination'};
-  if(body!==undefined)headers['Content-Type']='application/json';
+  if(body!==undefined)headers['Content-Type']='application/json; charset=UTF-8';
   let response;
   try {response=await fetcher(url.toString(),{method:'POST',headers,body:body===undefined?undefined:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(25000)});}
   catch{throw new Error(stage+' network request failed (details redacted)');}
@@ -77,7 +77,7 @@ async function post(fetcher,stage,pathname,query,body){
 }
 async function collect(date,fetcher=fetch,now=new Date()){
   const startDate=queryDate(date,now);
-  const auth=await post(fetcher,'AuthToken',AUTH,'www.ctbcinvestments.com');
+  const auth=await post(fetcher,'AuthToken',AUTH,'www.ctbcinvestments.com',{token:'www.ctbcinvestments.com'});
   const token=auth?.Data?.token;
   requireCondition(typeof token==='string'&&token.length>0&&token.length<=4096,'AuthToken missing token');
   const holdings=await post(fetcher,'ETFHoldingWeight',HOLDING,token,{token,FID:EXPECTED_FUND.FID,StartDate:startDate});
