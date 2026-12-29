@@ -67,3 +67,9 @@ Wave 9K CI 47523126834 (44 tests), real pilot smoke 47523126830 (one candidate 2
 
 ## Wave 9M — live pilot inventory ENOBUFS fix
 Manual run 47527434189 job 145696996579 failed at initial GET /runs?branch=main&per_page=100 with spawnSync gh ENOBUFS, total_count 279. Failure occurred before reservation and dispatch. Project response with gh --jq to required fields, bounded 8 MiB buffer, suppress raw exception payload, validate page completeness and separately check active states when inventory exceeds 100. Add two regression tests. No dispatch/retry from this commit; use fresh manual pilot after CI. No YouTube changes.
+
+## MI_INDEX compensation window expansion (2026-12-29)
+
+The 2026-12-28 audit found all 17 original schedule opportunities: the first 15 reached the date gate before 14:30 Taipei (last at 10:28); the nominal 14:30 and 18:24 runs were delayed until the next morning. MI_INDEX was committed at 01:08. This was observed runner delay, not proof of late official publication.
+
+Retain the original 17 expressions and add seven independent 420, 360, 300, 240, 180, 120 and 60-minute compensation slots at Taipei 07:30–13:30 hourly. The 07:30 slot is UTC Sunday–Thursday 23:30; the remaining six use UTC Monday–Friday. All 22 positive-advance expressions resolve to the same trading date at 14:30 Taipei; 14:30 and 18:24 zero-advance fallbacks remain. Thus 24 opportunities per trading weekday, with theoretical minute-delay coverage from 0 through 1300 (under 60 minutes after the intended anchor if the relevant event has that delay), not a delivery guarantee. Early/non-trading runs skip, existing valid files skip fetching, legacy manual behavior and writer concurrency remain. The MI_INDEX-to-SMA recovery handoff retains the same quality gate and is not changed by this schedule expansion. No changes to SMA, predictions, Facts/AI, or YouTube locks.

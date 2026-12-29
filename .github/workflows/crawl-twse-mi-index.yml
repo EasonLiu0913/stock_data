@@ -2,7 +2,7 @@ name: "[01 台股資料] Crawl TWSE MI Index"
 
 on:
   schedule:
-    # Taipei weekday 14:30 target; 1303..463 minutes in 60-minute steps, plus zero-advance recovery at 14:30 and 18:24.
+    # Taipei weekday 14:30 target; 24 opportunities: 1303..463 plus 420..60 minutes, zero-advance recovery at 14:30 and 18:24.
     - cron: '47 8 * * 0-4' # advance 1303 min
     - cron: '47 9 * * 0-4' # advance 1243 min
     - cron: '47 10 * * 0-4' # advance 1183 min
@@ -18,6 +18,13 @@ on:
     - cron: '47 20 * * 0-4' # advance 583 min
     - cron: '47 21 * * 0-4' # advance 523 min
     - cron: '47 22 * * 0-4' # advance 463 min
+    - cron: '30 23 * * 0-4' # advance 420 min
+    - cron: '30 0 * * 1-5' # advance 360 min
+    - cron: '30 1 * * 1-5' # advance 300 min
+    - cron: '30 2 * * 1-5' # advance 240 min
+    - cron: '30 3 * * 1-5' # advance 180 min
+    - cron: '30 4 * * 1-5' # advance 120 min
+    - cron: '30 5 * * 1-5' # advance 60 min
     - cron: '30 6 * * 1-5' # advance 0 min
     - cron: '24 10 * * 1-5' # advance 0 min
   workflow_dispatch:
@@ -84,6 +91,13 @@ jobs:
               '47 20 * * 0-4') advance=583 ;;
               '47 21 * * 0-4') advance=523 ;;
               '47 22 * * 0-4') advance=463 ;;
+              '30 23 * * 0-4') advance=420 ;;
+              '30 0 * * 1-5') advance=360 ;;
+              '30 1 * * 1-5') advance=300 ;;
+              '30 2 * * 1-5') advance=240 ;;
+              '30 3 * * 1-5') advance=180 ;;
+              '30 4 * * 1-5') advance=120 ;;
+              '30 5 * * 1-5') advance=60 ;;
               '30 6 * * 1-5') advance=0 ;;
               '24 10 * * 1-5') advance=0 ;;
               *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
