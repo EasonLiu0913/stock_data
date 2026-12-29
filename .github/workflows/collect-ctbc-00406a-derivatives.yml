@@ -1,0 +1,73 @@
+name: "[01 台股資料] Collect CTBC 00406A Derivatives"
+
+# Live endpoint acceptance first. This manual run must create the dated
+# issuer-verified file before adding recurring schedule slots.
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'TWSE trading date (YYYYMMDD)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ctbc-00406a-derivatives
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /config/
+            /tests/ctbc-00406a-derivatives.test.js
+            /tests/fixtures/ctbc-00406a-synthetic.json
+            /data_active_etf_flow/derivatives/00406A/
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Test exact dates, values, and dynamic token request
+        run: node --test tests/ctbc-00406a-derivatives.test.js
+      - name: Collect exact-date issuer derivatives
+        env:
+          TARGET_DATE: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+          node -e 'const s=require("./scripts/lib/twse_trading_day").getTradingDayStatus(process.env.TARGET_DATE); if(!s.calendarCovered||!s.isTradingDay) throw Error("Not a verified TWSE trading date");'
+          node scripts/collect_ctbc_00406a_derivatives.js "$TARGET_DATE"
+      - name: Commit validated derived snapshot only
+        env:
+          TARGET_DATE: ${{ inputs.date }}
+        run: |
+          set -euo pipefail
+          FILE="data_active_etf_flow/derivatives/00406A/$TARGET_DATE.json"
+          test -s "$FILE"
+          git add "$FILE"
+          if git diff --cached --quiet; then
+            echo "ALREADY_VALID: $FILE" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: archive verified CTBC 00406A derivatives $TARGET_DATE"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "VERIFIED: $FILE" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git fetch origin main --depth=2
+            git rebase origin/main
+            sleep 5
+          done
+          exit 1
