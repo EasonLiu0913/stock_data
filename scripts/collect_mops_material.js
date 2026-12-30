@@ -83,7 +83,8 @@ async function collectBrowser(day,seen,old,{maxDetails=12}={}){
  const {chromium}=require('playwright');
  const browser=await chromium.launch({headless:true,...(process.env.MOPS_CHROMIUM_PATH?{executablePath:process.env.MOPS_CHROMIUM_PATH}:{})});
  try{
-  const page=await browser.newPage();
+  // MOPS computes its live page date from the browser's local calendar.
+  const page=await browser.newPage({timezoneId:'Asia/Taipei'});
   const res=await page.goto(URL,{waitUntil:'domcontentloaded',timeout:45000});
   if(!res||res.status()>=400)throw Error('official page HTTP '+res?.status());
   const listed=page.getByText('上市公司',{exact:true}).filter({visible:true});
