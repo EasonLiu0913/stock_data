@@ -2,6 +2,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
+const ctbc=require('./lib/ctbc_00406a_acceptance');
 const ROOT=path.resolve(__dirname,'..');
 const ISO=d=>String(d).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
 const DAY=/^20\d{6}$/;
@@ -43,6 +44,7 @@ const EXTRA=[
  ['X-07','X','主動式 ETF 資金流向','collect-active-etf-flow.yml'],
  ['X-08','X','跨產業題材雷達','collect-market-theme-radar.yml'],
  ['X-09','X','GitHub Pages 部署','deploy-pages.yml'],
+ ['X-10','X','00406A 期貨／選擇權部位',ctbc.WORKFLOW],
 ];
 const rowsDef=[...CORE,...EXTRA];
 const dateNow=now=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(now).replaceAll('-','');
@@ -80,7 +82,7 @@ function pathsFor(d,us=d){
  'X-03':['data_taifex_major_institutional_traders_futures_contracts/'+d+'_taifex_major_institutional_traders_futures_contracts.json'],
  'X-04':['public/early-rise-data.json'], 'X-05':['public/rs-deep-pullback-data.json'],
  'X-06':['public/dealer-active-dashboard-data.json'], 'X-07':['data_active_etf_flow/'+d+'.json'],
- 'X-08':['data_theme_radar/daily/'+d+'.json'], 'X-09':[]
+ 'X-08':['data_theme_radar/daily/'+d+'.json'], 'X-09':[], 'X-10':[ctbc.snapshotPath(d)]
  };
 }
 function readCalendar(root=ROOT){return JSON.parse(fs.readFileSync(path.join(root,'config/twse_non_trading_days.json'),'utf8'));}
@@ -114,6 +116,7 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
  function sameCodes(a,b){if(!Array.isArray(a)||!Array.isArray(b))return false;const x=a.map(r=>String(r.code)).sort(),y=b.map(r=>String(r.code)).sort();return new Set(x).size===x.length&&JSON.stringify(x)===JSON.stringify(y);}
  function primary(id){
   const p=files[id][0];
+  if(id==='X-10'&&date<ctbc.FIRST_DATE)return bad('尚未啟用 00406A 衍生品每日爬蟲',null,null,null,'NA');
   if(id==='P2-06'&&!exists(p)){
    const facts=results.find(x=>x.id==='P2-05');
    if(facts?.status!=='PASS')return bad('等待 P2-05 Facts／S01 官方數值驗收',null,null,null,'BLOCKED');
@@ -150,6 +153,7 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
    case 'X-04': case 'X-05': case 'X-06': {const actual=outSite?path.join(outSite,p):local(p);if(!fs.existsSync(actual))return unavailable('尚無網頁資料');const a=JSON.parse(fs.readFileSync(actual,'utf8')),d=safeDate(a.price_date||a.trading_date||a.latest_date||a.dates?.at(-1));if(!outSite)return bad('只有 repo 種子，不能證明實際網站已部署',d,null,null,'UNVERIFIED');if(d!==date)return bad('本次 Pages 候選資料日期尚未同步或非所選日',d,null,null,'BLOCKED');return check(a.status==='ready'&&Array.isArray(a.stocks),'本次 Pages 候選資料已重算；實際上線由部署 Run 單獨確認','候選資料未 ready',d,a.stocks?.length??null,null);}
    case 'X-07': {const a=data(p);return check(same(a.date,date)&&Array.isArray(a.funds)&&a.funds.length>=20&&['00981A','00406A','00403A'].every(c=>a.funds.some(f=>f.code===c))&&Object.keys(a.foreign||{}).length>=800,'ETF 官方資金流向快照通過；持股補充可部分缺失','ETF 快照覆蓋不足',safeDate(a.date),a.funds?.length??null,null);}
    case 'X-08': {const a=data(p);return check(same(a.date,date)&&Array.isArray(a.health)&&a.health.some(x=>['ok','no_recent_items'].includes(x.status))&&Array.isArray(a.observations),'來源健康檢查通過（部分來源狀態另揭露）','題材雷達尚未有有效來源',safeDate(a.date),a.health?.filter(h=>['ok','no_recent_items'].includes(h.status)).length??null,a.health?.length??null);}
+   case 'X-10': {const a=data(p),errors=ctbc.validateSnapshot(a,date);return errors.length?bad('中信投信資料驗證未通過：'+errors.join('；'),safeDate(a?.date),null,null,'FAILED'):good('中信投信同日部位核對通過；台指期多單 '+a.long_futures_contracts+' 口、賣出買權 '+a.short_call_contracts+' 口（不含未揭露履約價／權利金）',date,a.futures.length+a.options.length);}
    case 'X-09': {return bad('部署不是單一交易日資料；個別資料的來源與實際產出 Action 另列',null,null,null,'UNVERIFIED');}
   }
   return bad('尚未配置內容驗證',null,null,null,'UNVERIFIED');
@@ -178,3 +182,4 @@ function arg(args,name,fallback=''){const i=args.indexOf(name);return i<0?fallba
 async function main(args=process.argv.slice(2)){const mode=arg(args,'--mode','progress'),now=new Date(arg(args,'--now',new Date().toISOString())),calendar=readCalendar(),today=dateNow(now),date=arg(args,'--date',''),history=Number(arg(args,'--history-sessions','0')),dates=date?(history>0?datesToInspect(date,calendar,history):[date]):datesToInspect(arg(args,'--anchor-date',today),calendar,2),lib=require('./market_environment_lib');if(!Number.isInteger(history)||history<0||history>10||history&&!date)throw Error('history-sessions must be 0..10 with explicit date');if(!['progress','final'].includes(mode)||dates.some(d=>!validDate(d)||d>today))throw Error('Invalid monitor date or mode');if(args.includes('--plan')){const set=new Set();for(const d of dates)for(const p of readPathsFor(d,calendar,lib.usMarketTradingDayAtOrBefore))set.add(p);for(const p of set){console.log('/'+p+(p.match(/\/20\d{6}$/)?'/':''));}return;}const out=path.resolve(arg(args,'--out','public/data/daily-monitor')),sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:ROOT,encoding:'utf8'}).trim(),runs=await getRuns(),site=arg(args,'--site','');const earlier=new Map();for(const d of [...dates].sort()){const rowMode=history>0&&d!==date?'progress':mode;const report=buildReport({date:d,now,mode:rowMode,sourceCommit,runs,outSite:site?path.resolve(site):null});for(const row of report.rows){row.last_verified_date=row.status==='PASS'?row.actual_date:earlier.get(row.id)||null;if(row.status==='PASS'&&row.actual_date)earlier.set(row.id,row.actual_date);}if(rowMode==='final')report.evidence_fingerprint=fingerprintFinal(report);const changed=writeReport(out,report,calendar);console.log(JSON.stringify({date:d,mode:rowMode,status:report.status,counts:report.counts,changed}));if(rowMode==='final'&&report.status==='NOT_COMPLETE')process.exitCode=2;}}
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
 module.exports={CORE,EXTRA,MARK,calendarStatus,previousTrade,datesToInspect,pathsFor,readPathsFor,stats,finalDecision,buildReport,buildIndex,writeReport,validDate,dateNow,nextSchedule};
+

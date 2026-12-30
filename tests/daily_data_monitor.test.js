@@ -11,3 +11,33 @@ test('next raw schedule does not promise actual execution time',t=>{const {dir,p
 test('frontend dates and statuses separate reports from Action results',()=>{const h=fs.readFileSync(path.join(__dirname,'../public/daily-data-monitor.html'),'utf8');for(const id of ['datePick','dates','view','prev','next','today','status','refreshEvidence','metrics','cards','rows'])assert.ok(h.includes('id="'+id+'"'));assert.match(h,/實際產出 Action/);assert.match(h,/尚無對應產出 Run 證據/);assert.doesNotMatch(h,/最新 Action|liveRuns/);assert.match(h,/p\.blob_sha===a\.blob_sha/);assert.match(h,/尚無驗收紀錄/);assert.doesNotThrow(()=>new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]))});
 
 test('missing primary output is not confused with upstream facts link',()=>{const h=fs.readFileSync(path.join(__dirname,'../public/daily-data-monitor.html'),'utf8');const render=new Function('r',`const report={source_commit:'a'.repeat(40)},repo='https://github.com/example/repo',esc=String;${h.slice(h.indexOf('function validFile'),h.indexOf('function production'))};return dataLocation(r);`);const html=render({id:'P2-06',status:'MISSING',data_file:null,evidence:['data_daily_gain_over_5/analysis-facts/20261223.json']});assert.match(html,/本項資料缺失/);assert.match(html,/上游依賴資料／狀態收據（非本項資料）/);assert.match(html,/analysis-facts\/20261223\.json/);assert.doesNotMatch(html,/開啟資料檔/);assert.doesNotMatch(render({id:'P2-06',status:'MISSING',data_file:null,evidence:[]}),/上游依賴資料/);});
+
+
+test('00406A independent exact-date acceptance and registry use the same validator',t=>{
+ const {dir,put}=fixture(t),ctbc=require('../scripts/lib/ctbc_00406a_acceptance');
+ const date='20261229',asset=100000000,contracts=2,price=20000,notional=contracts*price*200;
+ const sample={schema_version:1,etf_code:'00406A',date,source_status:'issuer_api_verified',source_url:'https://www.ctbcinvestments.com.tw/API/etf/ETFHoldingWeight',retrieved_at:'2026-12-29T10:28:00Z',assets_twd:asset,units:10000000,nav_twd:10,cash_twd:10000000,cash_pct:10,margin_twd:10000000,payables_twd:-1000,futures:[{code:'TX',contract_month:'202701',signed_contracts:contracts,reported_weight_pct:8,settlement_price:price,signed_notional_twd:notional}],options:[{code:'TX5',contract_month:'202612',option_type:'C',signed_contracts:-4,reported_weight_pct:-2,strike:null,execution_premium:null,exact_expiry_date:null}],short_call_contracts:4,long_futures_contracts:2,futures_reported_weight_pct:8,options_reported_weight_pct:-2};
+ assert.deepEqual(ctbc.validateSnapshot(sample,date),[]);
+ const build=(d=date,now='2026-12-30T03:00:00Z')=>m.buildReport({root:dir,date:d,now:new Date(now),rowIds:['X-10'],runs:{[ctbc.WORKFLOW]:{id:123,conclusion:'success'}}}).rows[0];
+ assert.equal(m.EXTRA.find(r=>r[0]==='X-08')[2],'跨產業題材雷達');
+ assert.equal(m.pathsFor(date)['X-10'][0],ctbc.snapshotPath(date));
+ assert.equal(build('20261228').status,'NA');
+ assert.equal(build('20261225').status,'NA');
+ assert.equal(build(date,'2026-12-29T07:00:00Z').status,'NOT_DUE');
+ assert.equal(build().status,'MISSING');
+ assert.equal(build().data_file,null);
+ put(ctbc.snapshotPath(date),sample);
+ const passed=build();
+ assert.equal(passed.status,'PASS');assert.equal(passed.actual_date,date);assert.equal(passed.valid_count,2);
+ assert.equal(passed.data_file.path,ctbc.snapshotPath(date));assert.equal(passed.workflow,ctbc.WORKFLOW);
+ assert.match(passed.reason,/台指期多單 2 口、賣出買權 4 口/);
+ for(const patch of [{date:'20261228'},{short_call_contracts:5},{long_futures_contracts:3},{futures_reported_weight_pct:0},{nav_twd:0},{options:[{...sample.options[0],strike:20000}]},{futures:[{...sample.futures[0],signed_notional_twd:1}]},{options:null}]){
+   put(ctbc.snapshotPath(date),{...sample,...patch});assert.equal(build().status,'FAILED');
+ }
+ const zero={...sample,futures:[],options:[],short_call_contracts:0,long_futures_contracts:0,futures_reported_weight_pct:0,options_reported_weight_pct:0};
+ put(ctbc.snapshotPath(date),zero);assert.equal(build().status,'PASS');
+ assert.ok(m.readPathsFor(date,{years:{'2026':['20261225']}},x=>x).includes(ctbc.snapshotPath(date)));
+ const rule=require('../scripts/audit_scheduled_workflow_outputs').buildRules().find(r=>r.workflow===ctbc.WORKFLOW);
+ assert.equal(rule.semantic,'market_date');assert.equal(rule.check({target_trade_date:'20261228'}).ok,true);
+ assert.equal(rule.check({target_trade_date:'20261230'}).ok,false);
+});

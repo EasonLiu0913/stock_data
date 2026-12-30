@@ -9,6 +9,7 @@ const {
   previousTradingDate,
 } = require('./resolve_forecast_dates');
 
+const ctbc = require('./lib/ctbc_00406a_acceptance');
 const ROOT = path.resolve(__dirname, '..');
 const DATE_RE = /^20\d{6}$/;
 const SELF_WORKFLOW = 'audit-scheduled-workflow-outputs.yml';
@@ -358,6 +359,18 @@ function buildRules() {
           ['00981A','00406A','00403A'].every(code => funds.some(f => f.code === code)) &&
           p.foreign && Object.keys(p.foreign).length >= 800;
         return {expected:[file],actual:exists(file)?[file]:[],ok:Boolean(ok),missing:ok?[]:[file+' (validated snapshot)']};
+      },
+    },
+    {
+      workflow: ctbc.WORKFLOW,
+      semantic: 'market_date',
+      note: 'Exact-date CTBC issuer 00406A futures/options; applicable from 20261229, independent of general ETF flow. Explicitly disclosed zero positions are valid.',
+      check(c) {
+        if (c.target_trade_date < ctbc.FIRST_DATE) return {expected:[],actual:[],ok:true,missing:[]};
+        const file = ctbc.snapshotPath(c.target_trade_date);
+        const p = readJson(file);
+        const errors = ctbc.validateSnapshot(p,c.target_trade_date);
+        return {expected:[file],actual:exists(file)?[file]:[],ok:errors.length===0,missing:errors.length?[file+' ('+errors.join('; ')+')']:[],observed_date:p?.date||null};
       },
     },
     exactRule('crawl-pocket-00981a.yml', 'latest_pointer',
@@ -715,3 +728,4 @@ module.exports = {
   scheduledWorkflowFiles,
   validateTsmcDashboard,
 };
+
