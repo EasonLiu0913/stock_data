@@ -80,8 +80,8 @@ test('00406A Pocket same-date backup remains partial, links actual backup, issue
  assert.equal(build().status,'MISSING');put(p.snapshotPath(date),a);
  const b=build();assert.equal(b.status,'PARTIAL');assert.equal(b.data_file.path,p.snapshotPath(date));assert.match(b.reason,/使用者提供 API 回應/);assert.match(b.reason,/台指期多單 10 口、賣出買權 20 口/);assert.ok(m.readPathsFor(date,{years:{'2026':[]}},v=>v).includes(p.snapshotPath(date)));
  put(p.snapshotPath(date),{...a,short_call_contracts:99});assert.equal(build().status,'FAILED');
- const official=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/ctbc-00406a-synthetic.json'),'utf8'));
- const full=require('../scripts/collect_ctbc_00406a_derivatives').normalize(official,'20261229');
- put(c.snapshotPath(date),{...full,date,source_status:'issuer_api_verified',source_url:'https://www.ctbcinvestments.com.tw/API/etf/ETFHoldingWeight',retrieved_at:n});
+ // This monitor test also runs in the Pages sparse checkout. Keep it self-contained.
+ const full={schema_version:1,etf_code:'00406A',date,source_status:'issuer_api_verified',source_url:'https://www.ctbcinvestments.com.tw/API/etf/ETFHoldingWeight',retrieved_at:n,assets_twd:100000000,units:10000000,nav_twd:10,cash_twd:8000000,cash_pct:8,margin_twd:6000000,payables_twd:-1000,futures:[{code:'TX',contract_month:'202701',signed_contracts:10,reported_weight_pct:40,settlement_price:20000,signed_notional_twd:40000000}],options:[{code:'TX1',contract_month:'202701',option_type:'C',signed_contracts:-20,reported_weight_pct:-2,strike:null,execution_premium:null,exact_expiry_date:null}],short_call_contracts:20,long_futures_contracts:10,futures_reported_weight_pct:40,options_reported_weight_pct:-2};
+ put(c.snapshotPath(date),full);
  assert.equal(build().status,'PASS');assert.equal(build().data_file.path,c.snapshotPath(date));
 });
