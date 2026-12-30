@@ -21,7 +21,7 @@
   let data;
   function render(){const b=data.batches.find(x=>x.entry_date===$('trackBatch').value);if(!b)return;
     $('trackMeta').textContent='訊號基準 '+day(b.base_date)+'｜買入批次 '+day(b.entry_date)+'｜'+b.rows.length+' 檔・每檔1張';
-    const msg=b.late?'此名單於買入日開盤後才封存，僅供事後研究；不得視為盤前可用的原始訊號。':b.provenance==='observed_original'?'原始歷史批次：依已確認的三檔清單固定封存，未重新選股。':'首次封存的預設清單；其後不因當日清單更新而改變。';
+    const msg=b.provenance==='pinned_deployment_replay'?'原部署版本重播：原始發布壓縮檔已到期，以當時固定Commit重播，日誌涵蓋數完全一致；非原始JSON位元組。':b.late?'此名單於買入日開盤後才封存，僅供事後研究；不得視為盤前可用的原始訊號。':b.provenance==='observed_original'?'原始歷史批次：依已確認的三檔清單固定封存，未重新選股。':'首次封存的預設清單；其後不因當日清單更新而改變。';
     $('trackNotice').textContent=msg+' '+(b.selection?.description||'');
     $('trackProof').replaceChildren(el('span','行情證據：'));
     for(const s of b.quote_sources){const a=quoteLink(s);if(a){$('trackProof').append(a,document.createTextNode('　'));}}
@@ -35,10 +35,11 @@
     if(!list.length){const tr=el('tr'),td=el('td','該批次沒有符合預設條件的股票。','empty');td.colSpan=6;tr.append(td);list.push(tr);cards.push(el('p','該批次沒有符合預設條件的股票。','empty'));}
     $('trackBody').replaceChildren(...list);$('trackCards').replaceChildren(...cards);$('trackSummary').replaceChildren(...b.summary.map(summaryCard));
     $('trackSource').textContent='首次保存 '+(b.captured_at?new Date(b.captured_at).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}):'-')+'（台灣）｜資料更新日 '+day(data.as_of);
+    if(b.original_deployment?.job_url&&/^https:\/\/github\.com\/EasonLiu0913\/stock_data\/actions\/runs\/\d+\/job\/\d+$/.test(b.original_deployment.job_url)){const a=el('a','｜原部署成功日誌');a.href=b.original_deployment.job_url;a.target='_blank';a.rel='noopener noreferrer';$('trackSource').append(a);}
     if(b.source_commit&&/^[a-f0-9]{40}$/.test(b.source_commit)){const a=el('a','｜訊號來源 '+b.source_commit.slice(0,7));a.href='https://github.com/EasonLiu0913/stock_data/commit/'+b.source_commit;a.target='_blank';a.rel='noopener noreferrer';$('trackSource').append(a);}
   }
   function init(d){if(d.schema_version!==1||!Array.isArray(d.batches))throw Error('資料格式異常');data=d;if(!d.batches.length){$('trackNotice').textContent='尚無封存批次。';return;}
-    const sel=$('trackBatch');sel.replaceChildren(...d.batches.map(b=>{const o=el('option',day(b.entry_date)+'｜'+b.rows.length+'檔'+(b.late?'（晚到、研究用）':''));o.value=b.entry_date;return o;}));
+    const sel=$('trackBatch');sel.replaceChildren(...d.batches.map(b=>{const o=el('option',day(b.entry_date)+'｜'+b.rows.length+'檔'+(b.provenance==='pinned_deployment_replay'?'（原部署重播）':b.late?'（晚到、研究用）':''));o.value=b.entry_date;return o;}));
     const requested=new URLSearchParams(location.search).get('batch');sel.value=d.batches.some(b=>b.entry_date===requested)?requested:(d.batches.find(b=>!b.late)||d.batches[0]).entry_date;
     sel.addEventListener('change',render);$('trackContent').hidden=false;render();
   }

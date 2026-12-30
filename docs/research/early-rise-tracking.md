@@ -10,3 +10,10 @@
 - Pages workflow保持只讀，不提交 repository data；每次既有部署用封存及尚未完成批次的MI_INDEX重新生成 `public/early-rise-tracking-data.json`，來源異常用已提交種子並顯示資料更新日。頁面按買入日選擇、桌面三日並排、手機卡片、費稅可展開、第三日突出。
 - 已驗證20261228三日費稅後損益分別 -4,583.7575 / +941.68375 / +5,222.65625 元，合計成本 137,045.01125 元。未完成批次20261230後兩日依日曆為12/31、1/4，不預填價格。
 - 回歸：`node --test tests/early_rise_tracking.test.js`；`node scripts/build_early_rise_tracking.js plan|seal|build --output <file>`；`archive --target-date YYYYMMDD`。寫入 job 要重新查 remote main 並逐檔比對持久化成功。
+
+## 2026-12-29 買入批次復原
+
+- 原部署 [2026-12-29 02:37:43 台灣時間成功](https://github.com/EasonLiu0913/stock_data/actions/runs/52356628781/job/161941519333)，確實以 12/28 收盤產生正式訊號11檔。當時 Pages 直接生成，未提交逐日 JSON；發布 artifact 18076508282 retention-days=1，2026-12-30 查詢列表空、下載 HTTP404。不是資料本身未生成。
+- 以日誌中 checkout HEAD `25dbed2bd27443fb1adbf27c084542488835846c` 的程式與資料重播，保持相同日期、全部八個coverage欄位與日誌完全一致（11訊號、1,015 RS5母體、6,424歷史補讀）。原始JSON不可用，無法逐位元比對，故標示「原部署版本重播」，不稱擷取到原artifact。
+- 依當時頁面預設均量≥2,000張，只有 2376 技嘉、1326 台化。凍結 `cohorts/20261229.json`；重播完整原檔 `replay-evidence/20261229-source.json`，摘要與原日誌來源 `replay-evidence/20261229.json`。原部署在買入日開盤前成功，重播生成時間與原發布時間分開。
+- 12/29買入、12/30第二日：費稅後分別 +7,622.23 元及 +7,124.445 元，第三日12/31尚未到期不填。

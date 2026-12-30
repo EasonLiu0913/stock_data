@@ -14,11 +14,12 @@ function entryDeadline(date){return Date.parse(date.slice(0,4)+'-'+date.slice(4,
 function validateCohort(c,calendar){
  assert(c?.schema_version===1&&dateOK(c.base_date)&&dateOK(c.entry_date)&&Array.isArray(c.stocks),'invalid frozen cohort');
  assert(followingTradeDate(c.base_date,calendar)===c.entry_date,'entry not next trading date');
- assert(['observed_original','daily_validated_snapshot','late_published_snapshot'].includes(c.provenance),'unknown capture type');
+ assert(['observed_original','daily_validated_snapshot','late_published_snapshot','pinned_deployment_replay'].includes(c.provenance),'unknown capture type');
  assert(typeof c.captured_at==='string'&&Number.isFinite(Date.parse(c.captured_at)),'invalid capture time');
  assert(new Set(c.stocks.map(s=>s.code)).size===c.stocks.length,'duplicate stock code');
  for(const s of c.stocks)assert(/^\d{4,6}$/.test(s.code)&&typeof s.name==='string'&&s.name.length,'invalid stock');
  if(c.provenance!=='observed_original')assert(/^[a-f0-9]{40}$/.test(c.source_commit),'invalid snapshot revision');
+ if(c.provenance==='pinned_deployment_replay'){assert(c.original_deployment?.status==='success'&&/^https:\/\/github\.com\/EasonLiu0913\/stock_data\/actions\/runs\/\d+\/job\/\d+$/.test(c.original_deployment.job_url)&&Number.isFinite(Date.parse(c.original_deployment.published_at))&&c.original_deployment.coverage_match===true,'missing historical deployment evidence');}
  return c;
 }
 function freeze(d,calendar,{capturedAt=new Date().toISOString(),provenance='daily_validated_snapshot'}={}){
@@ -60,7 +61,7 @@ function build({cohorts,calendar,report,asOf,sourceCommit,sealed={}}){
  const quotes=new Map();for(const [date,codes] of wanted)quotes.set(date,report(date,codes));
  const batches=all.map(c=>{
   if(sealed[c.entry_date]){const b=sealed[c.entry_date];assert(b.entry_date===c.entry_date&&b.base_date===c.base_date&&JSON.stringify(b.stocks)===JSON.stringify(c.stocks)&&b.quote_sources?.length===3&&b.quote_sources.every(x=>x.status==='ready'&&/^[a-f0-9]{64}$/.test(x.sha256)),'invalid frozen completed result');return b;}
-  const days=dates.get(c.entry_date);const late=c.provenance!=='observed_original'&&Date.parse(c.captured_at)>=entryDeadline(c.entry_date);
+  const days=dates.get(c.entry_date);const publicationTime=c.provenance==='pinned_deployment_replay'?c.original_deployment.published_at:c.captured_at;const late=c.provenance!=='observed_original'&&Date.parse(publicationTime)>=entryDeadline(c.entry_date);
   const rows=c.stocks.map(s=>{
    const entry=quotes.get(days[0])?.rows[s.code];const open=positive(entry?.open)&&entry.volume>0?entry.open:null;let prev=null,pathValid=true;
    const track=days.map((date,i)=>{

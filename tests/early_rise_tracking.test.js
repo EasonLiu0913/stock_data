@@ -36,5 +36,12 @@ test('actual frontend renderer selects original 12/28, links proof, late cohort 
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/early-rise-tracking.js'),'utf8'),{document:doc,location:{search:'?batch=20261228'},URLSearchParams,Intl,Date,Math,Number,encodeURIComponent,fetch:async()=>({ok:true,json:async()=>data})});
  await new Promise(r=>setImmediate(r));assert.equal(el('trackBatch').value,'20261228');assert.equal(el('trackContent').hidden,false);assert.equal(el('trackBody').children.length,3);assert.match(el('trackSummary').textContent,/\+5,223 元/);assert.match(el('trackSummary').textContent,/\+3.81%/);
  assert(el('trackProof').children.some(x=>String(x.href).includes('20261228_twse_mi_index.json')));
- el('trackBatch').value='20261230';el('trackBatch').listeners.change();assert.equal(el('trackBody').children.length,7);assert.match(el('trackNotice').textContent,/開盤後/);assert.match(el('trackSummary').textContent,/01\/04/);assert.match(el('trackSummary').textContent,/尚未到期/);
+ el('trackBatch').value='20261229';el('trackBatch').listeners.change();assert.equal(el('trackBody').children.length,2);assert.match(el('trackNotice').textContent,/原部署版本重播/);assert.match(el('trackSummary').textContent,/\+7,124 元/);assert(el('trackSource').children.some(x=>String(x.href).includes('52356628781/job/161941519333')));el('trackBatch').value='20261230';el('trackBatch').listeners.change();assert.equal(el('trackBody').children.length,7);assert.match(el('trackNotice').textContent,/開盤後/);assert.match(el('trackSummary').textContent,/01\/04/);assert.match(el('trackSummary').textContent,/尚未到期/);
+});
+
+test('pinned original deployment replay distinguishes original publication time and later capture',()=>{
+ const c={...cohort,provenance:'pinned_deployment_replay',captured_at:'2026-12-30T08:30:00Z',original_deployment:{status:'success',published_at:'2026-12-28T00:00:00Z',job_url:'https://github.com/EasonLiu0913/stock_data/actions/runs/52356628781/job/161941519333',coverage_match:true}};
+ assert.equal(run('20261230',[c]).batches[0].late,false);
+ assert.throws(()=>run('20261230',[{...c,original_deployment:{...c.original_deployment,coverage_match:false}}]));
+ const actual=require('../public/early-rise-tracking-data.json').batches.find(b=>b.entry_date==='20261229');assert.equal(actual.provenance,'pinned_deployment_replay');assert.equal(actual.rows.length,2);assert.deepEqual(actual.rows.map(s=>s.code),['2376','1326']);assert.equal(actual.summary[2].net,null);
 });
