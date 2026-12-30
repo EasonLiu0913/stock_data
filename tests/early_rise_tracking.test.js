@@ -27,6 +27,7 @@ test('actual frontend renderer selects original 12/28, links proof, late cohort 
   append(...x){this.children.push(...x);}
   replaceChildren(...x){this._text='';this.children=x;}
   addEventListener(k,f){this.listeners[k]=f;}
+  setAttribute(k,v){this[k]=v;}
  }
  const el=id=>{if(!els.has(id))els.set(id,new E(id));return els.get(id);};
  const doc={getElementById:el,createElement:t=>new E(t),createTextNode:t=>{const e=new E('#text');e.textContent=t;return e;}};
@@ -36,7 +37,18 @@ test('actual frontend renderer selects original 12/28, links proof, late cohort 
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/early-rise-tracking.js'),'utf8'),{document:doc,location:{search:'?batch=20261228'},URLSearchParams,Intl,Date,Math,Number,encodeURIComponent,fetch:async()=>({ok:true,json:async()=>data})});
  await new Promise(r=>setImmediate(r));assert.equal(el('trackBatch').value,'20261228');assert.equal(el('trackContent').hidden,false);assert.equal(el('trackBody').children.length,3);assert.match(el('trackSummary').textContent,/\+5,223 元/);assert.match(el('trackSummary').textContent,/\+3.81%/);
  assert(el('trackProof').children.some(x=>String(x.href).includes('20261228_twse_mi_index.json')));
- el('trackBatch').value='20261229';el('trackBatch').listeners.change();assert.equal(el('trackBody').children.length,2);assert.match(el('trackNotice').textContent,/原部署版本重播/);assert.match(el('trackSummary').textContent,/\+7,124 元/);assert(el('trackSource').children.some(x=>String(x.href).includes('52356628781/job/161941519333')));el('trackBatch').value='20261230';el('trackBatch').listeners.change();assert.equal(el('trackBody').children.length,7);assert.match(el('trackNotice').textContent,/開盤後/);assert.match(el('trackSummary').textContent,/01\/04/);assert.match(el('trackSummary').textContent,/尚未到期/);
+ const inputs=e=>[...(e.tagName==='input'?[e]:[]),...e.children.flatMap(inputs)];
+ const summary=()=>el('trackSummary').textContent;
+ assert.equal(inputs(el('trackBody')).length,3);assert.equal(inputs(el('trackCards')).length,3);assert(inputs(el('trackBody')).every(x=>x.checked));assert(inputs(el('trackCards')).every(x=>x.checked));assert.equal(el('trackAll').checked,true);
+ const desktop=inputs(el('trackBody')),mobile=inputs(el('trackCards'));
+ desktop[1].checked=false;desktop[1].listeners.change();mobile[2].checked=false;mobile[2].listeners.change();
+ assert.deepEqual(desktop.map(x=>x.checked),[true,false,false]);assert.deepEqual(mobile.map(x=>x.checked),[true,false,false]);assert.equal(el('trackAll').indeterminate,true);assert.match(el('trackSelectedCount').textContent,/1 \/ 3/);assert.match(summary(),/\+5,528 元/);assert.match(summary(),/\+7.25%/);assert.match(summary(),/投入成本76,208 元/);assert.match(summary(),/手續費225 元/);assert.match(summary(),/交易稅246 元/);assert(!summary().includes('+5,223 元'));
+ desktop[0].checked=false;desktop[0].listeners.change();assert.equal(el('trackAll').checked,false);assert.equal(el('trackAll').indeterminate,false);assert.match(el('trackSelectedCount').textContent,/0 \/ 3/);assert.equal((summary().match(/0.00%/g)||[]).length,3);assert.match(summary(),/投入成本0 元持股市值0 元手續費0 元交易稅0 元淨損益0 元/);assert(!summary().includes('+5,528 元'));assert(!summary().includes('+5,223 元'));
+ el('trackAll').checked=true;el('trackAll').onchange();assert(desktop.every(x=>x.checked));assert(mobile.every(x=>x.checked));assert.match(summary(),/\+5,223 元/);
+ el('trackAll').checked=false;el('trackAll').onchange();assert(desktop.every(x=>!x.checked));assert.equal((summary().match(/0.00%/g)||[]).length,3);
+ el('trackAll').checked=true;el('trackAll').onchange();
+
+ el('trackBatch').value='20261229';el('trackBatch').listeners.change();assert.equal(el('trackBody').children.length,2);assert.match(el('trackNotice').textContent,/原部署版本重播/);assert.match(el('trackSummary').textContent,/\+7,124 元/);assert(el('trackSource').children.some(x=>String(x.href).includes('52356628781/job/161941519333')));el('trackBatch').value='20261230';el('trackBatch').listeners.change();assert.equal(el('trackBody').children.length,7);assert.match(el('trackNotice').textContent,/開盤後/);assert.match(el('trackSummary').textContent,/01\/04/);assert.match(el('trackSummary').textContent,/尚未到期/);assert(inputs(el('trackBody')).every(x=>x.checked));const first=inputs(el('trackBody'));first[0].checked=false;first[0].listeners.change();assert.match(summary(),/尚未到期/);assert.match(el('trackSelectedCount').textContent,/6 \/ 7/);el('trackAll').checked=false;el('trackAll').onchange();assert.equal((summary().match(/0.00%/g)||[]).length,3);assert(!summary().includes('尚未到期'));
 });
 
 test('pinned original deployment replay distinguishes original publication time and later capture',()=>{

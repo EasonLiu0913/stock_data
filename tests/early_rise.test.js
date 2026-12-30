@@ -32,12 +32,13 @@ test('early-rise web controls keep original signals and compose liquidity, media
  assert.match(html,/<option value="2000" selected>/);const nodes=new Map(),defaults={search:'',volume:'',liq:'2000',median:'0',maxPrice:'0',sort:'dd'};
  const document={getElementById:id=>{if(!nodes.has(id))nodes.set(id,{value:defaults[id]??'',addEventListener(){}});return nodes.get(id);}};
  const seed=JSON.parse(JSON.stringify(require('../public/early-rise-data.json')));const liquid={code:'A001',name:'流動性佳',industry:'測試',avg_volume20_lots:2000,median_volume20_lots:500,close:100,volume_group:'normal',drawdown60:-25,rank5:1};
- seed.stocks=[liquid,{...liquid,code:'A002',avg_volume20_lots:1999.99},{...liquid,code:'A003',close:100.01,median_volume20_lots:null},{...liquid,code:'A004',avg_volume20_lots:500,median_volume20_lots:499.99}];seed.coverage.signals=seed.stocks.length;
+ seed.stocks=[liquid,{...liquid,code:'A002',avg_volume20_lots:1999.99},{...liquid,code:'A003',close:100.01,median_volume20_lots:null},{...liquid,code:'A004',avg_volume20_lots:500,median_volume20_lots:499.99},...[[300,'A005'],[300.01,'A006'],[500,'A007'],[500.01,'A008']].map(([close,code])=>({...liquid,code,close}))];seed.coverage.signals=seed.stocks.length;
  const ctx=vm.createContext({document,fetch:()=>new Promise(()=>{}),seed});vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],ctx);vm.runInContext('init(seed)',ctx);
  const count=()=>nodes.get('filtered').textContent;const update=(id,v)=>{nodes.get(id).value=v;vm.runInContext('render()',ctx);};
  const wanted=seed.stocks.filter(s=>s.avg_volume20_lots>=2000).length;assert.equal(count(),wanted+' / '+seed.stocks.length+' 檔');
  update('liq','0');assert.equal(count(),seed.stocks.length+' / '+seed.stocks.length+' 檔');
  update('liq','2000');update('maxPrice','100');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&s.close<=100).length+' / '+seed.stocks.length+' 檔');
+ for(const max of [300,500]){assert.match(html,new RegExp('<option value="'+max+'">收盤價 ≤'+max+'元'));update('maxPrice',String(max));const selected=seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&s.close<=max);assert.equal(count(),selected.length+' / '+seed.stocks.length+' 檔');assert.deepEqual(Array.from(vm.runInContext('filtered.map(s=>s.code)',ctx)),selected.map(s=>s.code));}
  update('maxPrice','0');update('median','500');assert.equal(count(),seed.stocks.filter(s=>s.avg_volume20_lots>=2000&&Number.isFinite(s.median_volume20_lots)&&s.median_volume20_lots>=500).length+' / '+seed.stocks.length+' 檔');
  assert.match(nodes.get('head').innerHTML,/20日中位數/);assert.match(nodes.get('cards').innerHTML,/20日中位數/);
  assert.match(nodes.get('body').innerHTML,/https:\/\/fubon-ebrokerdj\.fbs\.com\.tw\/z\/zc\/zcw\/zcw1_A001\.djhtm/);assert.match(nodes.get('cards').innerHTML,/zcw1_A001\.djhtm/);
