@@ -70,3 +70,18 @@ test('SMA backup row only accepted with exact official source receipt and row ha
  put(p[4],receipt);const result=build();assert.equal(result.status,'PASS');assert.equal(result.fallback_count,1);assert.ok(result.evidence.includes(p[4]));
  receipt.twse_row_sha256['2330']='f'.repeat(64);put(p[4],receipt);assert.equal(build().status,'PARTIAL');
 });
+
+test('00406A Pocket same-date backup remains partial, links actual backup, issuer takes precedence',t=>{
+ const {dir,put}=fixture(t),p=require('../scripts/lib/pocket_00406a_positions'),c=require('../scripts/lib/ctbc_00406a_acceptance');
+ const date='20261230',n='2026-12-30T18:18:22Z';
+ const payload={Title:p.TITLES,Data:[[date,'202701TX','臺股期貨','10','10','口'],[date,'TX1A72027','臺指選擇權第一週週三到期契約買權','-2','-20','口'],[date,'C_NTD','CASH','8','8000000','元'],[date,'M_NTD','MARGIN','6','6000000','元'],[date,'2330','台積電','20','1000','股']]};
+ const a=p.normalize(payload,date,{capture_kind:'user_supplied_response',observed_at:n,retrieved_at:n});
+ const build=()=>m.buildReport({root:dir,date,now:new Date('2026-12-31T04:00:00Z'),rowIds:['X-10']}).rows[0];
+ assert.equal(build().status,'MISSING');put(p.snapshotPath(date),a);
+ const b=build();assert.equal(b.status,'PARTIAL');assert.equal(b.data_file.path,p.snapshotPath(date));assert.match(b.reason,/使用者提供 API 回應/);assert.match(b.reason,/台指期多單 10 口、賣出買權 20 口/);assert.ok(m.readPathsFor(date,{years:{'2026':[]}},v=>v).includes(p.snapshotPath(date)));
+ put(p.snapshotPath(date),{...a,short_call_contracts:99});assert.equal(build().status,'FAILED');
+ const official=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/ctbc-00406a-synthetic.json'),'utf8'));
+ const full=require('../scripts/collect_ctbc_00406a_derivatives').normalize(official,'20261229');
+ put(c.snapshotPath(date),{...full,date,source_status:'issuer_api_verified',source_url:'https://www.ctbcinvestments.com.tw/API/etf/ETFHoldingWeight',retrieved_at:n});
+ assert.equal(build().status,'PASS');assert.equal(build().data_file.path,c.snapshotPath(date));
+});

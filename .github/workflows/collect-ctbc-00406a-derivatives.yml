@@ -37,13 +37,15 @@ jobs:
             /.github/workflows/
             /data_history_sma/non_trading_days.json
             /tests/ctbc-00406a-derivatives.test.js
+            /tests/pocket-00406a-positions.test.js
             /tests/fixtures/ctbc-00406a-synthetic.json
             /data_active_etf_flow/derivatives/00406A/
+            /data_active_etf_flow/derivatives/00406A-pocket/
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
       - name: Test exact dates, values, and dynamic token request
-        run: node --test tests/ctbc-00406a-derivatives.test.js
+        run: node --test tests/ctbc-00406a-derivatives.test.js tests/pocket-00406a-positions.test.js
       - name: Resolve exact scheduled trading date
         id: target
         env:
@@ -72,6 +74,7 @@ jobs:
           echo "date=$TARGET_DATE" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
       - name: Collect exact-date issuer derivatives
+        id: issuer
         if: steps.target.outputs.skip == 'false'
         env:
           TARGET_DATE: ${{ steps.target.outputs.date }}
@@ -95,6 +98,42 @@ jobs:
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then
               echo "VERIFIED: $FILE" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git fetch origin main --depth=2
+            git rebase origin/main
+            sleep 5
+          done
+          exit 1
+      - name: Check position-only Pocket fallback using shared access guard
+        id: pocket_fallback
+        if: ${{ failure() && steps.issuer.outcome == 'failure' && steps.target.outputs.skip == 'false' }}
+        env:
+          TARGET_DATE: ${{ steps.target.outputs.date }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/collect_pocket_00406a_positions.js "$TARGET_DATE"
+      - name: Commit partial Pocket position evidence only
+        if: ${{ failure() && steps.pocket_fallback.outcome == 'success' }}
+        env:
+          TARGET_DATE: ${{ steps.target.outputs.date }}
+        run: |
+          set -euo pipefail
+          FILE="data_active_etf_flow/derivatives/00406A-pocket/$TARGET_DATE.json"
+          if [ ! -s "$FILE" ]; then
+            echo "Pocket access guard or issuer already valid; no fallback data to commit." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git add "$FILE"
+          if git diff --cached --quiet; then
+            echo "Pocket position evidence already exists: $FILE (partial, not issuer acceptance)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit -m "data: archive Pocket 00406A position-only evidence $TARGET_DATE"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "Pocket position evidence: $FILE (partial, not issuer acceptance)" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             git fetch origin main --depth=2

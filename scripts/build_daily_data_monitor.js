@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
 const ctbc=require('./lib/ctbc_00406a_acceptance');
+const pocket406=require('./lib/pocket_00406a_positions');
 const corp=require('./lib/twse_corporate_actions');
 const ROOT=path.resolve(__dirname,'..');
 const ISO=d=>String(d).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
@@ -84,7 +85,7 @@ function pathsFor(d,us=d){
  'X-03':['data_taifex_major_institutional_traders_futures_contracts/'+d+'_taifex_major_institutional_traders_futures_contracts.json'],
  'X-04':['public/early-rise-data.json'], 'X-05':['public/rs-deep-pullback-data.json'],
  'X-06':['public/dealer-active-dashboard-data.json'], 'X-07':['data_active_etf_flow/'+d+'.json'],
- 'X-08':['data_theme_radar/daily/'+d+'.json'], 'X-09':[], 'X-10':[ctbc.snapshotPath(d)], 'X-11':[corp.dayPath(d)]
+ 'X-08':['data_theme_radar/daily/'+d+'.json'], 'X-09':[], 'X-10':[ctbc.snapshotPath(d),pocket406.snapshotPath(d)], 'X-11':[corp.dayPath(d)]
  };
 }
 function readCalendar(root=ROOT){return JSON.parse(fs.readFileSync(path.join(root,'config/twse_non_trading_days.json'),'utf8'));}
@@ -120,6 +121,12 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
   const p=files[id][0];
   if(id==='X-11'&&date<corp.FIRST_DATE)return bad('尚未啟用公司行動事件清冊每日驗收（歷史回補不冒充當日執行）',null,null,null,'NA');
   if(id==='X-10'&&date<ctbc.FIRST_DATE)return bad('尚未啟用 00406A 衍生品每日爬蟲',null,null,null,'NA');
+  if(id==='X-10'&&!exists(p)&&exists(files[id][1])){
+   const a=data(files[id][1]),errors=pocket406.validateSnapshot(a,date);
+   if(errors.length)return bad('Pocket 備援資料未通過：'+errors.join('；'),safeDate(a?.date),null,null,'FAILED');
+   const capture=a.capture_kind==='user_supplied_response'?'使用者提供 API 回應':'自動 guest API';
+   return bad('Pocket 同日部位已核對（'+capture+'）；台指期多單 '+a.long_futures_contracts+' 口、賣出買權 '+a.short_call_contracts+' 口；未揭露基金 NAV、資產與結算價，尚非完整中信驗收',date,a.futures.length+a.options.length,null,'PARTIAL',{source:'Pocket',capture_kind:a.capture_kind});
+  }
   if(id==='P2-06'&&!exists(p)){
    const facts=results.find(x=>x.id==='P2-05');
    if(facts?.status!=='PASS')return bad('等待 P2-05 Facts／S01 官方數值驗收',null,null,null,'BLOCKED');
@@ -168,7 +175,7 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
   if(result.status==='PASS'&&['P2-02','P2-03'].includes(id)&&results.find(x=>x.id==='P2-01')?.status!=='PASS')result={...result,status:'BLOCKED',reason:'預測報告已存在，等待 Market Environment 正式驗收'};
   const evidence=(files[id]||[]).filter(p=>exists(p)).slice(0,5);
   // P0-07's first path is only a status receipt; link the actual institutional data.
-  const primaryPath=id==='P0-07'?files[id][1]:files[id]?.[0];let data_file=null;
+  const primaryPath=id==='P0-07'?files[id][1]:id==='X-10'&&!exists(files[id][0])&&exists(files[id][1])?files[id][1]:files[id]?.[0];let data_file=null;
   if(primaryPath&&exists(primaryPath)&&!['X-04','X-05','X-06','X-09'].includes(id)){
    let blob_sha=null;try{blob_sha=execFileSync('git',['rev-parse','HEAD:'+primaryPath],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();if(!/^[a-f0-9]{40}$/.test(blob_sha))blob_sha=null;}catch{}
    data_file={path:primaryPath,blob_sha};
