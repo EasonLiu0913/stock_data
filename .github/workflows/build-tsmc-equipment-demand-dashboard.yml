@@ -46,6 +46,11 @@ on:
         default: true
   workflow_call:
     inputs:
+      target_date:
+        description: 'Trading date already resolved and verified by the calling workflow (YYYYMMDD)'
+        required: false
+        type: string
+        default: ''
       deploy_pages:
         description: "Deploy Pages after refreshing the dashboard payload"
         required: false
@@ -94,11 +99,21 @@ jobs:
       - name: Build daily dashboard payload
         id: build
         env:
+          HANDOFF_TARGET_DATE: ${{ inputs.target_date || '' }}
           EVENT_SCHEDULE: ${{ github.event.schedule || '' }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          target=""
+          if [ -n "$HANDOFF_TARGET_DATE" ]; then
+            # Reusable workflows inherit the caller event and cron. Use its verified date instead.
+            if [[ ! "$HANDOFF_TARGET_DATE" =~ ^20[0-9]{6}$ ]]; then
+              echo "Invalid caller trading date: $HANDOFF_TARGET_DATE" >&2
+              exit 1
+            fi
+            target="$HANDOFF_TARGET_DATE"
+            echo "Caller-verified trading date: $target"
+          elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
             resolved=$(node scripts/market_chart_dashboard_schedule.js dashboard)
             echo "$resolved"
             if ! node -e 'const p=JSON.parse(process.argv[1]);process.exit(p.collection_due&&p.is_trading_date?0:1)' "$resolved"; then
@@ -107,6 +122,8 @@ jobs:
               exit 0
             fi
             target=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
+          fi
+          if [ -n "$target" ]; then
             latest=$(node -e 'process.stdout.write(require("./data_twse_market_chart/market_chart.json").data.map(r=>r.date).sort().at(-1))')
             if [[ "$latest" < "$target" ]]; then
               echo "ready=false" >> "$GITHUB_OUTPUT"
