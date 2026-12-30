@@ -37,6 +37,48 @@ function reconcile(old,day,rows,seen){
  return {...old,version:1,date:day,checked_at:old?.checked_at??null,scope:'TWSE listed company official disclosure',source_url:URL,source_count:old?.source_count??null,missing_from_current_list:old?.missing_from_current_list??[],records:records.sort((a,b)=>b.published_at.localeCompare(a.published_at)||a.id.localeCompare(b.id)),reconciliation:{checked_at:seen,source_url:API,source_count:rows.length,verified,added,unmatched,ambiguous:[...new Set(ambiguous)],status:unmatched.length||ambiguous.length?'partial':'verified'}};
 }
 function category(title){if(/資通安全|資安事故|停工|訴訟|違約|停止交易|重大災害|重大損失/.test(title))return '營運風險';if(/澄清|說明.*報導|媒體報導/.test(title))return '澄清報導';if(/庫藏股|買回.*股份|現金增資|減資|公司債|股份交換|股權/.test(title))return '資本與股權';if(/合約|契約|訂單|投資案|取得.*專利|新藥|臨床|授權案|量產/.test(title))return '合約投資／研發';if(/財報|營收|財務報告|盈虧/.test(title))return '財報營收';if(/股利|盈餘分配/.test(title))return '股利';if(/法說會|法人說明會/.test(title))return '法說會';if(/董事|總經理|發言人|主管|人事/.test(title))return '人事／治理';return '其他'}
+// Source proof is scoped to the selected listed-company panel, never arbitrary page text.
+function validateLiveSnapshot(snapshot,day){
+ const {date,market,caption,rows}=snapshot;
+ let actualDate=null;try{if(date)actualDate=rocDay(date)}catch{}
+ if(market!=='上市公司'||caption!=='上市公司')return {ready:false,reason:'listed market panel not ready',actualDate};
+ if(actualDate!==day)return {ready:false,reason:'official date not ready',actualDate};
+ if(!Array.isArray(rows)||!rows.length)return {ready:false,reason:'listed table not ready',actualDate};
+ const empty=rows.length===1&&rows[0].length===1&&normalize(rows[0][0])==='查無資料';
+ if(empty)return {ready:true,kind:'explicit_empty',actualDate,raw:[]};
+ const header=rows[0].slice(0,4).map(normalize);
+ if(header.join('|')!=='公司代號|公司簡稱|發布時間|主旨')return {ready:false,reason:'listed table header not ready',actualDate};
+ const raw=rows.slice(1);
+ if(!raw.length)return {ready:false,reason:'no rows or explicit empty marker',actualDate};
+ try{liveRows(raw,day,new Date(0).toISOString())}catch{return {ready:false,reason:'invalid or wrong-date listed row',actualDate}}
+ return {ready:true,kind:'dated_rows',actualDate,raw};
+}
+async function readListedSnapshot(page){
+ return page.evaluate(()=>{
+  const visible=e=>!!e&&e.getClientRects().length>0;
+  const active=[...document.querySelectorAll('span[data-action="down"]')].filter(visible);
+  const panels=[...document.querySelectorAll('div[data-show="block"]')].filter(e=>visible(e)&&[...e.children].some(c=>c.classList.contains('caption')&&c.innerText.trim()==='上市公司'));
+  const panel=panels.length===1?panels[0]:null;
+  const caption=panel?.querySelector('.caption')?.innerText.trim()||null;
+  const tables=panel?[...panel.querySelectorAll('table')].filter(visible):[];
+  const table=tables.length===1?tables[0]:null;
+  const date=document.querySelector('#ymd');
+  const rows=table?[...table.querySelectorAll('tr')].map(tr=>[...tr.querySelectorAll('td,th')].map(td=>td.innerText.trim())):[];
+  return {date:visible(date)?date.innerText.trim():null,market:active.length===1?active[0].innerText.trim():null,caption,rows};
+ });
+}
+async function waitForListedSnapshot(page,day,{timeoutMs=30000,intervalMs=1000}={}){
+ const deadline=Date.now()+timeoutMs;let proof,snapshot;
+ do{
+  snapshot=await readListedSnapshot(page);proof=validateLiveSnapshot(snapshot,day);
+  if(proof.ready)return proof;
+  if(Date.now()>=deadline)break;
+  await new Promise(resolve=>setTimeout(resolve,intervalMs));
+ }while(true);
+ throw Error('MOPS target '+day+' not verified: '+proof.reason+
+   '; official_date='+(proof.actualDate||'unknown')+'; selected_market='+(snapshot.market||'unknown')+
+   '; listed_panel='+(snapshot.caption||'unknown')+'; visible_rows='+snapshot.rows.length);
+}
 async function collectBrowser(day,seen,old,{maxDetails=12}={}){
  const {chromium}=require('playwright');
  const browser=await chromium.launch({headless:true,...(process.env.MOPS_CHROMIUM_PATH?{executablePath:process.env.MOPS_CHROMIUM_PATH}:{})});
@@ -46,12 +88,10 @@ async function collectBrowser(day,seen,old,{maxDetails=12}={}){
   if(!res||res.status()>=400)throw Error('official page HTTP '+res?.status());
   const listed=page.getByText('上市公司',{exact:true}).filter({visible:true});
   await listed.waitFor({timeout:45000});await listed.click();
-  const table=page.locator('table:visible').filter({hasText:'公司代號'});
-  await Promise.any([table.waitFor({timeout:15000}),page.getByText('查無資料',{exact:true}).filter({visible:true}).waitFor({timeout:15000})]);
-  const raw=await table.locator('tr').evaluateAll(trs=>trs.map(tr=>[...tr.querySelectorAll('td')].map(td=>td.innerText.trim())).filter(cols=>cols.length>=4&&/^\d{4}$/.test(cols[0])));
-  const sourceText=await page.locator('body').innerText();
-  const roc=String(Number(day.slice(0,4))-1911)+'/'+day.slice(4,6)+'/'+day.slice(6);
-  if(!sourceText.includes(roc)||(!raw.length&&!sourceText.includes('查無資料')))throw Error('source did not prove target date or explicit empty');
+  // Wait for the official date, selected tab, and the actual table together.
+  const proof=await waitForListedSnapshot(page,day);
+  const table=page.locator('div[data-show="block"]:visible').filter({has:page.locator('.caption').filter({hasText:/^上市公司$/})}).locator('table:visible');
+  const raw=proof.raw;
   const actualSeen=new Date().toISOString();const rows=liveRows(raw,day,actualSeen);const details=new Map();
   const known=new Map((old?.records??[]).map(x=>[x.id,x]));
   for(const r of rows.filter(x=>!known.has(x.id)||known.get(x.id).detail_status==='pending').slice(0,maxDetails)){
@@ -68,7 +108,7 @@ async function collectBrowser(day,seen,old,{maxDetails=12}={}){
    }catch(e){console.warn('Official detail unavailable; preserve list:',String(e.message).slice(0,140));details.set(r.id,{detail_status:'unverified',detail_checked_at:new Date().toISOString()});break}finally{if(popup)await popup.close()}
    await new Promise(resolve=>setTimeout(resolve,300));
   }
-  return {rows,details,seen:actualSeen};
+  return {rows,details,seen:actualSeen,source_evidence:{date:proof.actualDate,market:'TWSE',source_url:URL,result:proof.kind,source_count:raw.length}};
  }finally{await browser.close()}
 }
 function read(file){try{return JSON.parse(fs.readFileSync(file,'utf8'))}catch(e){if(e.code==='ENOENT')return null;throw e}}
@@ -78,6 +118,7 @@ async function main(){
  const root=path.resolve(__dirname,'..'),dir=path.join(root,'data_mops_material','daily'),pub=path.join(root,'public','market-material-data.json');const day=taipeiDay(),seen=new Date().toISOString();const file=path.join(dir,day+'.json'),old=read(file);
  const collected=await collectBrowser(day,seen,old);if(taipeiDay()!==day)throw Error('crossed Taipei midnight; no misdated writes');
  const today=mergeLive(old,collected.rows,collected.seen,collected.details);
+ today.source_evidence=collected.source_evidence;
  let changed=meaningful(old,today),backfill=null;
  if(changed)write(file,today);
  const yesterday=taipeiDay(new Date(Date.now()-86400000)),priorFile=path.join(dir,yesterday+'.json'),prior=read(priorFile);
@@ -87,9 +128,9 @@ async function main(){
  }
  if(changed||!fs.existsSync(pub)){
   const days=fs.readdirSync(dir).filter(f=>/^\d{8}\.json$/.test(f)).sort().reverse().slice(0,7).map(f=>read(path.join(dir,f)));
-  write(pub,{version:1,checked_at:collected.seen,date:day,source_url:URL,scope:'TWSE listed company',days:days.map(d=>({date:d.date,checked_at:d.checked_at,source_count:d.source_count,reconciliation:d.reconciliation,records:d.records.map(({body,...r})=>({...r,category:category(r.title),...(body?{body_available:true}:{})}))}))});
+  write(pub,{version:1,checked_at:collected.seen,date:day,source_url:URL,scope:'TWSE listed company',days:days.map(d=>({date:d.date,checked_at:d.checked_at,source_count:d.source_count,source_evidence:d.source_evidence??null,reconciliation:d.reconciliation,records:d.records.map(({body,...r})=>({...r,category:category(r.title),...(body?{body_available:true}:{})}))}))});
  }
- console.log(JSON.stringify({status:changed?'UPDATED':'UNCHANGED',date:day,checked_at:collected.seen,source_count:collected.rows.length,saved:today.records.length,new_details:collected.details.size,reconciliation:backfill}));
+ console.log(JSON.stringify({status:changed?'UPDATED':'UNCHANGED',date:day,checked_at:collected.seen,source_count:collected.rows.length,source_evidence:collected.source_evidence,saved:today.records.length,new_details:collected.details.size,reconciliation:backfill}));
 }
-module.exports={normalize,subjectKey,rocDay,published,taipeiDay,liveRows,officialRows,mergeLive,reconcile,category,meaningful,collectBrowser};
+module.exports={normalize,subjectKey,rocDay,published,taipeiDay,liveRows,officialRows,mergeLive,reconcile,category,meaningful,validateLiveSnapshot,waitForListedSnapshot,collectBrowser};
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
