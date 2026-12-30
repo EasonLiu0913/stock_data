@@ -420,10 +420,11 @@ jobs:
 
   refresh-tsmc-equipment-dashboard:
     name: Refresh TSMC equipment demand dashboard
-    needs: market-chart-gate
+    needs: [market-chart-gate, route-and-daily-refresh]
     if: ${{ !cancelled() && needs.market-chart-gate.result == 'success' && needs.market-chart-gate.outputs.ready == 'true' }}
     uses: ./.github/workflows/build-tsmc-equipment-demand-dashboard.yml
     with:
+      target_date: ${{ needs.route-and-daily-refresh.outputs.target_date }}
       deploy_pages: false
 
   refresh_mops_revenue_events:
