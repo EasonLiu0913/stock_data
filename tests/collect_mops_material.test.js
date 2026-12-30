@@ -35,3 +35,5 @@ test('waits for midnight transition; stale or malformed source fails closed with
  const stale={evaluate:async()=>({date:'115/12/30',market:'上市公司',caption:'上市公司',rows:[['查無資料']]})};
  await a.rejects(m.waitForListedSnapshot(stale,'20261231',{timeoutMs:2,intervalMs:1}),/official_date=20261230/);
 });
+
+test('live MOPS browser uses Taiwan calendar across UTC midnight',()=>{const s=fs.readFileSync(path.join(__dirname,'../scripts/collect_mops_material.js'),'utf8');a.match(s,/browser\.newPage\(\{timezoneId:'Asia\/Taipei'\}\)/);a.equal(m.taipeiDay(new Date('2026-12-30T16:17:53Z')),'20261231')});
