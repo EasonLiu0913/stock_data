@@ -1,0 +1,89 @@
+name: "[01 台股資料] Collect TWSE Corporate Action Registry"
+on:
+  schedule:
+    - cron: '11 0,9,14 * * *' # Taipei 08:11, 17:11, 22:11; include non-trading dates
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: twse-corporate-action-registry
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            scripts
+            tests
+            .github/workflows
+            data_twse_corporate_actions
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Regression tests
+        run: |
+          python -m unittest discover -s tests -p test_twse_corporate_actions.py
+          node --test tests/twse_corporate_actions.test.js
+      - name: Collect official TWSE sources, preserving partial evidence
+        id: collect
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          python -u scripts/collect_twse_corporate_actions.py | tee /tmp/corporate-actions-result.json
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "status=$rc" >> "$GITHUB_OUTPUT"
+          {
+            echo '## Company action registry actual capture'
+            echo '```json'
+            cat /tmp/corporate-actions-result.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Exit 2 means source verification incomplete; preserve diagnostics first,
+          # then fail the acceptance step. Unexpected software errors fail immediately.
+          if [[ "$rc" != 0 && "$rc" != 2 ]]; then exit "$rc"; fi
+      - name: Commit immutable capture and refreshed registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add data_twse_corporate_actions/
+          if git diff --cached --quiet; then
+            echo 'No changes'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'data: collect TWSE corporate action registry evidence'
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              git rev-parse HEAD
+              exit 0
+            fi
+            git fetch origin main --depth=2
+            git rebase origin/main
+            sleep 5
+          done
+          exit 1
+      - name: Require complete source validation
+        if: steps.collect.outputs.status != '0'
+        run: |
+          echo '::error::Corporate action collection incomplete; source evidence retained. Do not use as a complete daily batch.'
+          exit 1
+      # schedule-timing-summary:v2
+      - name: Write schedule timing summary
+        if: always() && github.event_name == 'schedule'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/write_workflow_schedule_summary.js

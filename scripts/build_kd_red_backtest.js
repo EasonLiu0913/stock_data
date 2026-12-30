@@ -38,7 +38,7 @@ function build(root){
  const ds=Object.keys(daily).map(x=>x.slice(0,8)).sort();
  if(!ds.length)throw Error('No mature samples');
  const sha=execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
- return {schema_version:1,source_commit:sha,signal_start:ds[0],signal_end:ds.at(-1),price_last:latest,calendar_last:dates.at(-1),universe:Object.keys(universe).length,read:Object.keys(universe).length,with_signals:withSignals,valid_bars:valid,signal_days:new Set(ds).size,excluded_lock_cases:rejects,fees:{buy_rate:.001425,sell_rate:.001425,tax_rate:.003},totals,months,stocks,regime_rule:REGIME_RULE,regimes:finalizeRegimeStats(regimes,totals,market,'20260101',latest)};
+ return {schema_version:1,source_commit:sha,corporate_action_context:require('./lib/twse_corporate_actions').summarizeBacktestExposure(root,dates.filter(d=>d>='20260101'&&d<=latest),Object.keys(universe)),signal_start:ds[0],signal_end:ds.at(-1),price_last:latest,calendar_last:dates.at(-1),universe:Object.keys(universe).length,read:Object.keys(universe).length,with_signals:withSignals,valid_bars:valid,signal_days:new Set(ds).size,excluded_lock_cases:rejects,fees:{buy_rate:.001425,sell_rate:.001425,tax_rate:.003},totals,months,stocks,regime_rule:REGIME_RULE,regimes:finalizeRegimeStats(regimes,totals,market,'20260101',latest)};
 }
 
 function buildRecent(root){
@@ -63,7 +63,7 @@ function buildRecent(root){
  for(const code of codes){const x=analyze(code,series[code],dates,start);mergeRegimeStats(regimes,code,series[code],dates,start,market,universe);merge(totals,x.results);merge(daily,x.daily);merge(months,x.months);rejects+=x.rejects;valid+=x.valid;withSignals+=x.signals>0;if(x.results.high_red_5)stocks.push({code,name:universe[code].Name,industry:universe[code].Industry,stats:x.results.high_red_5});}
  const ds=Object.keys(daily).map(x=>x.slice(0,8)).sort();if(!ds.length)throw Error('No mature recent samples');
  const sha=execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
- return {schema_version:1,source_commit:sha,range_start:start,range_end:end,signal_start:ds[0],signal_end:ds.at(-1),price_last:end,calendar_last:end,universe:codes.length,read:codes.length,with_signals:withSignals,valid_bars:valid,signal_days:new Set(ds).size,excluded_lock_cases:rejects,fees:{buy_rate:.001425,sell_rate:.001425,tax_rate:.003},daily_files:coverage.length,coverage:coverage.filter(x=>x[0]>=start),mature_last:Object.fromEntries([1,3,5,10].map(h=>[h,dates.at(-1-h)])),totals,months,stocks,regime_rule:REGIME_RULE,regimes:finalizeRegimeStats(regimes,totals,market,start,end)};
+ return {schema_version:1,source_commit:sha,corporate_action_context:require('./lib/twse_corporate_actions').summarizeBacktestExposure(root,dates.filter(d=>d>=start&&d<=end),codes),range_start:start,range_end:end,signal_start:ds[0],signal_end:ds.at(-1),price_last:end,calendar_last:end,universe:codes.length,read:codes.length,with_signals:withSignals,valid_bars:valid,signal_days:new Set(ds).size,excluded_lock_cases:rejects,fees:{buy_rate:.001425,sell_rate:.001425,tax_rate:.003},daily_files:coverage.length,coverage:coverage.filter(x=>x[0]>=start),mature_last:Object.fromEntries([1,3,5,10].map(h=>[h,dates.at(-1-h)])),totals,months,stocks,regime_rule:REGIME_RULE,regimes:finalizeRegimeStats(regimes,totals,market,start,end)};
 }
 
 if(require.main===module){

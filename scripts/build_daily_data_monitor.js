@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
 const ctbc=require('./lib/ctbc_00406a_acceptance');
+const corp=require('./lib/twse_corporate_actions');
 const ROOT=path.resolve(__dirname,'..');
 const ISO=d=>String(d).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
 const DAY=/^20\d{6}$/;
@@ -45,6 +46,7 @@ const EXTRA=[
  ['X-08','X','跨產業題材雷達','collect-market-theme-radar.yml'],
  ['X-09','X','GitHub Pages 部署','deploy-pages.yml'],
  ['X-10','X','00406A 期貨／選擇權部位',ctbc.WORKFLOW],
+ ['X-11','X','TWSE 公司行動事件清冊',corp.WORKFLOW],
 ];
 const rowsDef=[...CORE,...EXTRA];
 const dateNow=now=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(now).replaceAll('-','');
@@ -82,7 +84,7 @@ function pathsFor(d,us=d){
  'X-03':['data_taifex_major_institutional_traders_futures_contracts/'+d+'_taifex_major_institutional_traders_futures_contracts.json'],
  'X-04':['public/early-rise-data.json'], 'X-05':['public/rs-deep-pullback-data.json'],
  'X-06':['public/dealer-active-dashboard-data.json'], 'X-07':['data_active_etf_flow/'+d+'.json'],
- 'X-08':['data_theme_radar/daily/'+d+'.json'], 'X-09':[], 'X-10':[ctbc.snapshotPath(d)]
+ 'X-08':['data_theme_radar/daily/'+d+'.json'], 'X-09':[], 'X-10':[ctbc.snapshotPath(d)], 'X-11':[corp.dayPath(d)]
  };
 }
 function readCalendar(root=ROOT){return JSON.parse(fs.readFileSync(path.join(root,'config/twse_non_trading_days.json'),'utf8'));}
@@ -116,6 +118,7 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
  function sameCodes(a,b){if(!Array.isArray(a)||!Array.isArray(b))return false;const x=a.map(r=>String(r.code)).sort(),y=b.map(r=>String(r.code)).sort();return new Set(x).size===x.length&&JSON.stringify(x)===JSON.stringify(y);}
  function primary(id){
   const p=files[id][0];
+  if(id==='X-11'&&date<corp.FIRST_DATE)return bad('尚未啟用公司行動事件清冊每日驗收（歷史回補不冒充當日執行）',null,null,null,'NA');
   if(id==='X-10'&&date<ctbc.FIRST_DATE)return bad('尚未啟用 00406A 衍生品每日爬蟲',null,null,null,'NA');
   if(id==='P2-06'&&!exists(p)){
    const facts=results.find(x=>x.id==='P2-05');
@@ -154,13 +157,14 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
    case 'X-07': {const a=data(p);return check(same(a.date,date)&&Array.isArray(a.funds)&&a.funds.length>=20&&['00981A','00406A','00403A'].every(c=>a.funds.some(f=>f.code===c))&&Object.keys(a.foreign||{}).length>=800,'ETF 官方資金流向快照通過；持股補充可部分缺失','ETF 快照覆蓋不足',safeDate(a.date),a.funds?.length??null,null);}
    case 'X-08': {const a=data(p);return check(same(a.date,date)&&Array.isArray(a.health)&&a.health.some(x=>['ok','no_recent_items'].includes(x.status))&&Array.isArray(a.observations),'來源健康檢查通過（部分來源狀態另揭露）','題材雷達尚未有有效來源',safeDate(a.date),a.health?.filter(h=>['ok','no_recent_items'].includes(h.status)).length??null,a.health?.length??null);}
    case 'X-10': {const a=data(p),errors=ctbc.validateSnapshot(a,date);return errors.length?bad('中信投信資料驗證未通過：'+errors.join('；'),safeDate(a?.date),null,null,'FAILED'):good('中信投信同日部位核對通過；台指期多單 '+a.long_futures_contracts+' 口、賣出買權 '+a.short_call_contracts+' 口（不含未揭露履約價／權利金）',date,a.futures.length+a.options.length);}
+   case 'X-11': {const a=data(p),v=corp.validateDailyReceipt(a,date,{root});return v.errors.length?bad('來源驗收未完整：'+v.errors.join('；'),safeDate(a?.date),v.verified,v.expected,'PARTIAL'):good('當日 TWSE 十項官方預告／結果來源核對；有效空結果另列；個別明細待補 '+(a.latest.detail_pending_count??'未提供')+'；歷史公告原始時間未知不補寫',date,v.verified,v.expected);}
    case 'X-09': {return bad('部署不是單一交易日資料；個別資料的來源與實際產出 Action 另列',null,null,null,'UNVERIFIED');}
   }
   return bad('尚未配置內容驗證',null,null,null,'UNVERIFIED');
  }
  for(const [id,group,label,workflow] of rowsDef){
   if(rowIds&&!rowIds.includes(id))continue;
-  let result;if(dayStatus==='unknown')result=bad('官方交易日曆未涵蓋此年份',null,null,null,'UNVERIFIED');else if(dayStatus==='holiday'&&!allowNonTrading&&id!=='X-08'&&id!=='X-09')result=bad('TWSE 非交易日',null,null,null,'NA');else if(date>today)result=bad('尚未到目標日期',null,null,null,'NOT_DUE');else{try{result=primary(id);}catch(e){result=bad('讀取／格式驗證失敗：'+String(e.message||e).slice(0,240),null,null,null,'FAILED');}}
+  let result;if(dayStatus==='unknown')result=bad('官方交易日曆未涵蓋此年份',null,null,null,'UNVERIFIED');else if(dayStatus==='holiday'&&!allowNonTrading&&id!=='X-08'&&id!=='X-09'&&id!=='X-11')result=bad('TWSE 非交易日',null,null,null,'NA');else if(date>today)result=bad('尚未到目標日期',null,null,null,'NOT_DUE');else{try{result=primary(id);}catch(e){result=bad('讀取／格式驗證失敗：'+String(e.message||e).slice(0,240),null,null,null,'FAILED');}}
   if(result.status==='PASS'&&['P2-02','P2-03'].includes(id)&&results.find(x=>x.id==='P2-01')?.status!=='PASS')result={...result,status:'BLOCKED',reason:'預測報告已存在，等待 Market Environment 正式驗收'};
   const evidence=(files[id]||[]).filter(p=>exists(p)).slice(0,5);
   // P0-07's first path is only a status receipt; link the actual institutional data.

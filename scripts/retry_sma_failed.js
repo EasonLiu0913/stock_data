@@ -135,13 +135,17 @@ const MAX_CONCURRENCY = 3;
  let failCount = 0;
  const stillFailedList = [];
  const { classifySuspendedRetry, classifyListingRetry } = require('./sma_suspension_policy');
+ const corporateActions = require('./lib/twse_corporate_actions');
+ const corporateRegistry = corporateActions.readRegistry(path.resolve(__dirname,'..'));
  const evidencePath = path.join(__dirname, '../data_twse_suspension_evidence', targetDateStr + '.json');
  const evidence = fs.existsSync(evidencePath) ? JSON.parse(fs.readFileSync(evidencePath, 'utf8')) : null;
  const listingPath = path.join(__dirname, '../data_fubon/sma_listing_evidence', targetDateStr + '.json');
  const listingEvidence = fs.existsSync(listingPath) ? JSON.parse(fs.readFileSync(listingPath, 'utf8')) : null;
  const candidates = [...new Map(failedList.filter(item => !validRow(smaData[item.stock]?.[targetDateKey])).map(item => [String(item.stock),item])).values()];
  const queue = candidates.filter(item => {
-  const suspension = classifySuspendedRetry(item, targetDateStr, evidence);
+  // Central official registry is authoritative when available. This only skips
+  // futile retry within an explicit full-day suspension; it never fills OHLCV/SMA.
+  const suspension = corporateRegistry ? corporateActions.verifiedFullDaySuspension(corporateRegistry, item.stock, targetDateStr) : classifySuspendedRetry(item, targetDateStr, evidence);
   if (!suspension) {
    const listing = classifyListingRetry(item, targetDateStr, listingEvidence);
    if (!listing) return true;

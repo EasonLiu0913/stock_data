@@ -41,3 +41,19 @@ test('00406A independent exact-date acceptance and registry use the same validat
  assert.equal(rule.semantic,'market_date');assert.equal(rule.check({target_trade_date:'20261228'}).ok,true);
  assert.equal(rule.check({target_trade_date:'20261230'}).ok,false);
 });
+
+test('corporate action independent calendar-date receipt validates complete sources and not historical bootstrap',t=>{
+ const {dir,put}=fixture(t),corp=require('../scripts/lib/twse_corporate_actions');
+ const date='20270101',id='20270101T0000Z-42-1',base=corp.ROOT_REL+'/observations/'+date+'/'+id,t0='2027-01-01T00:00:00Z',t1='2027-01-01T00:10:00Z',hash='a'.repeat(64);
+ const latest={schema_version:1,date,scope:'TWSE',status:'verified',started_at:t0,finished_at:t1,run_id:'42',run_attempt:'1',capture_id:id,required_sources:[...corp.REQUIRED],sources:corp.REQUIRED.map(source_id=>({source_id,required:true,status:'verified_empty',row_count:0,observed_at:t0,url:'https://www.twse.com.tw/source',http_status:200,raw_sha256:hash,raw_path:base+'/'+source_id+'.json'}))};
+ const receipt={schema_version:1,date,scope:'TWSE',registry_path:corp.REGISTRY,registry_sha256:hash,event_count:2252,latest,captures:[{path:base+'/manifest.json',capture_id:id,status:'verified',observed_at:t1,run_id:'42'}]};
+ const build=d=>m.buildReport({root:dir,date:d,now:new Date('2027-01-02T04:00:00Z'),rowIds:['X-11']}).rows[0];
+ assert.equal(build('20261230').status,'NA');
+ assert.equal(build(date).status,'MISSING');
+ put(corp.dayPath(date),receipt);const passed=build(date);
+ assert.equal(passed.status,'PASS');assert.equal(passed.data_file.path,corp.dayPath(date));assert.equal(passed.valid_count,10);assert.equal(passed.workflow,corp.WORKFLOW);
+ receipt.latest.sources[0].status='unverified';put(corp.dayPath(date),receipt);assert.equal(build(date).status,'PARTIAL');
+ assert.ok(m.readPathsFor(date,{years:{'2026':['20261225'],'2027':['20270101']}},d=>d).includes(corp.dayPath(date)));
+ const rule=require('../scripts/audit_scheduled_workflow_outputs').buildRules().find(r=>r.workflow===corp.WORKFLOW);
+ assert.equal(rule.semantic,'calendar_date');assert.equal(rule.check({audit_date:'20261231'}).ok,true);assert.equal(rule.check({audit_date:'20270103'}).ok,false);
+});

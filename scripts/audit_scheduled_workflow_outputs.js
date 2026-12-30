@@ -10,6 +10,7 @@ const {
 } = require('./resolve_forecast_dates');
 
 const ctbc = require('./lib/ctbc_00406a_acceptance');
+const corp = require('./lib/twse_corporate_actions');
 const ROOT = path.resolve(__dirname, '..');
 const DATE_RE = /^20\d{6}$/;
 const SELF_WORKFLOW = 'audit-scheduled-workflow-outputs.yml';
@@ -319,6 +320,17 @@ function buildRules() {
         const p = readJson(file);
         const ok = p?.version===1 && p.date===c.target_trade_date && p.universe>0 && p.quote_count>=.95*p.universe && p.total>0 && p.rows && Object.keys(p.rows).length===p.quote_count && !!p.source?.quote;
         return {expected:[file],actual:exists(file)?[file]:[],ok:Boolean(ok),missing:ok?[]:[file+' (validated same-date snapshot)']};
+      },
+    },
+    {
+      workflow: corp.WORKFLOW,
+      semantic: 'calendar_date',
+      note: 'Daily official TWSE corporate-action capture; historical assessment is not same-day evidence.',
+      check(c) {
+        const day = compact(addDays(iso(c.audit_date), -1));
+        if (day < corp.FIRST_DATE) return {expected:[],actual:[],ok:true,missing:[]};
+        const file=corp.dayPath(day),p=readJson(file),v=corp.validateDailyReceipt(p,day,{root:ROOT});
+        return {expected:[file],actual:exists(file)?[file]:[],ok:v.errors.length===0,missing:v.errors.length?[file+' ('+v.errors.join('; ')+')']:[],observed_date:p?.date||null};
       },
     },
     {
