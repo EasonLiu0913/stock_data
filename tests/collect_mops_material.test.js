@@ -13,3 +13,25 @@ test('empty list and missing are not false complete, category no buy signal',()=
 test('schedule every hour :21 independently, no Pages deployment or stock prediction',()=>{const w=fs.readFileSync(path.join(__dirname,'../.github/workflows/collect-mops-material.yml'),'utf8');a.match(w,/cron: '21 \* \* \* \*'/);a.doesNotMatch(w,/deploy-pages|forecast|youtube/i);a.match(w,/playwright:v1\.57\.0-noble/);});
 
 test('container writer trusts only its checked-out workspace before staging',()=>{const w=fs.readFileSync(path.join(__dirname,'../.github/workflows/collect-mops-material.yml'),'utf8');const writer=w.slice(w.indexOf('name: Commit only changed data'));a.match(writer,/git config --global --add safe\.directory "\$GITHUB_WORKSPACE"/);a.ok(writer.indexOf('safe.directory')<writer.indexOf('git add data_mops_material/'));a.doesNotMatch(writer,/safe\.directory ["']?\*/);});
+
+test('official empty only accepted with exact date and selected listed panel',()=>{
+ const target='20261231',base={date:'115/12/31',market:'上市公司',caption:'上市公司',rows:[['查無資料']]};
+ a.equal(m.validateLiveSnapshot(base,target).kind,'explicit_empty');
+ for(const wrong of [{date:'115/12/30'},{date:null},{market:'全部公司'},{caption:'上櫃公司'},{rows:[]},{rows:[['公司代號','公司簡稱','發布時間','主旨','']]},{rows:[['查無資料'],['unexpected']]}])a.equal(m.validateLiveSnapshot({...base,...wrong},target).ready,false);
+});
+test('dated listed table validates every row, not arbitrary body text',()=>{
+ const header=['公司代號','公司簡稱','發布時間','主旨',''];
+ const row=['2368','金像電','115/12/31 00:06','測試公告',''];
+ const base={date:'115/12/31',market:'上市公司',caption:'上市公司',rows:[header,row]};
+ a.equal(m.validateLiveSnapshot(base,'20261231').kind,'dated_rows');
+ a.equal(m.validateLiveSnapshot({...base,rows:[header,row,['2301','光寶科','115/12/30 23:59','過期公告','']]},'20261231').ready,false);
+ a.equal(m.validateLiveSnapshot({...base,rows:[header,row,['異常']]},'20261231').ready,false);
+});
+test('waits for midnight transition; stale or malformed source fails closed with reason',async()=>{
+ const dates=['115/12/30','115/12/31'];let n=0;
+ const page={evaluate:async()=>({date:dates[Math.min(n++,1)],market:'上市公司',caption:'上市公司',rows:[['查無資料']]})};
+ a.equal((await m.waitForListedSnapshot(page,'20261231',{timeoutMs:50,intervalMs:1})).kind,'explicit_empty');
+ a.equal(n,2);
+ const stale={evaluate:async()=>({date:'115/12/30',market:'上市公司',caption:'上市公司',rows:[['查無資料']]})};
+ await a.rejects(m.waitForListedSnapshot(stale,'20261231',{timeoutMs:2,intervalMs:1}),/official_date=20261230/);
+});
