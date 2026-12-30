@@ -57,3 +57,16 @@ test('corporate action independent calendar-date receipt validates complete sour
  const rule=require('../scripts/audit_scheduled_workflow_outputs').buildRules().find(r=>r.workflow===corp.WORKFLOW);
  assert.equal(rule.semantic,'calendar_date');assert.equal(rule.check({audit_date:'20261231'}).ok,true);assert.equal(rule.check({audit_date:'20270103'}).ok,false);
 });
+
+test('SMA backup row only accepted with exact official source receipt and row hash',t=>{
+ const {dir,put}=fixture(t),date='20261224',key='2026/12/24',p=m.pathsFor(date)['P0-09'],crypto=require('node:crypto');
+ const codes=Array.from({length:900},(_,i)=>String(1000+i)).concat(['2330','2317','2882']);
+ const row={Price:'10',Open:'10',High:'11',Low:'9',Volume:'100',SMA5:'10'};
+ const payload=Object.fromEntries(codes.map(c=>[c,{StockName:c,[key]:{...row}}]));payload['2330'][key].Source='TWSE_MI_INDEX';
+ put(p[0],payload);put(p[2],{date,stat:'OK',tables:[{fields:['證券代號','成交金額'],data:codes.map((c,i)=>[c,String(100000-i)])}]});put(p[3],'code,name\n'+codes.map(c=>c+',測試').join('\n'));
+ const build=()=>m.buildReport({root:dir,date,now:new Date('2026-12-25T04:00:00Z'),rowIds:['P0-09']}).rows[0];
+ assert.equal(build().status,'PARTIAL');
+ const receipt={date,source:'TWSE_MI_INDEX',quality:{pass:true},twse_row_sha256:{'2330':crypto.createHash('sha256').update(JSON.stringify(payload['2330'][key])).digest('hex')}};
+ put(p[4],receipt);const result=build();assert.equal(result.status,'PASS');assert.equal(result.fallback_count,1);assert.ok(result.evidence.includes(p[4]));
+ receipt.twse_row_sha256['2330']='f'.repeat(64);put(p[4],receipt);assert.equal(build().status,'PARTIAL');
+});

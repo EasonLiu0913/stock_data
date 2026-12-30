@@ -30,17 +30,46 @@ function execute(script,args=[],capture=false){
   encoding:'utf8',stdio:['ignore',capture?'pipe':2,2],maxBuffer:1024*1024,timeout:script==='detect_latest_sma_date.js'?180000:undefined
  });
  if(r.error)throw r.error;
- if(r.status!==0)throw Error(script+' failed: '+(r.signal||r.status));
+ if(r.status!==0){const err=Error(script+' failed: '+(r.signal||r.status));err.code='SMA_SOURCE_COMMAND_FAILED';throw err;}
  return capture?r.stdout:'';
+}
+// Corporate actions remain raw-price evidence; official fallback is independent of Fubon reservations.
+async function runWithOfficialFallback({targetDate,sourceRound,fallback,isQualified,log=console.error}){
+ let result,sourceFailure;
+ try{result=await sourceRound()}catch(e){
+  if(e.code!=='SMA_SOURCE_COMMAND_FAILED')throw e;
+  sourceFailure=e;log('Fubon source failed; checking official TWSE fallback: '+e.message);
+ }
+ const safeSkips=['source_not_ready','SKIP_COOLDOWN','SKIP_ATTEMPT_LIMIT','SKIP_PROBE_LIMIT'];
+ if(!sourceFailure&&result.ready&&isQualified())return result;
+ if(!sourceFailure&&!result.ready&&!safeSkips.includes(result.skipReason))return result;
+ let backup;
+ try{backup=await fallback()}catch(e){
+  if(sourceFailure)throw Error(sourceFailure.message+'; TWSE fallback failed: '+e.message);
+  // Preserve a genuinely collected partial Fubon checkpoint; the caller still gates downstream.
+  log('TWSE official backup unavailable: '+e.message);
+  return result;
+ }
+ if(backup.ready){
+  log('TWSE official fallback: '+JSON.stringify(backup));
+  return {ready:true,availableDate:targetDate,skipReason:'',source:backup.reason==='twse_official_fallback'?'TWSE_MI_INDEX':'existing_valid_snapshot',fallback:backup,fubonStatus:sourceFailure?'failed':result.skipReason||'partial'};
+ }
+ log('TWSE fallback not ready: '+JSON.stringify(backup));
+ if(sourceFailure)throw Error(sourceFailure.message+'; TWSE fallback not ready: '+backup.reason);
+ return result;
 }
 async function main(){
  const targetDate=process.argv[2];
  if(!process.env.GITHUB_RUN_ID||!process.env.GITHUB_RUN_ATTEMPT)throw Error('Missing run identity');
  const store=createStore({repository:process.env.GITHUB_REPOSITORY,token:process.env.GITHUB_TOKEN,api:process.env.GITHUB_API_URL});
- const result=await runSourceRound({targetDate,runId:process.env.GITHUB_RUN_ID+':'+process.env.GITHUB_RUN_ATTEMPT,store,
+ const sourceRound=()=>runSourceRound({targetDate,runId:process.env.GITHUB_RUN_ID+':'+process.env.GITHUB_RUN_ATTEMPT,store,
   probe:()=>execute('detect_latest_sma_date.js',[],true),
   crawl:date=>{process.env.SMA_PERSIST_CHECKPOINT='1';return execute('crawl_sma_data.js',['--date',date]);}});
+ const root=require('node:path').resolve(__dirname,'..');
+ const result=await runWithOfficialFallback({targetDate,sourceRound,
+  isQualified:()=>require('./sma_incremental_plan').read(root,targetDate).quality.pass===true,
+  fallback:()=>require('./build_twse_sma_fallback').run({root,date:targetDate})});
  console.log(JSON.stringify(result));
 }
 if(require.main===module)main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});
-module.exports={runSourceRound};
+module.exports={runSourceRound,runWithOfficialFallback};
