@@ -25,6 +25,7 @@ on:
       - "scripts/validate_pages_fubon_freshness.js"
       - "scripts/build_pocket_00981a_snapshot_index.js"
       - "scripts/build_rs_deep_pullback.js"
+      - "scripts/build_early_rise_tracking.js"
       - "scripts/build_daily_data_monitor.js"
       - "scripts/active_etf_flow.js"
       - ".github/workflows/deploy-pages.yml"
@@ -83,6 +84,7 @@ jobs:
             /config/public-page-registry.json
             /config/twse_non_trading_days.json
             /tests/daily_data_monitor.test.js
+            /tests/early_rise_tracking.test.js
             /scripts/
             /.github/workflows/
 
@@ -105,7 +107,7 @@ jobs:
           bash -n scripts/prepare_pages_site.sh
           node --check scripts/scan_pages_dependencies.js
           node --check scripts/build_daily_data_monitor.js
-          node --test tests/daily_data_monitor.test.js
+          node --test tests/daily_data_monitor.test.js tests/early_rise_tracking.test.js
           node --check scripts/trim_pages_artifact.js
           node --check scripts/apply_pages_size_budget.js
           node --check scripts/wait_pages_artifact.js
@@ -149,6 +151,8 @@ jobs:
             echo '/.github/workflows/'
             # RS research source-only checkout; not a new public artifact dependency.
             echo '/data_history_sma/'
+            echo '/data_research/early-rise-tracking/'
+            echo '/tests/early_rise_tracking.test.js'
             echo '/data_active_etf_flow/'
             echo '/data_pocket/'
             echo '/config/twse_non_trading_days.json'
@@ -189,6 +193,13 @@ jobs:
           fi
           test -s _site/public/rs-deep-pullback-data.json
           test -s _site/public/early-rise-data.json
+
+          # Publication-only: reuse durable cohorts and existing exact-date MI_INDEX.
+          # A complete historical batch is never overwritten by a later signal list.
+          if ! node scripts/build_early_rise_tracking.js build --output _site/public/early-rise-tracking-data.json; then
+            echo "::warning::Early-rise tracking refresh failed; retaining the committed snapshot."
+          fi
+          test -s _site/public/early-rise-tracking-data.json
 
           # Build ETF dashboard from dated archives only, no additional network or commit.
           if ! node scripts/active_etf_flow.js build _site/public/active-etf-flow-data.json; then

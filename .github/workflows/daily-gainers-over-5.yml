@@ -395,10 +395,89 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
           NODE
 
-  deploy:
-    name: 發布每日漲幅清單到 GitHub Pages
+  archive-early-rise:
+    name: 封存早期起漲買入批次與已完成三日覆盤
     needs: generate
     if: needs.generate.result == 'success' && needs.generate.outputs.target_date != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout archive and generator
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/build_early_rise_tracking.js
+            /scripts/build_rs_deep_pullback.js
+            /config/twse_non_trading_days.json
+            /data_research/early-rise-tracking/
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Freeze exact-date default signal and seal matured batches
+        shell: bash
+        env:
+          TARGET_DATE: ${{ needs.generate.outputs.target_date }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_DATE" =~ ^20[0-9]{6}$ ]]
+          # Historical replays do not manufacture a prospective archive.
+          if [[ "$TARGET_DATE" > "20261229" ]]; then
+            entry=$(node -e 'const b=require("./scripts/build_rs_deep_pullback");const d=b.followingTradeDate(process.argv[1],require("./config/twse_non_trading_days.json"));if(!d)throw Error("Calendar unavailable");process.stdout.write(d)' "$TARGET_DATE")
+            if [[ ! -s "data_research/early-rise-tracking/cohorts/$entry.json" ]]; then
+              git sparse-checkout add /data_fubon/ /data_history_sma/ /data_twse/twse_industry_Stock.json /data_twse_market_chart/market_chart.json /public/dealer-active-dashboard-data.json
+              node scripts/build_early_rise_tracking.js archive --target-date "$TARGET_DATE"
+            else
+              echo "Already frozen: $entry"
+            fi
+          fi
+          # Only pending batch dates; no historical full-market cache or new crawl.
+          node scripts/build_early_rise_tracking.js plan > /tmp/early-rise-quote-paths.txt
+          while IFS= read -r p; do
+            [[ -n "$p" ]] || continue
+            if git cat-file -e "HEAD:${p#/}" 2>/dev/null; then
+              git sparse-checkout add "$p"
+            fi
+          done < /tmp/early-rise-quote-paths.txt
+          node scripts/build_early_rise_tracking.js seal
+      - name: Commit and verify frozen archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data_research/early-rise-tracking/
+          if git diff --cached --quiet; then
+            echo "No new frozen batches"
+            exit 0
+          fi
+          git diff --cached --name-only > /tmp/early-rise-written.txt
+          git commit -m "data: freeze early-rise tracking batch"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            if git rebase origin/main && git push origin HEAD:main; then
+              git fetch origin main
+              while IFS= read -r file; do
+                git show "origin/main:$file" | cmp - "$file"
+              done < /tmp/early-rise-written.txt
+              cat /tmp/early-rise-written.txt >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
+
+  deploy:
+    name: 發布每日漲幅清單到 GitHub Pages
+    needs: [generate, archive-early-rise]
+    if: ${{ !cancelled() && needs.generate.result == 'success' && needs.generate.outputs.target_date != '' }}
     # This workflow publishes the latest complete site. The daily-gainers date is
     # not necessarily a prediction date, so do not force deploy-pages to validate
     # data_predictions/<daily-gainers-date>/manifest.json.
