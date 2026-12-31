@@ -1,4 +1,4 @@
-name: "[06 回填修復] Retry SMA Failed"
+name: "[06 回填修復] TWSE－SMA 補齊"
 
 on:
   workflow_dispatch:
@@ -44,10 +44,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Verify bundled Playwright Chromium
-        run: |
-          node -e 'const fs = require("node:fs"); const { chromium } = require("playwright"); const p = chromium.executablePath(); fs.accessSync(p, fs.constants.X_OK); console.log("Bundled Chromium ready: " + p);'
-
       - name: Determine target date
         id: date
         shell: bash
@@ -80,15 +76,19 @@ jobs:
             echo "✅ No failed list found, nothing to retry"
           fi
 
-      - name: Test SMA suspension retry policy
+      - name: Test official SMA source and quality policy
         if: steps.check.outputs.exists == 'true'
         run: |
-          node --check scripts/retry_sma_failed.js
-          node --test tests/sma_suspension_policy.test.js
+          node --check scripts/run_sma_main_source_round.js
+          node --test tests/sma_suspension_policy.test.js tests/run_sma_main_source_round.test.js tests/build_twse_sma_fallback.test.js
 
       - name: Run SMA retry
         if: steps.check.outputs.exists == 'true'
-        run: node scripts/retry_sma_failed.js --date ${{ steps.date.outputs.target }}
+        run: |
+          set -euo pipefail
+          result=$(node scripts/run_sma_main_source_round.js "${{ steps.date.outputs.target }}")
+          echo "$result"
+          node -e 'const r=JSON.parse(process.argv[1]);if(r.ready!==true){console.error("TWSE official source not ready:",r.skipReason);process.exit(1)}' "$result"
 
       - name: Generate SMA files.json only
         if: steps.check.outputs.exists == 'true'
@@ -101,6 +101,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data_fubon/
+          if [ -d data_twse_sma_fallback ]; then git add data_twse_sma_fallback/; fi
 
           if git diff --staged --quiet; then
             if [ -n "$(git status --porcelain)" ]; then

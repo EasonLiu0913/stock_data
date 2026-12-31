@@ -1,4 +1,4 @@
-name: "[06 回填修復] Retry Institutional Failed"
+name: "[06 回填修復] TWSE T86－法人資料補齊"
 
 on:
   schedule:
@@ -119,7 +119,7 @@ jobs:
         if: steps.trading-day.outputs.is_trading_day == 'true'
         run: node scripts/write_institutional_actions_summary.js --date ${{ steps.date.outputs.target }} --before /tmp/institutional_status_before_retry.json
 
-      - name: Generate Fubon files.json only
+      - name: Generate institutional compatibility files.json
         if: steps.trading-day.outputs.is_trading_day == 'true'
         run: node scripts/generate_file_lists.js --only data_fubon
 

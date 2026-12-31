@@ -5,7 +5,7 @@ const {createStore,transition,keyFor}=require('./market_environment_recovery_sta
 function buildRequest(dataset,sourceDate){
  parseDate(sourceDate);
  switch(dataset){
- case 'sma':return {workflow:'backfill-fubon-sma-range.yml',inputs:{start_date:sourceDate,end_date:sourceDate,stock_batch_size:'100',minimum_records:'900'}};
+ case 'sma':return {workflow:'crawl-sma.yml',inputs:{date:sourceDate}};
  case 'twse':return {workflow:'crawl-twse-mi-index.yml',inputs:{date:sourceDate,type:'ALL'}};
  case 'futures':return {workflow:'crawl-taifex-major-institutional-traders-futures-contracts.yml',inputs:{date:sourceDate}};
  case 'external':return {workflow:'crawl-external-market-indicators.yml',inputs:{date:sourceDate}};

@@ -88,3 +88,29 @@ test('00406A Pocket same-date backup remains partial, links actual backup, issue
  assert.equal(build().status,'PASS');assert.equal(build().data_file.path,c.snapshotPath(date));
 });
 
+
+test('current source labels retain historical Fubon names on both desktop and mobile archived reports',()=>{
+ const h=fs.readFileSync(path.join(__dirname,'../public/daily-data-monitor.html'),'utf8');
+ const labels=JSON.parse(h.match(/const CURRENT_SOURCE_LABELS=Object\.freeze\((\{[^\n]+\})\);/)[1]);
+ for(const [id,label] of Object.entries(labels)){
+  assert.equal(m.CORE.find(x=>x[0]===id)[2],label);
+  assert.match(label,/（原富邦.+）$/);
+ }
+ assert.equal(Object.keys(labels).length,5);
+ const labelOf=new Function('r','const CURRENT_SOURCE_LABELS='+JSON.stringify(labels)+';'+h.match(/function displayLabel\(r\)\{[^\n]+\}/)[0]+'; return displayLabel(r);');
+ assert.equal(labelOf({id:'P0-05',label:'富邦券商分點'}),labels['P0-05']);
+ assert.equal(labelOf({id:'P0-01',label:'TWSE MI_INDEX'}),'TWSE MI_INDEX');
+ assert.match(h,/rowHtml\(r\).*esc\(displayLabel\(r\)\)/);
+ assert.match(h,/cardHtml\(r\).*esc\(displayLabel\(r\)\)/);
+ assert.match(h,/displayLabel\(r\)\+' '\+r\.id/);
+});
+test('daily recovery dispatches and retries no longer select Fubon network crawlers',()=>{
+ const read=f=>fs.readFileSync(path.join(__dirname,'../',f),'utf8');
+ const retry=read('.github/workflows/retry-sma.yml');assert.doesNotMatch(retry,/run:\s*node scripts\/retry_sma_failed\.js/);assert.match(retry,/run_sma_main_source_round\.js/);
+ assert.match(retry,/git add data_twse_sma_fallback\//);
+ assert.equal(require('../scripts/dispatch_market_environment_recovery').buildRequest('sma','20261231').workflow,'crawl-sma.yml');
+ assert.doesNotMatch(read('.github/workflows/backfill-market-environment.yml'),/backfill-fubon-sma-range\.yml/);
+ for(const f of ['crawl-fubon-broker-details.yml','crawl-fubon-brokers-trade.yml','crawl-institutional.yml','crawl-rankings.yml','crawl-sma.yml','retry-institutional.yml']){
+  const content=read('.github/workflows/'+f);assert.doesNotMatch(content.split('\n')[0],/富邦|Fubon/);assert.match(content,/^  schedule:/m);
+ }
+});

@@ -53,6 +53,7 @@ on:
       - '.github/workflows/crawl-refined-product-tightness.yml'
       - '.github/workflows/crawl-rankings.yml'
       - 'scripts/crawl_moneydj_rankings.js'
+      - 'scripts/moneydj_rankings_independent.js'
       - 'tests/moneydj_rankings.test.js'
       - '.github/workflows/crawl-taifex-major-institutional-traders-futures-contracts.yml'
       - '.github/workflows/crawl-taifex-major-institutional-traders-futures-options.yml'
@@ -100,6 +101,7 @@ jobs:
             scripts/lib/pocket_00406a_positions.js
             scripts/build_twse_ranking.js
             scripts/crawl_moneydj_rankings.js
+            scripts/moneydj_rankings_independent.js
             scripts/market_environment_lib.js
             tests/moneydj_rankings.test.js
             scripts/lib/ctbc_00406a_acceptance.js
@@ -305,7 +307,7 @@ jobs:
           grep -q 'observation_date' "$eia"
 
           grep -q 'MONEYDJ_EXPECTED_SOURCE_DATE' "$rankings"
-          grep -q 'crawl_moneydj_rankings.js --crawl' "$rankings"
+          grep -q 'moneydj_rankings_independent.js --crawl' "$rankings"
           node --test tests/moneydj_rankings.test.js
           for file in scripts/scraper_fubon.js scripts/scraper_fubon_foreign.js scripts/scraper_fubon_other.js; do
             grep -q 'resolveFubonRankingDate' "$file"

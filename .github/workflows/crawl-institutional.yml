@@ -1,4 +1,4 @@
-name: "[01 台股資料] 富邦－個股近30日法人歷史"
+name: "[01 台股資料] TWSE T86－個股法人歷史"
 
 on:
   schedule:
@@ -152,7 +152,7 @@ jobs:
         if: steps.trading-day.outputs.is_trading_day == 'true'
         run: node scripts/write_institutional_actions_summary.js --date ${{ steps.date.outputs.target }}
 
-      - name: Generate Fubon files.json only
+      - name: Generate institutional compatibility files.json
         if: steps.trading-day.outputs.is_trading_day == 'true'
         run: node scripts/generate_file_lists.js --only data_fubon
 

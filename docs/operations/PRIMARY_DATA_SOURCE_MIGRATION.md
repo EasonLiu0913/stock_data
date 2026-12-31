@@ -15,3 +15,7 @@ Cathay broker-view comparison: 2026-12-29 HSBC, Yuanta-Taipei, SinoPac-Puli, 284
 T86 replay on 2026-12-30: 1,103 common eligible securities, 1,044 direct rows, 59 market-proven omitted rows, 92,408 numeric values matched; the already accepted historical file is not rewritten. Daily data remains in existing compatibility paths so downstream models are unchanged.
 
 No change to YouTube controls or to scheduling frequency.
+
+## Retired daily routes
+
+The legacy workflow filenames and historical data paths are retained only for compatibility with existing consumers and exact-date Action evidence. User-facing workflow names identify their current sources. The scheduled production and recovery routes use Cathay, MoneyDJ or TWSE exclusively. In particular, `retry-sma.yml` uses the official SMA primary, and automated or manual market-environment recovery dispatches `crawl-sma.yml` with the exact date instead of the old Fubon range crawler. Legacy historical-only manual definitions are not scheduled or automatically dispatched. Archived reports retain original data provenance; monitor labels identify the current source with its former Fubon name in parentheses.
