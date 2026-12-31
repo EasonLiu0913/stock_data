@@ -16,7 +16,7 @@ permissions:
   contents: read
 concurrency:
   group: broker-top15-offline-test
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   validate-offline:
     runs-on: ubuntu-24.04
@@ -25,6 +25,14 @@ jobs:
       TARGET_DATE: ${{ inputs.date || '20261230' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            data_twse
+            scripts/validate_broker_top15_candidate.py
+            tests/test_broker_top15_candidate.py
+          sparse-checkout-cone-mode: false
       - name: Verify exact date and existing Fubon stock universe
         run: |
           python3 - <<'PY'
