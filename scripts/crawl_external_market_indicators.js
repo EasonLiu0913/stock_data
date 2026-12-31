@@ -167,22 +167,26 @@ function pickLatestRows(rows, targetDate) {
   return { latest, previous };
 }
 
+function validOHLC(row) {
+  return Boolean(row && [row.open,row.high,row.low,row.close].every(x=>Number.isFinite(x)&&x>0) && row.high>=Math.max(row.open,row.close) && row.low<=Math.min(row.open,row.close));
+}
+
 async function crawlIndicator(indicator, targetDate) {
   const url = yahooChartUrl(indicator.symbol, targetDate);
   let rows = parseYahooRows(await fetchJson(url));
   const now = zonedDateTimeParts(new Date(), NEW_YORK_TIME_ZONE);
   const closed = targetDate < now.dateCompact || (targetDate === now.dateCompact && now.hour * 60 + now.minute >= US_MARKET_CLOSE_MINUTES);
   let sourceHost = 'query1.finance.yahoo.com';
-  if (closed && PRIMARY_MARKET_INDICATOR_IDS.has(indicator.id) && !rows.some(row => row.date === targetDate)) {
+  if (closed && PRIMARY_MARKET_INDICATOR_IDS.has(indicator.id) && !rows.some(row => row.date === targetDate && validOHLC(row))) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const retryUrl = new URL(url);
       retryUrl.hostname = attempt === 1 ? 'query2.finance.yahoo.com' : 'query1.finance.yahoo.com';
       retryUrl.searchParams.set('_', String(Date.now()));
-      console.warn(`Missing exact session ${targetDate} for ${indicator.symbol}; retry ${attempt}/2 via ${retryUrl.hostname}`);
+      console.warn(`Missing or invalid OHLC for exact session ${targetDate} for ${indicator.symbol}; retry ${attempt}/2 via ${retryUrl.hostname}`);
       await new Promise(resolve => setTimeout(resolve, attempt * 3000));
       try {
         const candidate = parseYahooRows(await fetchJson(retryUrl.toString()));
-        if (candidate.some(row => row.date === targetDate)) {
+        if (candidate.some(row => row.date === targetDate && validOHLC(row))) {
           rows = candidate;
           sourceHost = retryUrl.hostname;
           break;
@@ -196,6 +200,7 @@ async function crawlIndicator(indicator, targetDate) {
   rows = rows.filter(row => row.date <= targetDate);
   const { latest, previous } = pickLatestRows(rows, targetDate);
   if (!latest) throw new Error(`No price rows for ${indicator.symbol}`);
+  if (closed && PRIMARY_MARKET_INDICATOR_IDS.has(indicator.id) && latest.date === targetDate && !validOHLC(latest)) throw new Error(`Invalid final OHLC for ${indicator.symbol} ${targetDate}; awaiting corrected source`);
   const change = previous ? latest.close - previous.close : null;
   const changePercent = previous && previous.close !== 0 ? (latest.close / previous.close - 1) * 100 : null;
   return {
@@ -288,14 +293,17 @@ function existingSnapshotIsFinal(file, targetDate) {
     const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (payload?.snapshot_status?.is_final === true
       && payload?.snapshot_status?.needs_refresh === false
-      && payload?.collection_date === targetDate) return true;
+      && payload?.collection_date === targetDate) {
+      const primary=(payload.indicators||[]).filter(item=>PRIMARY_MARKET_INDICATOR_IDS.has(item.id));
+      return primary.length===PRIMARY_MARKET_INDICATOR_IDS.size && new Set(primary.map(x=>x.id)).size===PRIMARY_MARKET_INDICATOR_IDS.size && primary.every(x=>x.market_date===targetDate&&validOHLC(x)) && !(payload.errors||[]).length;
+    }
 
     // Backward compatibility: historical exact snapshots created before snapshot_status existed.
     const primary = (payload?.indicators || []).filter((item) => PRIMARY_MARKET_INDICATOR_IDS.has(item.id));
     return !payload?.snapshot_status
       && payload?.collection_date === targetDate
       && primary.length === PRIMARY_MARKET_INDICATOR_IDS.size
-      && primary.every((item) => item.market_date === targetDate)
+      && primary.every((item) => item.market_date === targetDate && validOHLC(item))
       && (payload?.errors || []).length === 0;
   } catch {
     return false;
