@@ -24,7 +24,7 @@ jobs:
     env:
       TARGET_DATE: ${{ inputs.date || '20261230' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify exact date and existing Fubon stock universe
         run: |
           python3 - <<'PY'
@@ -70,7 +70,7 @@ jobs:
           p.write_text(json.dumps(doc,ensure_ascii=False,indent=2)+'\n')
           assert json.loads(p.read_text())['offline_validation']=='PASS'
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: broker-top15-OFFLINE-ONLY-${{ env.TARGET_DATE }}
           path: offline-broker-backup-test/universe.json
