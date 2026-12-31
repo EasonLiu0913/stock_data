@@ -1,0 +1,77 @@
+name: "[06 回填修復] Test broker top15 backup (offline)"
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "測試交易日 YYYYMMDD（只做離線驗收）"
+        required: true
+        default: "20261230"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/test-broker-top15-backup.yml"
+      - "scripts/validate_broker_top15_candidate.py"
+      - "tests/test_broker_top15_candidate.py"
+permissions:
+  contents: read
+concurrency:
+  group: broker-top15-offline-test
+  cancel-in-progress: false
+jobs:
+  validate-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TARGET_DATE: ${{ inputs.date || '20261230' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact date and existing Fubon stock universe
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime
+          from pathlib import Path
+          import csv, hashlib, json, os
+          target=os.environ['TARGET_DATE']
+          dt=datetime.strptime(target,'%Y%m%d')
+          assert dt.strftime('%Y%m%d')==target
+          cats=['Stock','ETF','ETN','REITs','TDR','PreferredStock','InnovationBoard']
+          stocks={}
+          files=[]
+          for cat in cats:
+              p=Path(f'data_twse/twse_industry_{cat}.csv')
+              raw=p.read_bytes()
+              count=0
+              for row in csv.DictReader(raw.decode('utf-8-sig').splitlines()):
+                  code=row['Code'].strip().upper(); name=row['Name'].strip()
+                  if not code: continue
+                  count+=1
+                  stocks.setdefault(code, {'name':name,'category':cat})
+              files.append({'file':str(p),'rows':count,'sha256':hashlib.sha256(raw).hexdigest()})
+          assert len(stocks)>0 and all(c in stocks for c in ['2330','2317','2308','2454','2891'])
+          out=Path('offline-broker-backup-test')
+          out.mkdir(exist_ok=True)
+          result={'target_date':target,'source_status':'LICENSE_PENDING','test_only':True,'network_requests_to_brokers':0,
+                  'universe_kind':'repository stock master at checked-out revision (not point-in-time proof)',
+                  'universe_count':len(stocks),'source_files':files,'stock_list':stocks,'full_market_data_accepted':False}
+          (out/'universe.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
+          print(f'Existing Fubon list: {len(stocks)} unique symbols; source date={target}; no broker requests.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f'### Offline backup test: {target}\n\nStock universe: {len(stocks)} unique symbols; existing 7 Fubon categories. Repository stock master at runner checkout, not historical universe proof.\n\n')
+              f.write('**LICENSE_PENDING**: No broker network requests; no licensed quote data written to public repository. This is a format/universe test, not successful collection.\n')
+          PY
+      - name: Verify Yuanta and SinoPac format on synthetic fixtures
+        run: |
+          PYTHONPATH=scripts python3 -m unittest discover -s tests -p test_broker_top15_candidate.py -v
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('offline-broker-backup-test/universe.json')
+          doc=json.loads(p.read_text()); doc['offline_validation']='PASS'; doc['synthetic_fixture_count']=8
+          p.write_text(json.dumps(doc,ensure_ascii=False,indent=2)+'\n')
+          assert json.loads(p.read_text())['offline_validation']=='PASS'
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: broker-top15-OFFLINE-ONLY-${{ env.TARGET_DATE }}
+          path: offline-broker-backup-test/universe.json
+          retention-days: 7
