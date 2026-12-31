@@ -1,0 +1,76 @@
+name: "[02 資料爬取] Crawl MoneyDJ Broker Ranking"
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/crawl-moneydj-broker-ranking.yml
+      - scripts/crawl_moneydj_broker_ranking.mjs
+      - tests/moneydj_broker_ranking.test.mjs
+
+permissions:
+  contents: write
+
+concurrency:
+  group: moneydj-broker-ranking-main
+  cancel-in-progress: false
+
+jobs:
+  crawl:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.57.0-noble
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Prepare runner
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e "if(require('playwright/package.json').version !== '1.57.0') process.exit(1)"
+      - name: Regression tests
+        run: node --test tests/moneydj_broker_ranking.test.mjs
+      - name: Fetch and validate full source snapshot
+        run: node scripts/crawl_moneydj_broker_ranking.mjs --crawl "$RUNNER_TEMP/moneydj-candidate.json"
+      - name: Compare and publish with bounded conflict retries
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4; do
+            if ! git fetch --no-tags origin main; then
+              sleep "$((attempt * 5))"
+              continue
+            fi
+            git reset --hard FETCH_HEAD
+            # Re-read the latest remote snapshot before every attempted push.
+            node scripts/crawl_moneydj_broker_ranking.mjs --publish "$RUNNER_TEMP/moneydj-candidate.json"
+            date_key="$(node -e 'const s=require(process.argv[1]); if(!/^\d{4}-\d{2}-\d{2}$/.test(s.source_date)) process.exit(1); console.log(s.source_date.replaceAll("-",""))' "$RUNNER_TEMP/moneydj-candidate.json")"
+            git add -- "data_moneydj/broker_ranking/$date_key.json"
+            if git diff --cached --quiet; then
+              echo "No content change; no commit."
+              exit 0
+            fi
+            git commit -m "data: update MoneyDJ broker ranking"
+            if git push origin HEAD:refs/heads/main; then
+              echo "Data commit: $(git rev-parse HEAD)"
+              exit 0
+            fi
+            echo "Push failed; refreshing main before retry $attempt/4"
+            sleep "$((attempt * 5))"
+          done
+          echo "::error::Unable to publish after four attempts; no forced push."
+          exit 1
