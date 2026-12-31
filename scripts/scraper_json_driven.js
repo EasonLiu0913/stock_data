@@ -1,8 +1,11 @@
-const { chromium } = require('playwright');
+// Playwright is loaded only when performing live collection.
 const fs = require('fs');
+const crypto = require('node:crypto');
 const path = require('path');
 
 const NAVIGATION_TIMEOUT_MS = 45000;
+const SOURCE_PROVIDER = 'cathay';
+const SOURCE_BASE = 'https://djinfo.cathaysec.com.tw/z/zg/zgb/zgb0.djhtm';
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 5000;
 const FINALIZE_NO_DATA_AFTER_ATTEMPTS = MAX_RETRIES * 2;
@@ -46,6 +49,11 @@ function hasCsvHeader(filePath) {
 function hasCsvDataRows(filePath) {
     const lines = readCsvLines(filePath);
     return lines.length > 1 && lines[0] === CSV_HEADER;
+}
+
+function hasVerifiedCsv(task,e,date){
+    if(!hasCsvHeader(task.filePath))return false;
+    return !require('./check_fubon_brokers_trade').validateCathayEvidence(e,task,date,fs.readFileSync(task.filePath),readCsvLines(task.filePath).length-1);
 }
 
 function retryKey(brokerId, branchId) {
@@ -116,6 +124,27 @@ function buildValidNoDataItem(task, retryItem) {
     };
 }
 
+function validateCathayPage(raw,task,date){
+    if(raw.blocked){const err=new Error('Explicit access refusal');err.stopSource=true;throw err;}
+    const current=String(raw.header||'').match(/資料日期：\s*(\d{8})/); 
+    if(!current||current[1]!==date||raw.broker!==task.brokerId||raw.branch!==task.branchId||
+      raw.unit!=='B'||!raw.header.includes('單位：仟元')){
+      const e=new Error('Cathay date, broker, branch or currency unit mismatch');e.reason='date_or_identity_mismatch';throw e;
+    }
+    if(!Array.isArray(raw.data))throw Error('Missing branch rows');
+    if(!raw.data.length&&!raw.explicitNoData){const err=new Error('Ambiguous empty branch page');err.reason='ambiguous_empty_page';throw err;}
+    const seen=new Set();
+    for(const r of raw.data){
+      if(!r.name||!['Buy','Sell'].includes(r.type)||![r.buyAmt,r.sellAmt,r.amount].every(x=>/^-?\d+$/.test(String(x)))||
+        Number(r.buyAmt)<0||Number(r.sellAmt)<0||
+        Math.abs(Number(r.buyAmt)-Number(r.sellAmt)-Number(r.amount))>1||
+        (r.type==='Buy'&&Number(r.amount)<0)||(r.type==='Sell'&&Number(r.amount)>0)||
+        seen.has(r.type+':'+r.name))throw Error('Malformed or duplicate branch amount row: '+r.name);
+      seen.add(r.type+':'+r.name);
+    }
+    return {...raw,date:current[1]};
+}
+
 async function createPage(context) {
     const page = await context.newPage();
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
@@ -123,6 +152,7 @@ async function createPage(context) {
 }
 
 async function run() {
+    const { chromium } = require('playwright');
     const branchesMap = JSON.parse(
         fs.readFileSync(path.join(__dirname, '../config/broker_branches.json'), 'utf8')
     );
@@ -139,7 +169,7 @@ async function run() {
     const targetM = argDate.slice(4, 6);
     const targetD = argDate.slice(6, 8);
     const dateStr = argDate;
-    const urlDate = `${targetY}-${parseInt(targetM, 10)}-${parseInt(targetD, 10)}`;
+    const urlDate = `${targetY}-${targetM}-${targetD}`;
     const outputDir = path.join(__dirname, '../data_fubon_brokers_trade', dateStr);
     const statusPath = path.join(outputDir, '_crawl-status.json');
     fs.mkdirSync(outputDir, { recursive: true });
@@ -147,8 +177,14 @@ async function run() {
     const previousStatus = readJsonIfExists(statusPath, {});
     const pendingRetries = normalizePendingRetries(previousStatus);
     const validNoData = normalizeValidNoData(previousStatus);
+    const sourceEvidence = previousStatus.sourceProvider === SOURCE_PROVIDER ? {...previousStatus.sourceEvidence} : {};
+    if(previousStatus.sourceProvider!==SOURCE_PROVIDER && previousStatus.complete!==true){
+      // Old ambiguous/empty reports must not count as a new-provider date-confirmed attempt.
+      for(const [key,item] of pendingRetries)pendingRetries.set(key,{...item,attempts:0});
+      validNoData.clear();
+    }
     const startedAt = previousStatus.startedAt || new Date().toISOString();
-    const baseUrl = 'https://fubon-ebrokerdj.fbs.com.tw/z/zg/zgb/zgb0.djhtm';
+    const baseUrl = SOURCE_BASE;
     const tasks = [];
 
     for (const [brokerId, branches] of Object.entries(branchesMap)) {
@@ -168,6 +204,11 @@ async function run() {
         }
     }
 
+    if(!forceDownload && previousStatus.complete===true && previousStatus.date===dateStr &&
+      previousStatus.expectedCount===tasks.length && tasks.every(t=>previousStatus.sourceProvider===SOURCE_PROVIDER?hasVerifiedCsv(t,sourceEvidence[retryKey(t.brokerId,t.branchId)],dateStr):(hasCsvDataRows(t.filePath)||
+        (validNoData.has(retryKey(t.brokerId,t.branchId))&&hasCsvHeader(t.filePath))))){
+      console.log('Existing verified complete date; preserving historical source and files.');return;
+    }
     // Pending items are always retried first on later scheduled runs.
     tasks.sort((left, right) => {
         const leftPending = pendingRetries.has(retryKey(left.brokerId, left.branchId)) ? 0 : 1;
@@ -188,9 +229,7 @@ async function run() {
         headless: true,
         args: ['--no-sandbox', '--disable-setuid-sandbox']
     });
-    const context = await browser.newContext({
-        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
-    });
+    const context = await browser.newContext();
     let page = await createPage(context);
 
     let visitedCount = 0;
@@ -201,15 +240,17 @@ async function run() {
     function checkpoint() {
         const pendingList = [...pendingRetries.values()];
         const validNoDataList = [...validNoData.values()];
-        const completedDataCount = tasks.filter(task => hasCsvDataRows(task.filePath)).length;
+        const completedDataCount = tasks.filter(task => hasCsvDataRows(task.filePath)&&hasVerifiedCsv(task,sourceEvidence[retryKey(task.brokerId,task.branchId)],dateStr)).length;
         const validNoDataCount = tasks.filter(task => {
             const key = retryKey(task.brokerId, task.branchId);
-            return validNoData.has(key) && hasCsvHeader(task.filePath) && !hasCsvDataRows(task.filePath);
+            return validNoData.has(key) && hasVerifiedCsv(task,sourceEvidence[key],dateStr) && hasCsvHeader(task.filePath) && !hasCsvDataRows(task.filePath);
         }).length;
         const completedCount = completedDataCount + validNoDataCount;
         atomicWrite(statusPath, `${JSON.stringify({
             schemaVersion: 3,
             date: dateStr,
+            sourceProvider: SOURCE_PROVIDER,
+            sourceEvidence,
             startedAt,
             updatedAt: new Date().toISOString(),
             complete: pendingList.length === 0 && completedCount === tasks.length,
@@ -243,7 +284,7 @@ async function run() {
 
             console.log(`[${index + 1}/${tasks.length}] ${task.brokerName}/${task.branchName}`);
 
-            if (!forceDownload && validExisting && !previousPending) {
+            if (!forceDownload && validExisting && !previousPending && hasVerifiedCsv(task,sourceEvidence[key],dateStr)) {
                 validNoData.delete(key);
                 skippedExistingCount += 1;
                 console.log('    ✓ Existing CSV contains data rows, skipping.');
@@ -251,7 +292,7 @@ async function run() {
                 continue;
             }
 
-            if (!forceDownload && previousValidNoData && !previousPending) {
+            if (!forceDownload && previousValidNoData && !previousPending && sourceEvidence[key]?.explicitNoData && headerExisting && !validExisting && hasVerifiedCsv(task,sourceEvidence[key],dateStr)) {
                 if (!headerExisting || validExisting) {
                     atomicWrite(task.filePath, `${CSV_HEADER}\n`);
                 }
@@ -274,53 +315,55 @@ async function run() {
             let lastError = null;
             let lastReason = 'request_error';
             let attemptsThisRun = 0;
+            let exactNoData = null;
+            let exactNoDataAttempts = 0;
+            let stopSource = false;
 
             for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
                 attemptsThisRun = attempt;
                 try {
                     console.log(`    Attempt ${attempt}/${MAX_RETRIES}: ${task.url}`);
-                    await page.goto(task.url, {
+                    const response = await page.goto(task.url, {
                         waitUntil: 'domcontentloaded',
                         timeout: NAVIGATION_TIMEOUT_MS
                     });
-
-                    const result = await page.evaluate((noDataText) => {
-                        const bodyText = document.body?.innerText || '';
-                        const stockLinks = Array.from(document.querySelectorAll('a[href*="Link2Stk"]'));
-                        const data = [];
-                        if (stockLinks.length > 0) {
-                            const tds = Array.from(document.querySelectorAll('td'));
-                            const sellHeader = tds.find(td => td.innerText.trim() === '賣超');
-                            stockLinks.forEach(link => {
-                                const row = link.closest('tr');
-                                if (!row) return;
-                                let type = 'Buy';
-                                if (sellHeader && (sellHeader.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)) {
-                                    type = 'Sell';
-                                }
-                                const cells = Array.from(row.querySelectorAll('td'));
-                                data.push({
-                                    name: link.innerText.trim(),
-                                    amount: cells.length >= 4 ? cells[3].innerText.trim().replace(/,/g, '') : '0',
-                                    type,
-                                    buyAmt: cells.length >= 4 ? cells[1].innerText.trim().replace(/,/g, '') : '0',
-                                    sellAmt: cells.length >= 4 ? cells[2].innerText.trim().replace(/,/g, '') : '0'
-                                });
-                            });
-                        }
-                        return { data, explicitNoData: bodyText.includes(noDataText), bodyPreview: bodyText.slice(0, 500) };
-                    }, NO_DATA_TEXT);
-
-                    if (result.data.length === 0) {
-                        const error = new Error(
-                            result.explicitNoData
-                                ? NO_DATA_TEXT
-                                : `No stock rows and no explicit no-data message. Page preview: ${result.bodyPreview}`
-                        );
-                        error.reason = result.explicitNoData ? 'no_data_yet' : 'ambiguous_empty_page';
-                        throw error;
+                    const status = response?.status();
+                    if (status >= 400) {
+                        const e=new Error('Cathay HTTP '+status); e.stopSource=[401,403,410,429,503].includes(status);throw e;
                     }
-
+                    const actualUrl=new URL(page.url());
+                    if(actualUrl.origin!==new URL(task.url).origin||/(login|signin|captcha)/i.test(actualUrl.pathname)){
+                      const e=new Error('Cathay navigation/login wall');e.stopSource=true;throw e;
+                    }
+                    const raw = await page.evaluate((noDataText) => {
+                        const head=document.querySelector('tr#oScrollHead');
+                        const header=head?.innerText||'';
+                        const body=document.body?.innerText||'';
+                        const cells=Array.from(document.querySelectorAll('#oMainTable td#oAddCheckbox'));
+                        const data=cells.map(td=>{
+                            const row=td.closest('tr'), table=td.closest('table');
+                            const link=td.querySelector('a[href*="Link2Stk"]'),plain=td.innerText.trim();
+                            const script=td.querySelector('script')?.textContent||'';
+                            // A few normally visible ETF rows are plain text; the row's own
+                            // GenLink2stk call identifies their code, not a hidden data endpoint.
+                            const m=script.match(/GenLink2stk\(\s*['"](?:AS)?([A-Za-z0-9]+)['"]\s*,\s*['"]([^'"]+)['"]\s*\)/);
+                            const name=link?.innerText.trim()||(m&&m[2]===plain?m[1]+plain:'');
+                            const side=table?.innerText.trim().startsWith('賣超')?'Sell':table?.innerText.trim().startsWith('買超')?'Buy':'';
+                            const cs=Array.from(row.querySelectorAll(':scope > td'));
+                            return {name,type:side,buyAmt:cs[1]?.innerText.trim().replace(/,/g,''),sellAmt:cs[2]?.innerText.trim().replace(/,/g,''),amount:cs[3]?.innerText.trim().replace(/,/g,'')};
+                        });
+                        return {data,header,broker:document.querySelector('select[name="sel_Broker"]')?.value,
+                            branch:document.querySelector('select[name="sel_BrokerBranch"]')?.value,
+                            branchName:document.querySelector('select[name="sel_BrokerBranch"]')?.selectedOptions[0]?.text,
+                            unit:document.querySelector('input[name="R1"]:checked')?.value,
+                            explicitNoData:header.includes('分點明細查詢')&&body.includes(noDataText),
+                            blocked:!head&&/access denied|too many requests|verify you are human|captcha|請先登入/i.test(body)};
+                    }, NO_DATA_TEXT);
+                    const result=validateCathayPage(raw,task,dateStr);
+                    if (result.data.length === 0) {
+                        exactNoData=result;exactNoDataAttempts++;
+                        const error=new Error(NO_DATA_TEXT);error.reason='no_data_yet';throw error;
+                    }
                     const csvRows = result.data.map(item =>
                         `${task.brokerName},${task.brokerId},${task.branchName},${task.branchId},${item.type},${item.name},"${item.amount}","${item.buyAmt}","${item.sellAmt}"`
                     ).join('\n');
@@ -330,6 +373,8 @@ async function run() {
                         throw new Error('CSV validation failed after writing data rows');
                     }
 
+                    sourceEvidence[key]={provider:SOURCE_PROVIDER,sourceUrl:task.url,date:result.date,brokerId:task.brokerId,branchId:task.branchId,
+                      displayedBranchName:result.branchName,unit:'仟元',rows:result.data.length,sha256:crypto.createHash('sha256').update(fs.readFileSync(task.filePath)).digest('hex')};
                     downloadedCount += 1;
                     succeeded = true;
                     pendingRetries.delete(key);
@@ -339,7 +384,9 @@ async function run() {
                 } catch (error) {
                     lastError = error;
                     lastReason = error.reason || 'request_error';
+                    if(lastReason!=='no_data_yet'){exactNoData=null;exactNoDataAttempts=0;}
                     console.error(`    ✗ Attempt ${attempt}/${MAX_RETRIES} failed: ${error.message}`);
+                    if(error.stopSource){stopSource=true;break;}
                     if (attempt < MAX_RETRIES) {
                         try { await page.close(); } catch { /* ignore */ }
                         page = await createPage(context);
@@ -353,16 +400,20 @@ async function run() {
             if (!succeeded) {
                 const retryItem = buildRetryItem(
                     task,
-                    previousPending || previousValidNoData,
+                    lastReason==='no_data_yet' ? (previousPending?.reason==='no_data_yet'&&previousPending.sourceProvider===SOURCE_PROVIDER&&previousPending.evidenceDate===dateStr?previousPending:null) : previousPending,
                     lastReason,
                     lastError?.message || 'Unknown error',
-                    attemptsThisRun
+                    lastReason==='no_data_yet'?exactNoDataAttempts:attemptsThisRun
                 );
+                retryItem.sourceProvider=SOURCE_PROVIDER;
+                if(exactNoData)retryItem.evidenceDate=dateStr;
 
-                if (shouldFinalizeNoData(retryItem)) {
+                if (exactNoData && shouldFinalizeNoData(retryItem)) {
                     atomicWrite(task.filePath, `${CSV_HEADER}\n`);
                     pendingRetries.delete(key);
                     validNoData.set(key, buildValidNoDataItem(task, retryItem));
+                    sourceEvidence[key]={provider:SOURCE_PROVIDER,sourceUrl:task.url,date:exactNoData.date,brokerId:task.brokerId,branchId:task.branchId,
+                      displayedBranchName:exactNoData.branchName,unit:'仟元',rows:0,explicitNoData:true,sha256:crypto.createHash('sha256').update(fs.readFileSync(task.filePath)).digest('hex')};
                     console.log(
                         `    ○ Confirmed valid no-data after ${retryItem.attempts} attempts; ` +
                         'saved a header-only CSV and removed it from the retry queue.'
@@ -379,6 +430,7 @@ async function run() {
             }
 
             checkpoint();
+            if(stopSource){console.error('Cathay access unavailable or refused; stop without further requests');process.exitCode=3;return;}
             if (index < tasks.length - 1) {
                 await wait(Math.floor(Math.random() * 7001) + 1000);
             }
@@ -419,5 +471,9 @@ module.exports = {
     normalizeValidNoData,
     retryKey,
     shouldFinalizeNoData,
+    validateCathayPage,
+    SOURCE_PROVIDER,
+    SOURCE_BASE,
     run
 };
+

@@ -1,0 +1,5 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {officialMarket,valuesFromPrior}=require('../scripts/build_twse_institutional_daily');
+test('exact-date full MI_INDEX required before inferring zeros',()=>{const date='20261230',data=Array.from({length:1000},(_,i)=>[String(i),0]),o={stat:'OK',date,tables:[{title:'每日收盤行情(全部)',fields:['證券代號','成交股數'],data}]};assert.equal(officialMarket(o,date).size,1000);assert.throws(()=>officialMarket(o,'20261231'),/mismatch/);assert.throws(()=>officialMarket({...o,tables:[{...o.tables[0],data:data.slice(0,10)}]},date),/Incomplete/);});
+test('previous exact-date numeric values must satisfy component arithmetic',()=>{const key='115/12/30',v={ForeignInvestors:{[key]:1},InvestmentTrust:{[key]:2},Dealers:{[key]:-1},DailyTotal:{[key]:2}};assert.deepEqual(valuesFromPrior(v,'20261230'),[1,2,-1,2]);assert.equal(valuesFromPrior(v,'20261229'),null);assert.equal(valuesFromPrior({...v,DailyTotal:{[key]:9}},'20261230'),null);});

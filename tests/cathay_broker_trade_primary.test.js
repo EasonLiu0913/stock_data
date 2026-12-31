@@ -1,0 +1,11 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const {validateCathayPage,SOURCE_BASE}=require('../scripts/scraper_json_driven');
+const {validateCathayEvidence}=require('../scripts/check_fubon_brokers_trade');
+const task={brokerId:'8960',branchId:'8960'},date='20261230';
+const raw={header:'分點明細查詢 資料日期：20261230 單位：仟元',broker:'8960',branch:'8960',unit:'B',data:[{name:'2330台積電',type:'Buy',buyAmt:'4200',sellAmt:'1000',amount:'3200'}]};
+test('exact date, selected branch, amount unit and arithmetic',()=>assert.equal(validateCathayPage(raw,task,date).date,date));
+test('wrong date or selected branch or shares unit rejected',()=>{for(const p of [{header:raw.header.replace(date,'20261231')},{branch:'9999'},{unit:'E'}])assert.throws(()=>validateCathayPage({...raw,...p},task,date),/mismatch/);});
+test('ambiguous empty or invalid amount fails; explicit exact empty allowed',()=>{assert.throws(()=>validateCathayPage({...raw,data:[]},task,date),/Ambiguous/);assert.equal(validateCathayPage({...raw,data:[],explicitNoData:true},task,date).data.length,0);assert.throws(()=>validateCathayPage({...raw,data:[{...raw.data[0],amount:'5000'}]},task,date),/Malformed/);});
+test('access refusal stops source',()=>assert.throws(()=>validateCathayPage({...raw,blocked:true},task,date),x=>x.stopSource===true));
+test('receipt proves source, date and complete bytes',()=>{const bytes=Buffer.from('sample'),e={provider:'cathay',date,...task,unit:'仟元',rows:1,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),sourceUrl:SOURCE_BASE+'?a=8960&b=8960&c=B&e=2026-12-30&f=2026-12-30'};assert.equal(validateCathayEvidence(e,task,date,bytes,1),null);assert.ok(validateCathayEvidence(e,task,date,Buffer.from('changed'),1));assert.ok(validateCathayEvidence({...e,sourceUrl:e.sourceUrl.replace('c=B','c=E')},task,date,bytes,1));assert.ok(validateCathayEvidence({...e,rows:0},task,date,bytes,0));});

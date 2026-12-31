@@ -54,7 +54,7 @@ const SCHEMA_VERSION = 2;
 function parseArgs(argv) {
     const options = {
         date: '',
-        provider: process.env.BROKER_DETAILS_PROVIDER || 'auto',
+        provider: process.env.BROKER_DETAILS_PROVIDER || 'cathay',
         start: '',
         end: '',
         concurrency: 4,
@@ -128,7 +128,7 @@ function parseArgs(argv) {
         }
     }
 
-    if (!['auto', ...Object.keys(PROVIDERS)].includes(options.provider)) throw new Error('--provider must be auto, fubon or cathay');
+    if (!['auto','cathay'].includes(options.provider)) throw new Error('--provider must be cathay (auto is a compatibility alias; Fubon HTTP 410 endpoint is retired)');
     if (options.outputDir !== DEFAULT_OUTPUT_DIR) {
         options.outputDir = path.resolve(options.outputDir);
     }
@@ -176,7 +176,7 @@ function printHelp() {
 
 選項：
   --date YYYYMMDD          下載單日；未指定日期時使用台北今日
-  --provider auto|fubon|cathay  預設自動首檔驗證，富邦失效改用國泰；單一來源遇拒絕即停止
+  --provider cathay|auto    國泰為正式主來源；auto 為國泰相容別名；富邦舊端點停用
   --start YYYY-MM-DD       區間起日
   --end YYYY-MM-DD         區間迄日，可使用 yesterday
   --max-dates N            最多處理 N 個未完成交易日；0 表示不限
@@ -490,7 +490,7 @@ async function extractBrokerDetails(page, stock, isoDate, provider = 'fubon') {
         timeout: 30000
     });
     const httpStatus = response?.status();
-    if (httpStatus && httpStatus >= 400) throw providerError(`${provider} HTTP ${httpStatus}`, [401,403,429,503].includes(httpStatus));
+    if (httpStatus && httpStatus >= 400) throw providerError(`${provider} HTTP ${httpStatus}`, [401,403,410,429,503].includes(httpStatus));
     const final = new URL(page.url());
     if (final.origin !== new URL(sourceUrl).origin || /(?:login|signin|captcha)/i.test(final.pathname)) {
         throw providerError(`${provider} unexpected navigation/login wall`, true);
@@ -901,7 +901,8 @@ function validatePayload(payload, isoDate, universe) {
 }
 
 async function selectProvider(context, stock, isoDate, options) {
-    const providers = options.provider === 'auto' ? ['fubon','cathay'] : [options.provider];
+    if (!['auto','cathay'].includes(options.provider)) throw Error('Retired Fubon endpoint is not queried');
+    const providers = ['cathay'];
     const page = await context.newPage();
     try {
         let last;
@@ -940,9 +941,7 @@ async function crawlDate(context, isoDate, universe, options) {
     const probe = pending.find(stock => stock.code === '2330' && !officialNoTrade(stock,isoDate,evidence))
         || pending.find(stock => !officialNoTrade(stock,isoDate,evidence));
     if (probe) {
-        const cathayRecovery = !!HISTORICAL_UNIVERSE[isoDate] || (payload.failedStockCount > 0 && payload.sourceProviders?.fubon && !payload.sourceProviders?.cathay);
-        const preferred = options.provider === 'auto' && cathayRecovery ? {...options, provider:'cathay'} : options;
-        const selected = await selectProvider(context, probe, isoDate, preferred);
+        const selected = await selectProvider(context, probe, isoDate, options);
         options = {...options, provider:selected.provider, evidence};
         if (selected.provider === 'cathay') {
             options.concurrency = 1;
@@ -954,7 +953,7 @@ async function crawlDate(context, isoDate, universe, options) {
         writeAtomically(filePath,payload);
         done = completedCodes(payload);
         pending = universe.stocks.filter(stock => !done.has(stock.code));
-    } else options = {...options, evidence, provider:options.provider === 'auto' ? 'fubon' : options.provider};
+    } else options = {...options, evidence, provider:'cathay'};
     console.log(
         `\n🚀 ${isoDate}：股票母體 ${universe.stocks.length}，已完成 ${done.size}，待抓 ${pending.length}`
     );

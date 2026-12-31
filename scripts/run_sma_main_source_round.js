@@ -58,18 +58,22 @@ async function runWithOfficialFallback({targetDate,sourceRound,fallback,isQualif
  if(sourceFailure)throw Error(sourceFailure.message+'; TWSE fallback not ready: '+backup.reason);
  return result;
 }
+// The legacy Fubon endpoint returned HTTP 410. Keep its historical helpers for
+// rollback/audit tests only; no daily source request is made to it.
+async function runOfficialPrimary({targetDate,official,log=console.error}){
+ parseDate(targetDate);
+ const result=await official();
+ log('TWSE official primary: '+JSON.stringify(result));
+ if(result.ready!==true)return {ready:false,availableDate:'',skipReason:result.reason||'official_not_ready',source:'TWSE_MI_INDEX',official:result};
+ return {ready:true,availableDate:targetDate,skipReason:'',source:result.reason==='already_valid'?'existing_valid_snapshot':'TWSE_MI_INDEX',official:result};
+}
 async function main(){
  const targetDate=process.argv[2];
  if(!process.env.GITHUB_RUN_ID||!process.env.GITHUB_RUN_ATTEMPT)throw Error('Missing run identity');
- const store=createStore({repository:process.env.GITHUB_REPOSITORY,token:process.env.GITHUB_TOKEN,api:process.env.GITHUB_API_URL});
- const sourceRound=()=>runSourceRound({targetDate,runId:process.env.GITHUB_RUN_ID+':'+process.env.GITHUB_RUN_ATTEMPT,store,
-  probe:()=>execute('detect_latest_sma_date.js',[],true),
-  crawl:date=>{process.env.SMA_PERSIST_CHECKPOINT='1';return execute('crawl_sma_data.js',['--date',date]);}});
  const root=require('node:path').resolve(__dirname,'..');
- const result=await runWithOfficialFallback({targetDate,sourceRound,
-  isQualified:()=>require('./sma_incremental_plan').read(root,targetDate).quality.pass===true,
-  fallback:()=>require('./build_twse_sma_fallback').run({root,date:targetDate})});
+ const result=await runOfficialPrimary({targetDate,
+  official:()=>require('./build_twse_sma_fallback').run({root,date:targetDate})});
  console.log(JSON.stringify(result));
 }
 if(require.main===module)main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});
-module.exports={runSourceRound,runWithOfficialFallback};
+module.exports={runSourceRound,runWithOfficialFallback,runOfficialPrimary};

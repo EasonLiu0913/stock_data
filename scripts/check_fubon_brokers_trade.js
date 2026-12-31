@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('node:crypto');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const BRANCHES_FILE = path.join(ROOT_DIR, 'config', 'broker_branches.json');
@@ -92,6 +93,12 @@ function validateCsvLines(lines, allowHeaderOnly) {
     return null;
 }
 
+function validateCathayEvidence(e,item,date,bytes,rows){
+    if(!e||e.provider!=='cathay'||e.date!==date||e.brokerId!==item.brokerId||e.branchId!==item.branchId||e.unit!=='仟元'||e.rows!==rows||e.sha256!==crypto.createHash('sha256').update(bytes).digest('hex')||(rows===0&&e.explicitNoData!==true))return 'Cathay source receipt missing or invalid';
+    try{const u=new URL(e.sourceUrl),iso=date.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');if(u.origin!=='https://djinfo.cathaysec.com.tw'||u.pathname!=='/z/zg/zgb/zgb0.djhtm'||u.searchParams.get('a')!==item.brokerId||u.searchParams.get('b')!==item.branchId||u.searchParams.get('c')!=='B'||u.searchParams.get('e')!==iso||u.searchParams.get('f')!==iso)return 'Cathay source URL mismatch';}catch{return 'Invalid Cathay URL';}
+    return null;
+}
+
 function main() {
     const targetDate = getTargetDate(process.argv.slice(2));
     const outputDir = path.join(OUTPUT_ROOT, targetDate);
@@ -129,7 +136,7 @@ function main() {
         const lines = readNonEmptyLines(filePath);
         const key = retryKey(item.brokerId, item.branchId);
         const allowHeaderOnly = validNoDataKeys.has(key);
-        const validationError = validateCsvLines(lines, allowHeaderOnly);
+        const validationError = validateCsvLines(lines, allowHeaderOnly) || (crawlState.status?.sourceProvider==='cathay'?validateCathayEvidence(crawlState.status.sourceEvidence?.[key],item,targetDate,fs.readFileSync(filePath),lines.length-1):null);
         if (validationError) {
             invalid.push({ filename: item.filename, reason: validationError });
             continue;
@@ -202,5 +209,7 @@ module.exports = {
     EXPECTED_HEADER,
     loadCrawlStatus,
     retryKey,
-    validateCsvLines
+    validateCsvLines,
+    validateCathayEvidence
 };
+

@@ -213,16 +213,29 @@ function main(argv = process.argv.slice(2)) {
 
   const repoRoot = path.resolve(__dirname, '..');
   const dataDir = path.join(repoRoot, 'data_fubon');
-  const stockInfo = readEligibleStockUniverse(path.join(repoRoot, 'data_twse', 'twse_industry.csv'));
-  const stockNumbers = [...stockInfo.keys()].sort();
+  let stockInfo = readEligibleStockUniverse(path.join(repoRoot, 'data_twse', 'twse_industry.csv'));
+  let stockNumbers = [...stockInfo.keys()].sort();
   const dataFile = path.join(dataDir, `fubon_${targetDateStr}_institutional.json`);
   const failedFile = path.join(dataDir, `fubon_${targetDateStr}_institutional_failedList.json`);
   const statusFile = path.join(dataDir, `fubon_${targetDateStr}_institutional_status.json`);
 
+  const source = require('./build_twse_institutional_daily');
+  const sourceReceipt = source.receiptPath(targetDateStr);
+  const priorStatus = readJson(statusFile, null);
+  const rawReceipt = readJson(path.join(repoRoot, sourceReceipt), null);
+  // Previously verified historical output must not be re-filtered through today's universe.
+  if (priorStatus?.status === 'ready' && priorStatus.date === targetDateStr &&
+    (priorStatus.source === 'TWSE_T86_MI_INDEX_COMPATIBILITY_RECOVERY' || priorStatus.source === source.SOURCE)) {
+    if (priorStatus.source === source.SOURCE) source.verifyDailyReceipt(repoRoot, targetDateStr);
+    else require('./recover_twse_institutional_20261230').verify(repoRoot);
+    console.log(JSON.stringify(priorStatus,null,2)); return;
+  }
+  const dailyReceipt = rawReceipt?.source === source.SOURCE ? source.verifyDailyReceipt(repoRoot,targetDateStr) : null;
   const rawData = readJson(dataFile, {});
-  const data = filterInstitutionalDataToUniverse(rawData, stockInfo);
+  if(dailyReceipt){stockInfo=new Map(dailyReceipt.universe_snapshot);stockNumbers=[...stockInfo.keys()].sort();}
+  const data = dailyReceipt ? rawData : filterInstitutionalDataToUniverse(rawData, stockInfo);
   let dataChanged = false;
-  if (fs.existsSync(dataFile)) {
+  if (!dailyReceipt && fs.existsSync(dataFile)) {
     if (Object.keys(data).length === 0) {
       fs.unlinkSync(dataFile);
       dataChanged = true;
@@ -235,6 +248,12 @@ function main(argv = process.argv.slice(2)) {
   const reference = findPreviousReference(dataDir, targetDateStr, stockNumbers);
   const { status, reconciledFailed } = buildStatus({ targetDateStr, stockInfo, data, failedList, reference });
 
+  if (dailyReceipt) {
+    if (dataChanged) throw Error('Daily official receipt must not be altered by reconciliation');
+    status.source = source.SOURCE;
+    status.source_receipt = sourceReceipt;
+    status.source_run_id = dailyReceipt.run_id;
+  }
   let failedChanged = false;
   if (reconciledFailed.length > 0) failedChanged = writeJsonIfChanged(failedFile, reconciledFailed);
   else if (fs.existsSync(failedFile)) { fs.unlinkSync(failedFile); failedChanged = true; }
