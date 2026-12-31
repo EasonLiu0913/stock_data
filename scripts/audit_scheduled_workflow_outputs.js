@@ -308,6 +308,29 @@ function buildRules() {
       (c) => `fubon_${c.target_trade_date}_institutional*.json`),
     exactRule('crawl-market-news.yml', 'market_date',
       (c) => [`data_market_news/${c.target_trade_date}/market_news.json`, `data_market_risk/${c.target_trade_date}/market_risk_snapshot.json`]),
+    {
+      workflow: 'crawl-moneydj-broker-ranking.yml',
+      semantic: 'source_observation_date',
+      note: 'MoneyDJ date is source-owned; validate the latest archived observation no later than the audit trading date, not an inferred collection date. This does not attest source freshness.',
+      check(c) {
+        if (c.audit_date < '20270101') return { expected: [], actual: [], ok: true, missing: [] };
+        const dir = 'data_moneydj/broker_ranking';
+        const boundary = Date.parse(`${iso(c.audit_date)}T07:01:00+08:00`);
+        const files = listFiles(dir).filter(f => /^20\d{6}\.json$/.test(f) && f.slice(0,8) <= c.target_trade_date).sort().reverse();
+        const { validate } = require('./crawl_moneydj_broker_ranking.mjs');
+        const file = files[0] ? `${dir}/${files[0]}` : null;
+        let ok = false;
+        if (file) {
+          try {
+            const row = validate(readJson(file));
+            ok = compact(row.source_date) === files[0].slice(0,8) && Date.parse(row.fetched_at) <= boundary;
+          } catch { /* invalid or unavailable snapshot */ }
+        }
+        return { expected: [file || `${dir}/<source-date>.json`], actual: file ? [file] : [],
+          ok, missing: ok ? [] : ['validated MoneyDJ source snapshot available by audit time'],
+          observed_date: ok ? files[0].slice(0,8) : null };
+      },
+    },
     exactRule('crawl-mops-monthly-revenue.yml', 'revenue_month',
       (c) => [`data_mops_monthly_revenue/${previousMonth(c.audit_date)}/monthly_revenue.json`],
       'Scheduled runs in the first half of the month collect the previous revenue month.'),
