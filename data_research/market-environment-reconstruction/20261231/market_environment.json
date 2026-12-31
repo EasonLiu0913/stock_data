@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 4,
+  "generated_at": "2026-12-31T10:13:50.588Z",
+  "forecast_date": "2026-12-31",
+  "forecast_date_compact": "20261231",
+  "base_trade_date": "2026-12-30",
+  "base_trade_date_compact": "20261230",
+  "information_cutoff": "2026-12-31T05:25:00.108Z",
+  "historical_reconstruction": true,
+  "mode": "shadow",
+  "data_freshness": {
+    "status": "fresh",
+    "reason": "exact_primary_market_date_match",
+    "expected_us_market_date": "20261230",
+    "actual_us_market_date": "20261230",
+    "business_day_gap": 0,
+    "source_directory_date": "20261230",
+    "source_collection_date": "20261230",
+    "primary_indicator_agreement": "5/5",
+    "primary_market_dates": {
+      "nasdaq": "20261230",
+      "sp500": "20261230",
+      "dow": "20261230",
+      "sox": "20261230",
+      "tsm_adr": "20261230"
+    },
+    "error_count": 0
+  },
+  "source_files": {
+    "external_market": "data_external_market/20261230/external_market_indicators.json",
+    "market_risk": "data_market_risk/20261230/market_risk_snapshot.json",
+    "twse_index": "data_twse_mi_index/20261230_twse_mi_index.json",
+    "foreign_futures": "data_taifex_major_institutional_traders_futures_contracts/20261230_taifex_major_institutional_traders_futures_contracts.json",
+    "previous_actual_environment": "data_market_environment/20261230/actual_market_environment.json"
+  },
+  "metrics": {
+    "sox_change_1d_pct": -1.49,
+    "sox_return_3d_pct": -2.59,
+    "tsm_adr_change_1d_pct": -0.35,
+    "wti_crude_change_1d_pct": -2.36,
+    "wti_crude_return_5d_pct": -8.62,
+    "wti_crude_return_20d_pct": -10.81,
+    "brent_crude_change_1d_pct": -4.78,
+    "brent_crude_return_5d_pct": -9.37,
+    "brent_crude_return_20d_pct": -10.22,
+    "twse_change_1d_pct": 0.78,
+    "twse_return_3d_pct": 2.72,
+    "twse_minus_sox_3d_pct_points": 5.31,
+    "foreign_futures_net_contracts": -104552,
+    "foreign_futures_net_change_contracts": -2558,
+    "market_risk_score": 64.7,
+    "adr_sox_nasdaq_market_risk": 57.7
+  },
+  "oil_market": {
+    "source": "yahoo_finance_futures",
+    "scoring_effect": "none_shadow_context",
+    "instruments": {
+      "wti": {
+        "available": true,
+        "market_date": "20261230",
+        "close": 77.07,
+        "change_1d_pct": -2.36,
+        "return_5d_pct": -8.62,
+        "return_20d_pct": -10.81
+      },
+      "brent": {
+        "available": true,
+        "market_date": "20261230",
+        "close": 85.1,
+        "change_1d_pct": -4.78,
+        "return_5d_pct": -9.37,
+        "return_20d_pct": -10.22
+      }
+    },
+    "oil_trend": {
+      "code": "strong_down",
+      "label": "快速下跌",
+      "basis": "mean_wti_brent_5d",
+      "mean_5d_pct": -8.99,
+      "mean_20d_pct": -10.52
+    },
+    "oil_shock": {
+      "active": false,
+      "direction": "none",
+      "reason": "within_thresholds",
+      "observed": {
+        "max_1d_pct": -2.36,
+        "min_1d_pct": -4.78,
+        "max_5d_pct": -8.62,
+        "min_5d_pct": -9.37
+      },
+      "thresholds": {
+        "upside_1d_pct": 5,
+        "upside_5d_pct": 10,
+        "downside_1d_pct": -5,
+        "downside_5d_pct": -10
+      }
+    }
+  },
+  "environment": {
+    "code": "shock_first_day_warning",
+    "label": "首日衝擊警告",
+    "score": 6,
+    "confidence": "medium",
+    "decision_gate": {
+      "passed": true,
+      "required_conditions": {
+        "taiwan_not_repriced": true,
+        "external_acceleration": true
+      },
+      "supporting_conditions": {
+        "accumulated_external_drop": false,
+        "foreign_short_acceleration": true,
+        "severe_external_one_day_drop": false
+      },
+      "explanation": "台股尚未補跌，且外部跌勢或外資空單仍在惡化。"
+    },
+    "triggers": [
+      {
+        "id": "twse_sox_divergence",
+        "label": "台股近 3 日相對費半高出至少 3 個百分點",
+        "value": 5.31,
+        "points": 2
+      },
+      {
+        "id": "twse_not_repriced",
+        "label": "台股前一日跌幅小於 0.5%，可能尚未補跌",
+        "value": 0.78,
+        "points": 1
+      },
+      {
+        "id": "foreign_futures_net_short",
+        "label": "外資臺股期貨淨空低於 -70,000 口",
+        "value": -104552,
+        "points": 2
+      },
+      {
+        "id": "foreign_futures_short_increase",
+        "label": "外資期貨淨空單日增加至少 2,000 口",
+        "value": -2558,
+        "points": 1
+      }
+    ]
+  },
+  "strategy_policy": {
+    "enforcement_mode": "shadow",
+    "raw_predictions_preserved": true,
+    "formal_direction_score_adjustment": 0,
+    "bearish_prediction": "normal",
+    "relative_leadership_momentum": "disabled_shadow",
+    "bullish_upgrade": "blocked_shadow",
+    "post_shock_survivor": "not_applicable",
+    "explanation": "首日衝擊風險時僅在 Shadow mode 停用量價動能相對領漲清單，不改正式分數。"
+  },
+  "notes": [
+    "Shadow mode：目前只標示策略政策，不修改正式方向分數或刪除原始候選。",
+    "首日衝擊必須同時符合台股尚未補跌，以及外部跌勢／外資空單持續惡化的閘門。",
+    "首日衝擊分數為啟發式，需累積至少 30～60 個覆盤日與多個系統性事件後校準。",
+    "WTI／Brent 使用 Yahoo Finance 期貨作為即時市場風險參考；oil_trend／oil_shock 目前僅為 shadow context，不改正式環境分數。",
+    "美股日期依紐約最近已完成的正常交易時段判定，盤中資料不會被誤認為缺漏。",
+    "美股日期使用交易所共同休市日曆；若來源 requested directory 落在休市日，但 5/5 primary market date 與正確最近交易日一致，視為 fresh。",
+    "歷史研究重建：以台灣06:59以前已存在的程式與原始資料，僅換用13:25更正的12/30 ADR原始資料。原始盤前 OHLC 驗收失敗，未曾正式生成。",
+    "不具盤前績效資格，不得替換 P2-01 或供正式預測使用。"
+  ],
+  "original_decision_cutoff": "2026-12-31T01:00:00.000Z",
+  "research_only": true,
+  "pit_verified": false,
+  "eligible_for_preopen_performance": false,
+  "prediction_allowed": false,
+  "prediction_mode": "historical_reconstruction",
+  "research_status": "CORRECTED_POST_CUTOFF_RECONSTRUCTION",
+  "research_label": "歷史研究重建（盤後修訂，非盤前原始預測）",
+  "pre_cutoff_anchor": "aed5c7d9664d2839965900c749987b15ea0a2a0e",
+  "corrected_external_reference": "1d3a0b6040a478c16a9f504b0da8ba77aea0ea18",
+  "correction": {
+    "indicator_id": "tsm_adr",
+    "market_date": "20261230",
+    "corrected_at": "2026-12-31T05:25:00.108Z",
+    "previous_blob_sha": "cb795de77ea365e870119ec52acdba90f5b5f912",
+    "reason": "Source revised invalid final OHLC (opening price exceeded reported high). Both Yahoo chart hosts now agree; correction is retrospective and does not overwrite prior observed snapshot provenance.",
+    "previous_values": {
+      "open": 349.74,
+      "high": 348.73,
+      "low": 339.95,
+      "close": 341.38,
+      "volume": 7168732
+    },
+    "corrected_values": {
+      "open": 349.74,
+      "high": 349.74,
+      "low": 339.94,
+      "close": 341.38,
+      "volume": 7223200
+    },
+    "source_urls": [
+      "https://query1.finance.yahoo.com/v8/finance/chart/TSM?period1=1798502400&period2=1798675200&interval=1d",
+      "https://query2.finance.yahoo.com/v8/finance/chart/TSM?period1=1798502400&period2=1798675200&interval=1d",
+      "https://finance.yahoo.com/quote/TSM/history/"
+    ],
+    "independent_price_corroboration": [
+      "https://stockanalysis.com/stocks/tsm/history/?period=daily",
+      "https://www.investing.com/equities/taiwan-semicond.manufacturing-co-historical-data"
+    ]
+  },
+  "snapshot_hash": "650774e86f3236a86577b395fea8ec8432ae309a1a73a1e448e6f1ba00a83a34"
+}
