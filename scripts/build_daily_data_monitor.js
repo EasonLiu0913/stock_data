@@ -142,7 +142,9 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
   if(id==='P0-08'&&date>=officialRank.START){
    const money=moneyRank.inspect(root,date);
    if(money.stage==='invalid')return bad('MoneyDJ 36 項收據或 CSV SHA 驗證失敗：'+money.error,date,0,36,'FAILED');
-   if(money.stage==='preliminary')return bad('MoneyDJ 36/36 初版已驗證，待20:00後重新取得',date,36,36,'PARTIAL',{source:'MoneyDJ',evidence_run_id:money.run_id});
+   if(money.stage==='preliminary')return bad('排行初版已驗證，待20:00後重新取得',date,money.available??36,36,'PARTIAL',{source:'MoneyDJ',evidence_run_id:money.run_id});
+   if(money.stage==='hybrid_verified')return good('MoneyDJ 主力與 TWSE 官方排行合計 36/36，各項日期及來源驗證通過',date,36,36,{source:'MoneyDJ/TWSE',evidence_run_id:money.run_id,official_run_id:money.official_run_id});
+   if(money.stage==='partial')return bad('獨立排行已保存 '+money.available+'/36，最終驗收 '+money.verified+'/36',date,money.verified,36,'PARTIAL',{source:'MoneyDJ/TWSE',evidence_run_id:money.run_id,official_verified_count:money.official_count});
    if(money.stage==='evening_verified')return good('MoneyDJ 36/36 晚版收據及 CSV SHA 驗證通過',date,36,36,{source:'MoneyDJ',evidence_run_id:money.run_id});
    const r=officialRank.inspect(root,date);
    const note='；等待 MoneyDJ 36 項正式收據';
@@ -207,5 +209,6 @@ function arg(args,name,fallback=''){const i=args.indexOf(name);return i<0?fallba
 async function main(args=process.argv.slice(2)){const mode=arg(args,'--mode','progress'),now=new Date(arg(args,'--now',new Date().toISOString())),calendar=readCalendar(),today=dateNow(now),date=arg(args,'--date',''),history=Number(arg(args,'--history-sessions','0')),dates=date?(history>0?datesToInspect(date,calendar,history):[date]):datesToInspect(arg(args,'--anchor-date',today),calendar,2),lib=require('./market_environment_lib');if(!Number.isInteger(history)||history<0||history>10||history&&!date)throw Error('history-sessions must be 0..10 with explicit date');if(!['progress','final'].includes(mode)||dates.some(d=>!validDate(d)||d>today))throw Error('Invalid monitor date or mode');if(args.includes('--plan')){const set=new Set();for(const d of dates)for(const p of readPathsFor(d,calendar,lib.usMarketTradingDayAtOrBefore))set.add(p);for(const p of set){console.log('/'+p+(p.match(/\/20\d{6}$/)?'/':''));}return;}const out=path.resolve(arg(args,'--out','public/data/daily-monitor')),sourceCommit=execFileSync('git',['rev-parse','HEAD'],{cwd:ROOT,encoding:'utf8'}).trim(),runs=await getRuns(),site=arg(args,'--site','');const earlier=new Map();for(const d of [...dates].sort()){const rowMode=history>0&&d!==date?'progress':mode;const report=buildReport({date:d,now,mode:rowMode,sourceCommit,runs,outSite:site?path.resolve(site):null});for(const row of report.rows){row.last_verified_date=row.status==='PASS'?row.actual_date:earlier.get(row.id)||null;if(row.status==='PASS'&&row.actual_date)earlier.set(row.id,row.actual_date);}if(rowMode==='final')report.evidence_fingerprint=fingerprintFinal(report);const changed=writeReport(out,report,calendar);console.log(JSON.stringify({date:d,mode:rowMode,status:report.status,counts:report.counts,changed}));if(rowMode==='final'&&report.status==='NOT_COMPLETE')process.exitCode=2;}}
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
 module.exports={CORE,EXTRA,MARK,calendarStatus,previousTrade,datesToInspect,pathsFor,readPathsFor,stats,finalDecision,buildReport,buildIndex,writeReport,validDate,dateNow,nextSchedule};
+
 
 

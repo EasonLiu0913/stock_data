@@ -19,6 +19,7 @@ on:
     paths:
       - '.github/workflows/crawl-rankings.yml'
       - 'scripts/crawl_moneydj_rankings.js'
+      - 'scripts/moneydj_rankings_independent.js'
       - 'tests/moneydj_rankings.test.js'
   workflow_dispatch:
     inputs:
@@ -134,32 +135,37 @@ jobs:
           node -e "if(require('playwright/package.json').version !== '1.57.0') process.exit(1)"
           node --test tests/moneydj_rankings.test.js
 
-      - name: Collect complete same-date 36-page snapshot
+      - name: Collect independently verified ranking pages
         if: steps.date-anchor.outputs.ready == 'true'
-        run: node scripts/crawl_moneydj_rankings.js --crawl "$RUNNER_TEMP/moneydj-rankings.json" "$MONEYDJ_EXPECTED_SOURCE_DATE"
+        run: node scripts/moneydj_rankings_independent.js --crawl "$RUNNER_TEMP/moneydj-rankings.json" "$MONEYDJ_EXPECTED_SOURCE_DATE"
 
       - name: Publish verified CSVs and receipt with bounded conflict retries
         id: publish
-        if: steps.date-anchor.outputs.ready == 'true'
+        if: always() && steps.date-anchor.outputs.ready == 'true'
         run: |
           set -euo pipefail
+          test -s "$RUNNER_TEMP/moneydj-rankings.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3 4; do
             if ! git fetch --no-tags origin main; then sleep "$((attempt * 5))"; continue; fi
             git reset --hard FETCH_HEAD
-            node scripts/crawl_moneydj_rankings.js --publish "$RUNNER_TEMP/moneydj-rankings.json"
-            date_key="$(node -e 'const c=require(process.argv[1]); if(!/^20\d{6}$/.test(c.date)) process.exit(1); console.log(c.date)' "$RUNNER_TEMP/moneydj-rankings.json")"
+            node scripts/moneydj_rankings_independent.js --publish "$RUNNER_TEMP/moneydj-rankings.json"
             node scripts/generate_file_lists.js --only data_fubon
-            git add -- "data_fubon/.moneydj-ranking-receipts/$date_key.json" data_fubon/files.json
-            node -e 'const {NAMES}=require("./scripts/crawl_moneydj_rankings"); for(const n of NAMES)console.log("data_fubon/fubon_"+process.argv[1]+"_"+n+".csv")' "$date_key" | while IFS= read -r file; do git add -- "$file"; done
+            git add -- data_fubon/files.json
+            node -e 'const c=require(process.argv[1]);const {filename}=require("./scripts/build_twse_ranking");for(const [d,p] of Object.entries(c.captures)){if(!/^20[0-9]{6}$/.test(d))process.exit(1);console.log("data_fubon/.moneydj-ranking-receipts/"+d+".json");for(const i of p)console.log("data_fubon/"+filename(d,i.name))}' "$RUNNER_TEMP/moneydj-rankings.json" | while IFS= read -r file; do [ ! -f "$file" ] || git add -- "$file"; done
             if git diff --cached --quiet; then echo "No data change"; exit 0; fi
-            git commit -m "data: update MoneyDJ 36 stock rankings $date_key"
+            git commit -m "data: independently save verified MoneyDJ rankings by actual date"
             if git push origin HEAD:main; then echo "Data commit: $(git rev-parse HEAD)"; exit 0; fi
             sleep "$((attempt * 5))"
           done
           echo "::error::Push failed after four attempts; no forced push"
           exit 1
+
+      - name: Report collection outcome after saving valid items
+        if: always() && steps.date-anchor.outputs.ready == 'true'
+        run: |
+          node -e 'const c=require(process.argv[1]);if(c.stopped||Object.values(c.captures).flat().length===0)process.exit(1)' "$RUNNER_TEMP/moneydj-rankings.json"
 
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
@@ -184,3 +190,4 @@ jobs:
           else
             echo '## 資料驗收：未驗證（未取得摘要工具）' >> "$GITHUB_STEP_SUMMARY"
           fi
+

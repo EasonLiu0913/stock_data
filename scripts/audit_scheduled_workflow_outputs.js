@@ -421,6 +421,8 @@ function buildRules() {
         if (date >= officialRank.START) {
           const money = moneyRank.inspect(ROOT,date);
           if(money.stage==='evening_verified')return {expected,actual:expected,ok:true,missing:[],observed_date:date,note:'MoneyDJ 36/36 evening source observation and CSV hashes verified'};
+          if(money.stage==='hybrid_verified')return {expected,actual:expected,ok:true,missing:[],observed_date:date,note:'MoneyDJ and TWSE independent same-date verified 36/36'};
+          if(money.stage==='partial'||(money.stage==='preliminary'&&money.verified_names)){const actual=money.verified_names.map(n=>'data_fubon/'+officialRank.filename(date,n));return {expected,actual,ok:false,missing:expected.filter(p=>!actual.includes(p)),observed_date:date,note:'Independently verified '+actual.length+'/36'};}
           if(money.stage!=='missing')return {expected,actual:money.stage==='preliminary'?expected:[],ok:false,missing:money.stage==='preliminary'?['MoneyDJ evening re-observation']:expected,observed_date:money.stage==='preliminary'?date:null,note:'MoneyDJ '+money.stage};
           const quality = officialRank.inspect(ROOT,date);
           const actual = quality.stage==='evening_verified'?officialRank.OFFICIAL.map(n=>'data_fubon/'+officialRank.filename(date,n)):[];
@@ -775,4 +777,5 @@ module.exports = {
   scheduledWorkflowFiles,
   validateTsmcDashboard,
 };
+
 

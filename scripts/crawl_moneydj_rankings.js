@@ -117,6 +117,7 @@ function compareTwse(root,date,moneyOutputs){
 function inspect(root,date){
  let r;try{r=json(root,receiptPath(date));}catch(e){return {stage:e.code==='ENOENT'?'missing':'invalid',error:e.message};}
  try{
+   if(r.schema_version===2)return require('./moneydj_rankings_independent').inspect(root,date,r);
    assert.equal(r.candidate.date,date);const built=build(r.candidate,json(root,'config/twse_non_trading_days.json'));
    assert.equal(r.stage,built.stage);assert.equal(r.content_sha256,built.content_sha256);assert.equal(r.observed_at,built.observed_at);
    assert.equal(Object.keys(r.outputs).length,36);
@@ -186,3 +187,4 @@ async function main(){
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
 module.exports={START,GROUPS,NAMES,receiptPath,resolveDate,parse,csvFor,build,inspect,publish,crawl,extract,compareTwse};
+

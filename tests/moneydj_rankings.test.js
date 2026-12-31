@@ -60,3 +60,33 @@ test('publish complete, unchanged, update, stale, invalid and tampered receipt',
   fs.appendFileSync(path.join(root,'data_fubon',twse.filename(date,m.NAMES[0])),'tampered');assert.equal(m.inspect(root,date).stage,'invalid');assert.throws(()=>m.publish(root,b));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+
+test('independent receipts save earlier date when later pages roll over and merge only same-date rows',()=>{
+ const independent=require('../scripts/moneydj_rankings_independent');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'moneydj-independent-'));
+ try{
+  fs.mkdirSync(path.join(root,'config'));fs.writeFileSync(path.join(root,'config/twse_non_trading_days.json'),JSON.stringify(cal));
+  const older='20261230',first=m.NAMES[0],second=m.NAMES[1],third=m.NAMES[2];
+  const p={name:first,observed_at:time,raw:fixture(first,'12/30')},p2={name:second,observed_at:time,raw:fixture(second,'12/31')};
+  assert.equal(independent.publishDay(root,older,[p]).available,1);
+  assert.equal(independent.publishDay(root,date,[p2]).available,1);
+  assert.equal(m.inspect(root,older).verified,1);assert.equal(m.inspect(root,date).verified,1);
+  assert.throws(()=>independent.publishDay(root,older,[p2]),/source date differs/);
+  assert.equal(independent.publishDay(root,older,[p]).status,'UNCHANGED');
+  const more={name:third,observed_at:time,raw:fixture(third,'12/30')};assert.equal(independent.publishDay(root,older,[more]).verified,2);
+  assert.equal(fs.readFileSync(path.join(root,'data_fubon',twse.filename(older,first)),'utf8').trim().split('\n').length,51);
+  assert.equal(fs.existsSync(path.join(root,'data_fubon',twse.filename(older,second))),false);
+  fs.appendFileSync(path.join(root,'data_fubon',twse.filename(older,first)),'tamper');assert.equal(m.inspect(root,older).stage,'invalid');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('independent preliminary receipts require a new evening observation for every item',()=>{
+ const independent=require('../scripts/moneydj_rankings_independent'),root=fs.mkdtempSync(path.join(os.tmpdir(),'moneydj-independent-'));
+ try{
+  fs.mkdirSync(path.join(root,'config'));fs.writeFileSync(path.join(root,'config/twse_non_trading_days.json'),JSON.stringify(cal));
+  const a=candidate('2026-12-31T10:00:00.000Z'),b=candidate(time);
+  assert.equal(independent.publishDay(root,date,a.pages).stage,'preliminary');
+  assert.equal(independent.publishDay(root,date,b.pages.slice(0,16)).verified,16);
+  assert.equal(independent.publishDay(root,date,b.pages.slice(16)).stage,'evening_verified');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
