@@ -9,6 +9,7 @@ const digest=s=>crypto.createHash('sha256').update(s).digest('hex');
 const taipeiDay=(now=new Date())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(now).replaceAll('-','');
 function rocDay(value){const m=String(value??'').trim().match(/^(\d{3})\/?(\d{2})\/?(\d{2})$/);if(!m)throw Error('invalid ROC date');const day=String(Number(m[1])+1911)+m[2]+m[3];const d=new Date(day.slice(0,4)+'-'+day.slice(4,6)+'-'+day.slice(6)+'T00:00:00Z');if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10).replaceAll('-','')!==day)throw Error('invalid date');return day}
 function published(day,time){const t=String(time).replaceAll(':','');if(!/^\d{4}(?:\d{2})?$/.test(t)||Number(t.slice(0,2))>23||Number(t.slice(2,4))>59||Number(t.slice(4)||0)>59)throw Error('invalid time');return day.slice(0,4)+'-'+day.slice(4,6)+'-'+day.slice(6)+'T'+t.slice(0,2)+':'+t.slice(2,4)+':'+(t.slice(4)||'00')+'+08:00'}
+function publishedOpenApi(day,time){const t=String(time??'').trim();if(!/^\d{1,6}$/.test(t))throw Error('invalid OpenAPI time');return published(day,t.padStart(6,'0'))}
 function baseKey(r){return digest([r.code,r.published_at.slice(0,16),subjectKey(r.title)].join('|')).slice(0,24)}
 function liveRows(raw,day,seen){
  const counts=new Map();
@@ -17,7 +18,7 @@ function liveRows(raw,day,seen){
 function officialRows(raw,today,seen){
  if(!Array.isArray(raw)||!raw.length)return null;
  const previous=taipeiDay(new Date(new Date(today.slice(0,4)+'-'+today.slice(4,6)+'-'+today.slice(6)+'T12:00:00+08:00').getTime()-86400000));
- const rows=raw.map(r=>{const day=rocDay(r['發言日期']);if(rocDay(r['出表日期'])!==today||day!==previous)throw Error('OpenAPI is not verified previous calendar day');const code=normalize(r['公司代號']),name=normalize(r['公司名稱']),title=normalize(r['主旨 ']??r['主旨']),body=String(r['說明']??'').trim();if(!/^\d{4}$/.test(code)||!name||!title||!body)throw Error('invalid OpenAPI record');const out={code,name,title,published_at:published(day,r['發言時間']),precision:'second',first_seen_at:seen,source:'TWSE OpenAPI',source_url:API,market:'TWSE',content_kind:'open_data_full_text',detail_status:'reconciled',clause:normalize(r['符合條款']),fact_date:r['事實發生日']?rocDay(r['事實發生日']):null,body,license_url:LICENSE};return {...out,base_key:baseKey(out)};});
+ const rows=raw.map(r=>{const day=rocDay(r['發言日期']);if(rocDay(r['出表日期'])!==today||day!==previous)throw Error('OpenAPI is not verified previous calendar day');const code=normalize(r['公司代號']),name=normalize(r['公司名稱']),title=normalize(r['主旨 ']??r['主旨']),body=String(r['說明']??'').trim();if(!/^\d{4}$/.test(code)||!name||!title||!body)throw Error('invalid OpenAPI record');const out={code,name,title,published_at:publishedOpenApi(day,r['發言時間']),precision:'second',first_seen_at:seen,source:'TWSE OpenAPI',source_url:API,market:'TWSE',content_kind:'open_data_full_text',detail_status:'reconciled',clause:normalize(r['符合條款']),fact_date:r['事實發生日']?rocDay(r['事實發生日']):null,body,license_url:LICENSE};return {...out,base_key:baseKey(out)};});
  return {day:previous,rows};
 }
 function mergeLive(old,rows,seen,details=new Map()){
