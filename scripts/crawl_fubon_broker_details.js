@@ -29,6 +29,17 @@ const NON_TRADING_DAYS_FILE = path.join(
     'non_trading_days.json'
 );
 const SOURCE_BASE_URL = 'https://fubon-ebrokerdj.fbs.com.tw/z/zc/zco/zco.djhtm';
+const PROVIDERS = Object.freeze({
+    fubon: { url: SOURCE_BASE_URL, label: 'Fubon MoneyDJ' },
+    cathay: { url: 'https://djinfo.cathaysec.com.tw/z/zc/zco/zco.djhtm', label: 'Cathay Securities MoneyDJ' }
+});
+// A dated recovery must not substitute today's newly listed ETF for a delisted security.
+const HISTORICAL_UNIVERSE = Object.freeze({
+    '2026-12-30': {
+        file: 'data_fubon_broker_details/fubon_20261229_券商分點進出明細.json',
+        sha256: '064ced844dc62ac53568a056c71f1875d6bea78d478053febde9e746f87c9973'
+    }
+});
 const STOCK_LIST_CATEGORIES = [
     'Stock',
     'ETF',
@@ -43,6 +54,7 @@ const SCHEMA_VERSION = 2;
 function parseArgs(argv) {
     const options = {
         date: '',
+        provider: process.env.BROKER_DETAILS_PROVIDER || 'auto',
         start: '',
         end: '',
         concurrency: 4,
@@ -63,6 +75,7 @@ function parseArgs(argv) {
 
     const valueOptions = new Map([
         ['--date', 'date'],
+        ['--provider', 'provider'],
         ['--start', 'start'],
         ['--end', 'end'],
         ['--concurrency', 'concurrency'],
@@ -115,6 +128,7 @@ function parseArgs(argv) {
         }
     }
 
+    if (!['auto', ...Object.keys(PROVIDERS)].includes(options.provider)) throw new Error('--provider must be auto, fubon or cathay');
     if (options.outputDir !== DEFAULT_OUTPUT_DIR) {
         options.outputDir = path.resolve(options.outputDir);
     }
@@ -162,6 +176,7 @@ function printHelp() {
 
 選項：
   --date YYYYMMDD          下載單日；未指定日期時使用台北今日
+  --provider auto|fubon|cathay  預設自動首檔驗證，富邦失效改用國泰；單一來源遇拒絕即停止
   --start YYYY-MM-DD       區間起日
   --end YYYY-MM-DD         區間迄日，可使用 yesterday
   --max-dates N            最多處理 N 個未完成交易日；0 表示不限
@@ -295,7 +310,87 @@ function parseCsv(text) {
     return rows;
 }
 
-function loadStockUniverse(onlyCodes = []) {
+function historicalUniverse(isoDate) {
+    const spec = HISTORICAL_UNIVERSE[isoDate];
+    if (!spec) return null;
+    const bytes = fs.readFileSync(path.join(ROOT_DIR, spec.file));
+    if (crypto.createHash('sha256').update(bytes).digest('hex') !== spec.sha256) {
+        throw new Error('Historical universe snapshot hash mismatch');
+    }
+    const payload = JSON.parse(bytes);
+    const list = [
+        ...Object.values(payload.stocks || {}).map(r => ({code:r.stockCode, name:r.stockName, category:r.category})),
+        ...(payload.unavailableStocks || []).map(({code,name,category}) => ({code,name,category}))
+    ].sort((a,b) => a.code.localeCompare(b.code, 'en', {numeric:true}));
+    const hash = crypto.createHash('sha256').update(list.map(r => [r.code,r.name,r.category].join('|')).join('\n')).digest('hex');
+    if (!payload.complete || list.length !== payload.stockUniverse.expectedStockCount ||
+        new Set(list.map(r=>r.code)).size !== list.length || hash !== payload.stockUniverse.hash ||
+        !(payload.date < isoDate)) throw new Error('Historical universe snapshot invalid');
+    return {stocks:list, sourceFiles:[spec.file], universeHash:hash, historicalSnapshot: {sourceDate:payload.date, ...spec}};
+}
+
+function officialTradingEvidence(isoDate, universe, root = ROOT_DIR) {
+    const rel = 'data_twse_mi_index/' + compactDate(isoDate) + '_twse_mi_index.json';
+    let bytes;
+    try { bytes = fs.readFileSync(path.join(root, rel)); } catch {
+        throw new Error('MI_INDEX exact-date evidence not available: ' + rel);
+    }
+    const payload = JSON.parse(bytes);
+    const tables = payload.tables || [];
+    const table = tables.find(t => t.fields?.includes('證券代號') && t.fields?.includes('成交股數'));
+    if (String(payload.date) !== compactDate(isoDate) || payload.stat !== 'OK' ||
+        !table?.title?.includes('每日收盤行情(全部)') || table.data.length < 1000) {
+        throw new Error('MI_INDEX exact-date full-market report not verified');
+    }
+    const codeIndex = table.fields.indexOf('證券代號');
+    const volumeIndex = table.fields.indexOf('成交股數');
+    const map = new Map(table.data.map(r => [String(r[codeIndex]).trim(), toNumber(r[volumeIndex])]));
+    // Reject a truncated or wrong-market report; absence alone in an incomplete report is never no-trade.
+    if (universe.stocks.filter(r => map.has(r.code)).length < universe.stocks.length * 0.98) {
+        throw new Error('MI_INDEX coverage below 98% of expected universe');
+    }
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    return { map, rel, sha256 };
+}
+
+function officialNoTrade(stock, isoDate, evidence) {
+    if (!evidence) return null;
+    const present = evidence.map.has(stock.code);
+    const volume = evidence.map.get(stock.code);
+    if (present && volume !== 0) return null;
+    return {
+        status:'unavailable', code:stock.code, name:stock.name, category:stock.category,
+        requestedDate:isoDate, pageDate:isoDate,
+        reason:present ? 'TWSE MI_INDEX 成交股數為零' : 'TWSE MI_INDEX 完整收盤行情未列此標的',
+        sourceUrl:'https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=' + compactDate(isoDate) + '&type=ALL&response=json',
+        officialEvidence:{date:isoDate, path:evidence.rel, sha256:evidence.sha256, stockCode:stock.code,
+            listedInReport:present, volumeShares:present ? volume : null}
+    };
+}
+
+function providerUrl(provider, stock, isoDate) {
+    if (!PROVIDERS[provider]) throw new Error('Unknown broker provider');
+    const u = new URL(PROVIDERS[provider].url);
+    u.searchParams.set('a', stock.code);
+    u.searchParams.set('e', requestDate(isoDate));
+    u.searchParams.set('f', requestDate(isoDate));
+    return u.href;
+}
+function providerError(message, blocked = false) {
+    const error = new Error(message);
+    if (blocked) error.providerBlocked = true;
+    return error;
+}
+function loadStockUniverse(onlyCodes = [], isoDate = '') {
+    const historical = historicalUniverse(isoDate);
+    if (historical && onlyCodes.length === 0) return historical;
+    if (historical) {
+        const known = new Map(historical.stocks.map(r=>[r.code,r]));
+        const list = onlyCodes.map(code=>known.get(code) || {code,name:'',category:'Manual'})
+            .sort((a,b)=>a.code.localeCompare(b.code,'en',{numeric:true}));
+        const universeHash = crypto.createHash('sha256').update(list.map(r=>[r.code,r.name,r.category].join('|')).join('\n')).digest('hex');
+        return {...historical, stocks:list, universeHash};
+    }
     const stocks = new Map();
     const sourceFiles = [];
 
@@ -388,15 +483,18 @@ function normalizePageDate(value, fallbackYear) {
         .join('-');
 }
 
-async function extractBrokerDetails(page, stock, isoDate) {
-    const date = requestDate(isoDate);
-    const sourceUrl = `${SOURCE_BASE_URL}?a=${encodeURIComponent(stock.code)}&e=${date}&f=${date}`;
+async function extractBrokerDetails(page, stock, isoDate, provider = 'fubon') {
+    const sourceUrl = providerUrl(provider, stock, isoDate);
     const response = await page.goto(sourceUrl, {
         waitUntil: 'domcontentloaded',
         timeout: 30000
     });
     const httpStatus = response?.status();
-    if (httpStatus && httpStatus >= 400) throw new Error(`HTTP ${httpStatus}`);
+    if (httpStatus && httpStatus >= 400) throw providerError(`${provider} HTTP ${httpStatus}`, [401,403,429,503].includes(httpStatus));
+    const final = new URL(page.url());
+    if (final.origin !== new URL(sourceUrl).origin || /(?:login|signin|captcha)/i.test(final.pathname)) {
+        throw providerError(`${provider} unexpected navigation/login wall`, true);
+    }
 
     const pageData = await page.evaluate(() => {
         const fallbackTables = Array.from(document.querySelectorAll('table.t01'))
@@ -406,7 +504,11 @@ async function extractBrokerDetails(page, stock, isoDate) {
                     left.querySelectorAll('tr').length - right.querySelectorAll('tr').length
             );
         const table = document.querySelector('#oMainTable') || fallbackTables[0];
-        if (!table) return { error: '找不到分點明細表格' };
+        if (!table) {
+            const visibleText = document.body?.innerText || '';
+            return { error: '找不到分點明細表格',
+                accessBlocked: /access denied|too many requests|verify you are human|captcha|驗證您是人類|請先登入/i.test(visibleText) };
+        }
 
         const text = table.innerText;
         if (!text.includes('券商分點-進出明細')) {
@@ -459,36 +561,17 @@ async function extractBrokerDetails(page, stock, isoDate) {
         };
     });
 
-    if (pageData.error) throw new Error(pageData.error);
-    const pageDate = normalizePageDate(pageData.pageDate, isoDate.slice(0, 4));
-    if (pageData.stockCode && pageData.stockCode.toUpperCase() !== stock.code) {
-        throw new Error(`股票代碼不符：預期 ${stock.code}，實際 ${pageData.stockCode}`);
-    }
+    return parseBrokerDetails(pageData, stock, isoDate, provider, sourceUrl);
+}
 
-    if (pageDate !== isoDate) {
-        return {
-            status: 'unavailable',
-            code: stock.code,
-            name: stock.name || pageData.stockName,
-            category: stock.category,
-            requestedDate: isoDate,
-            pageDate: pageDate || null,
-            reason: '該日期無分點資料',
-            sourceUrl
-        };
+function parseBrokerDetails(pageData, stock, isoDate, provider, sourceUrl = providerUrl(provider, stock, isoDate)) {
+    if (pageData.error) throw providerError(pageData.error, pageData.accessBlocked === true);
+    const pageDate = normalizePageDate(pageData.pageDate, isoDate.slice(0, 4));
+    if (!pageData.stockCode || pageData.stockCode.toUpperCase() !== stock.code) {
+        throw new Error(`股票代碼不符：預期 ${stock.code}，實際 ${pageData.stockCode || 'missing'}`);
     }
-    if (pageData.pairs.length === 0) {
-        return {
-            status: 'unavailable',
-            code: stock.code,
-            name: stock.name || pageData.stockName,
-            category: stock.category,
-            requestedDate: isoDate,
-            pageDate,
-            reason: '該日沒有可列出的買賣超分點',
-            sourceUrl
-        };
-    }
+    if (pageDate !== isoDate) throw new Error(`日期不符：預期 ${isoDate}，實際 ${pageDate || 'missing'}`);
+    if (!pageData.pairs.length) throw new Error('成交標的缺分點資料；不得當作無交易');
     if (pageData.pairs.length > 15) {
         throw new Error(`分點列數異常：${pageData.pairs.length}`);
     }
@@ -524,6 +607,11 @@ async function extractBrokerDetails(page, stock, isoDate) {
         throw new Error('缺少合計買超／賣超張數');
     }
 
+    for (const rows of [buyBrokers,sellBrokers]) {
+        if (rows.some(r => !r.brokerName || !r.brokerId || !r.branchId ||
+            !Number.isFinite(r.buy) || !Number.isFinite(r.sell) ||
+            !Number.isFinite(r.netBuy ?? r.netSell))) throw new Error('分點代號或數量欄位不完整');
+    }
     return {
         status: 'success',
         code: stock.code,
@@ -540,7 +628,8 @@ async function extractBrokerDetails(page, stock, isoDate) {
                 netSell: totalNetSell,
                 net: totalNetBuy - totalNetSell
             },
-            sourceUrl
+            sourceUrl,
+            sourceProvider: provider
         }
     };
 }
@@ -549,9 +638,10 @@ async function crawlWithRetry(page, stock, isoDate, options) {
     let lastError;
     for (let attempt = 1; attempt <= options.retries; attempt += 1) {
         try {
-            return await extractBrokerDetails(page, stock, isoDate);
+            return await extractBrokerDetails(page, stock, isoDate, options.provider);
         } catch (error) {
             lastError = error;
+            if (error.providerBlocked) throw error;
             if (attempt < options.retries) {
                 const base = Math.min(options.backoffBaseMs * (3 ** (attempt - 1)), 300000);
                 const delay = randomInteger(
@@ -573,11 +663,13 @@ async function crawlWithRetry(page, stock, isoDate, options) {
 async function crawlStocks(context, stocks, isoDate, options) {
     const results = new Array(stocks.length);
     let nextIndex = 0;
+    let blocked = null;
 
     async function worker(workerIndex) {
         const page = await context.newPage();
         try {
             while (true) {
+                if (blocked) return;
                 const index = nextIndex;
                 nextIndex += 1;
                 if (index >= stocks.length) return;
@@ -589,8 +681,11 @@ async function crawlStocks(context, stocks, isoDate, options) {
                     );
                 }
                 try {
+                    const noTrade = officialNoTrade(stock, isoDate, options.evidence);
+                    if (noTrade) { results[index] = noTrade; continue; }
                     results[index] = await crawlWithRetry(page, stock, isoDate, options);
                 } catch (error) {
+                    if (error.providerBlocked) blocked = error;
                     results[index] = {
                         status: 'failed',
                         code: stock.code,
@@ -610,7 +705,7 @@ async function crawlStocks(context, stocks, isoDate, options) {
     await Promise.all(
         Array.from({ length: workerCount }, (_, index) => worker(index + 1))
     );
-    return results.filter(Boolean);
+    return {results: results.filter(Boolean), blocked};
 }
 
 function createEmptyPayload(isoDate, universe) {
@@ -625,7 +720,8 @@ function createEmptyPayload(isoDate, universe) {
             categories: STOCK_LIST_CATEGORIES,
             excludes: ['Warrants'],
             hash: universe.universeHash,
-            expectedStockCount: universe.stocks.length
+            expectedStockCount: universe.stocks.length,
+            ...(universe.historicalSnapshot ? {historicalSnapshot:universe.historicalSnapshot} : {})
         },
         complete: false,
         generatedAt: null,
@@ -705,6 +801,14 @@ function mergeResults(payload, results, universe) {
         accountedFor === universe.stocks.length &&
         payload.failedStockCount === 0;
     payload.generatedAt = new Date().toISOString();
+    const providerCounts = {};
+    for (const row of Object.values(payload.stocks)) {
+        const provider = row.sourceProvider || (row.sourceUrl?.includes('djinfo.cathaysec.com.tw') ? 'cathay' : 'fubon');
+        providerCounts[provider] = (providerCounts[provider] || 0) + 1;
+    }
+    payload.sourceProviders = providerCounts;
+    const sources = Object.keys(providerCounts).map(k => PROVIDERS[k]?.label || k);
+    if (sources.length) payload.source = sources.join(' / ') + ' 券商分點-進出明細';
     return payload;
 }
 
@@ -796,6 +900,25 @@ function validatePayload(payload, isoDate, universe) {
     return [...new Set(errors)];
 }
 
+async function selectProvider(context, stock, isoDate, options) {
+    const providers = options.provider === 'auto' ? ['fubon','cathay'] : [options.provider];
+    const page = await context.newPage();
+    try {
+        let last;
+        for (const provider of providers) {
+            try {
+                const result = await extractBrokerDetails(page, stock, isoDate, provider);
+                console.log(`Provider selected: ${provider}, exact ${isoDate} probe ${stock.code}`);
+                return {provider,result};
+            } catch(error) {
+                last = error;
+                console.warn(`Provider probe ${provider}: ${error.message}`);
+            }
+        }
+        throw last;
+    } finally { await page.close(); }
+}
+
 async function crawlDate(context, isoDate, universe, options) {
     const filePath = outputPath(options.outputDir, isoDate);
     const existing = options.force ? null : readPayload(filePath);
@@ -811,8 +934,27 @@ async function crawlDate(context, isoDate, universe, options) {
         }
     }
 
-    const done = completedCodes(payload);
-    const pending = universe.stocks.filter(stock => !done.has(stock.code));
+    const evidence = officialTradingEvidence(isoDate, options.stocks.length ? loadStockUniverse([], isoDate) : universe);
+    let done = completedCodes(payload);
+    let pending = universe.stocks.filter(stock => !done.has(stock.code));
+    const probe = pending.find(stock => stock.code === '2330' && !officialNoTrade(stock,isoDate,evidence))
+        || pending.find(stock => !officialNoTrade(stock,isoDate,evidence));
+    if (probe) {
+        const cathayRecovery = !!HISTORICAL_UNIVERSE[isoDate] || (payload.failedStockCount > 0 && payload.sourceProviders?.fubon && !payload.sourceProviders?.cathay);
+        const preferred = options.provider === 'auto' && cathayRecovery ? {...options, provider:'cathay'} : options;
+        const selected = await selectProvider(context, probe, isoDate, preferred);
+        options = {...options, provider:selected.provider, evidence};
+        if (selected.provider === 'cathay') {
+            options.concurrency = 1;
+            options.minDelayMs = Math.max(options.minDelayMs, 2000);
+            options.maxDelayMs = Math.max(options.maxDelayMs, 4000, options.minDelayMs);
+            console.log('Cathay conservative pace: 1 page; wait ' + options.minDelayMs + '-' + options.maxDelayMs + ' ms between queries');
+        }
+        payload = mergeResults(payload,[selected.result],universe);
+        writeAtomically(filePath,payload);
+        done = completedCodes(payload);
+        pending = universe.stocks.filter(stock => !done.has(stock.code));
+    } else options = {...options, evidence, provider:options.provider === 'auto' ? 'fubon' : options.provider};
     console.log(
         `\n🚀 ${isoDate}：股票母體 ${universe.stocks.length}，已完成 ${done.size}，待抓 ${pending.length}`
     );
@@ -822,12 +964,13 @@ async function crawlDate(context, isoDate, universe, options) {
         console.log(
             `📦 ${isoDate} 批次 ${offset + 1}-${offset + batch.length}/${pending.length}`
         );
-        const results = await crawlStocks(context, batch, isoDate, options);
+        const {results, blocked} = await crawlStocks(context, batch, isoDate, options);
         payload = mergeResults(payload, results, universe);
         writeAtomically(filePath, payload);
         console.log(
             `💾 進度：成功 ${payload.successfulStockCount}、該日無資料 ${payload.unavailableStockCount}、失敗 ${payload.failedStockCount}`
         );
+        if (blocked) throw blocked;
     }
 
     // 重跑先前失敗項目時，failedStocks 會在 mergeResults 中更新。
@@ -854,17 +997,17 @@ async function main() {
         return;
     }
 
-    const universe = loadStockUniverse(options.stocks);
     const nonTradingDays = loadNonTradingDays();
     const requestedDates = resolveDates(options);
     const tradingDates = requestedDates.filter(
         date => !isWeekend(date) && !nonTradingDays.has(date)
     );
     const skippedDates = requestedDates.length - tradingDates.length;
+    const defaultUniverse = loadStockUniverse(options.stocks);
 
     console.log(`📅 要求日期：${requestedDates[0]} ～ ${requestedDates.at(-1)}`);
     console.log(`🏦 交易日：${tradingDates.length}；略過非交易日：${skippedDates}`);
-    console.log(`📋 股票母體：${universe.stocks.length} 檔（不含權證、不依賴排行 CSV）`);
+    console.log(`📋 股票母體：${defaultUniverse.stocks.length} 檔（目前清單；歷史日期可依已驗證快照調整）`);
     console.log(`📁 輸出：${options.outputDir}`);
     console.log(
         `🛡️ 節流：請求後 ${options.minDelayMs}-${options.maxDelayMs}ms；日期間 ${options.dateMinDelayMs}-${options.dateMaxDelayMs}ms；併行 ${options.concurrency}`
@@ -872,15 +1015,16 @@ async function main() {
 
     let jobs = tradingDates.map(isoDate => ({
         isoDate,
-        filePath: outputPath(options.outputDir, isoDate)
+        filePath: outputPath(options.outputDir, isoDate),
+        universe: HISTORICAL_UNIVERSE[isoDate] ? loadStockUniverse(options.stocks, isoDate) : defaultUniverse
     }));
     if (!options.force && !options.checkOnly) {
         jobs = jobs.filter(job => {
             const payload = readPayload(job.filePath);
             return !(
-                existingPayloadCanResume(payload, job.isoDate, universe) &&
+                existingPayloadCanResume(payload, job.isoDate, job.universe) &&
                 payload.complete &&
-                validatePayload(payload, job.isoDate, universe).length === 0
+                validatePayload(payload, job.isoDate, job.universe).length === 0
             );
         });
     }
@@ -888,7 +1032,7 @@ async function main() {
 
     if (options.dryRun) {
         jobs.forEach(job =>
-            console.log(`DRY RUN ${job.isoDate}: ${universe.stocks.length} 檔股票`)
+            console.log(`DRY RUN ${job.isoDate}: ${job.universe.stocks.length} 檔股票`)
         );
         return;
     }
@@ -899,7 +1043,7 @@ async function main() {
             const errors = validatePayload(
                 readPayload(job.filePath),
                 job.isoDate,
-                universe
+                job.universe
             );
             if (errors.length === 0) {
                 console.log(`✅ ${job.isoDate} JSON 檢查通過`);
@@ -922,9 +1066,7 @@ async function main() {
         headless: true,
         args: ['--no-sandbox', '--disable-setuid-sandbox']
     });
-    const context = await browser.newContext({
-        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/122 Safari/537.36'
-    });
+    const context = await browser.newContext();
 
     let failed = false;
     try {
@@ -932,7 +1074,7 @@ async function main() {
             const result = await crawlDate(
                 context,
                 jobs[index].isoDate,
-                universe,
+                jobs[index].universe,
                 options
             );
             failed ||= result.failed;
@@ -952,7 +1094,9 @@ async function main() {
     if (failed) process.exitCode = 2;
 }
 
-main().catch(error => {
+if (require.main === module) main().catch(error => {
     console.error(`❌ ${error.stack || error.message}`);
-    process.exitCode = 1;
+    process.exitCode = error.providerBlocked ? 3 : 1;
 });
+module.exports = {PROVIDERS,parseArgs,providerUrl,parseBrokerDetails,officialNoTrade,officialTradingEvidence,historicalUniverse,loadStockUniverse,selectProvider,validatePayload,mergeResults,createEmptyPayload};
+

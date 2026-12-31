@@ -2,6 +2,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -45,6 +46,40 @@ function validateCompletePayload(payload, isoDate) {
   if (Number(payload?.unavailableStockCount) !== unavailableCount) errors.push('unavailableStockCount 不符');
   if (Number(payload?.stockUniverse?.expectedStockCount) !== successCount + unavailableCount) {
     errors.push('股票母體未完整交代');
+  }
+  if (payload?.sourceProviders) {
+    const host = {fubon:'fubon-ebrokerdj.fbs.com.tw',cathay:'djinfo.cathaysec.com.tw'};
+    const counts = {};
+    for (const [code,stock] of Object.entries(payload.stocks || {})) {
+      const provider = stock.sourceProvider;
+      counts[provider] = (counts[provider] || 0) + 1;
+      try {
+        const u = new URL(stock.sourceUrl);
+        if (!host[provider] || u.hostname !== host[provider] || u.protocol !== 'https:' ||
+          u.searchParams.get('a') !== code || u.searchParams.get('e') !== isoDate || u.searchParams.get('f') !== isoDate ||
+          stock.date !== isoDate || stock.stockCode !== code) throw new Error('source evidence mismatch');
+      } catch { errors.push('分點來源證據不符：' + code); }
+    }
+    if (Object.keys(counts).length !== Object.keys(payload.sourceProviders).length ||
+      Object.keys(counts).some(k=>counts[k]!==payload.sourceProviders[k])) errors.push('來源計數不符');
+    const evidenceHash = new Map();
+    for (const row of payload.unavailableStocks || []) {
+      const e = row.officialEvidence;
+      if (!e || e.stockCode !== row.code || e.date !== isoDate || !/^[a-f0-9]{64}$/.test(e.sha256) ||
+        (e.listedInReport === true ? e.volumeShares !== 0 : e.listedInReport !== false || e.volumeShares !== null)) {
+        errors.push('官方無交易證據不符：' + row.code);
+      } else {
+        const expected = 'data_twse_mi_index/' + isoDate.replaceAll('-', '') + '_twse_mi_index.json';
+        if (e.path !== expected) errors.push('官方無交易證據路徑不符：' + row.code);
+        else {
+          if (!evidenceHash.has(expected)) {
+            try { evidenceHash.set(expected, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT_DIR, expected))).digest('hex')); }
+            catch { evidenceHash.set(expected,null); }
+          }
+          if (evidenceHash.get(expected) !== e.sha256) errors.push('官方無交易證據雜湊不符：' + row.code);
+        }
+      }
+    }
   }
   return errors;
 }

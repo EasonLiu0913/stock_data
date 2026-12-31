@@ -106,7 +106,7 @@ function migratePayloadToRetryQueue(
     const unavailableByCode = new Map();
     for (const [code, item] of sourceByCode) {
         const normalized = normalizePendingItem(item, item.kind || 'failed', now);
-        if (finalizeUnavailable && normalized.kind === 'unavailable') {
+        if (normalized.officialEvidence || (normalized.kind === 'unavailable' && finalizeUnavailable)) {
             unavailableByCode.set(code, { ...normalized, status: 'unavailable' });
         } else {
             pendingByCode.set(code, normalized);
@@ -200,6 +200,11 @@ function main() {
         for (const date of targetDates) migrateFile(outputPath(outputDir, date));
 
         lastStatus = runCrawler(roundArgs);
+        if (lastStatus === 3) {
+            console.error('Provider access denied/rate limited/unavailable; stop without retry.');
+            process.exitCode = 3;
+            return;
+        }
         finalPending = 0;
         for (const date of targetDates) {
             const result = migrateFile(outputPath(outputDir, date), {
