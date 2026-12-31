@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const retryPriority = require('./lib/cathay_retry_priority');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DEFAULT_FINAL_OUTPUT_DIR = path.join(ROOT_DIR, 'data_fubon_broker_details');
@@ -133,14 +134,13 @@ function main(argv = process.argv.slice(2)) {
   ];
 
   if (!argv.includes('--force') && fs.existsSync(destinationFile)) {
-    try {
-      const existing = JSON.parse(fs.readFileSync(destinationFile, 'utf8'));
-      if (validateCompletePayload(existing, isoDate).length === 0) {
-        console.log(`⏭️  ${isoDate} 正式檔已完整，跳過重新下載`);
-        return 0;
-      }
-    } catch {
-      // Invalid JSON is treated as an incomplete official file.
+    let existing;
+    try { existing = JSON.parse(fs.readFileSync(destinationFile, 'utf8')); }
+    catch { /* Invalid JSON is treated as an incomplete official file. */ }
+    if (existing && validateCompletePayload(existing, isoDate).length === 0) {
+      retryPriority.writeObservation(existing);
+      console.log(`⏭️  ${isoDate} 正式檔已完整，跳過重新下載`);
+      return 0;
     }
     fs.rmSync(destinationFile, { force: true });
     console.warn(`🧹 ${isoDate} 移除本機正式資料夾中的未完成檔案`);

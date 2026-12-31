@@ -275,6 +275,7 @@ jobs:
           BATCH_PAUSE_MAX: ${{ inputs.batch_pause_max_seconds }}
         run: |
           set -uo pipefail
+          export CATHAY_RETRY_OBSERVATIONS_DIR="$RUNNER_TEMP/cathay-retry-observations"
           mkdir -p /tmp/fubon-logs "$RUNNER_TEMP/fubon-complete"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -420,12 +421,19 @@ jobs:
             exit 1
           fi
 
+      - name: Persist cross-day Cathay retry priority observations
+        if: always() && (steps.crawl.outcome == 'success' || steps.crawl.outcome == 'failure' || steps.crawl.outcome == 'cancelled')
+        shell: bash
+        run: bash scripts/persist_cathay_retry_priority.sh
+
       - name: Upload per-day crawl logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: fubon-broker-range-${{ github.run_id }}-batch-${{ matrix.batch_index }}
-          path: /tmp/fubon-logs
+          path: |
+            /tmp/fubon-logs
+            ${{ runner.temp }}/cathay-retry-observations/*.json
           if-no-files-found: warn
           retention-days: 7
 
@@ -514,6 +522,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          export CATHAY_RETRY_OBSERVATIONS_DIR="$RUNNER_TEMP/cathay-retry-observations"
           args=(
             --date '${{ needs.validate-inputs.outputs.target_date }}'
             --final-output-dir "$FINAL_OUTPUT_DIR"
@@ -561,12 +570,19 @@ jobs:
           done
           exit 1
 
+      - name: Persist cross-day Cathay retry priority observations
+        if: always() && (steps.crawl.outcome == 'success' || steps.crawl.outcome == 'failure' || steps.crawl.outcome == 'cancelled')
+        shell: bash
+        run: bash scripts/persist_cathay_retry_priority.sh
+
       - name: Upload single-day crawl log
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: fubon-broker-single-${{ github.run_id }}
-          path: /tmp/fubon-single.log
+          path: |
+            /tmp/fubon-single.log
+            ${{ runner.temp }}/cathay-retry-observations/*.json
           if-no-files-found: warn
           retention-days: 7
 

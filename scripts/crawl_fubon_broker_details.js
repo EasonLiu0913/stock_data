@@ -20,6 +20,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const retryPriority = require('./lib/cathay_retry_priority');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const DEFAULT_OUTPUT_DIR = path.join(ROOT_DIR, 'data_fubon_broker_details');
@@ -938,8 +939,11 @@ async function crawlDate(context, isoDate, universe, options) {
     const evidence = officialTradingEvidence(isoDate, options.stocks.length ? loadStockUniverse([], isoDate) : universe);
     let done = completedCodes(payload);
     let pending = universe.stocks.filter(stock => !done.has(stock.code));
-    const probe = pending.find(stock => stock.code === '2330' && !officialNoTrade(stock,isoDate,evidence))
-        || pending.find(stock => !officialNoTrade(stock,isoDate,evidence));
+    const priority = retryPriority.loadPrioritySet(isoDate);
+    const hasVerifiedCathay = Object.values(payload.stocks).some(stock =>
+        stock?.sourceProvider === 'cathay' && stock.date === isoDate);
+    const probe = retryPriority.selectProbe(pending, priority,
+        stock => !officialNoTrade(stock,isoDate,evidence), hasVerifiedCathay);
     if (probe) {
         const selected = await selectProvider(context, probe, isoDate, options);
         options = {...options, provider:selected.provider, evidence};
@@ -951,21 +955,32 @@ async function crawlDate(context, isoDate, universe, options) {
         }
         payload = mergeResults(payload,[selected.result],universe);
         writeAtomically(filePath,payload);
+        retryPriority.writeObservation(payload);
         done = completedCodes(payload);
         pending = universe.stocks.filter(stock => !done.has(stock.code));
-    } else options = {...options, evidence, provider:'cathay'};
+    } else {
+        // The exact-date payload already proves Cathay works. A data-specific failed
+        // retry must not become a blocking provider probe for every other stock.
+        options = {...options, evidence, provider:'cathay',
+            concurrency:1, minDelayMs:Math.max(options.minDelayMs,2000)};
+        options.maxDelayMs = Math.max(options.maxDelayMs,4000,options.minDelayMs);
+        if (pending.length && hasVerifiedCathay) console.log('Cathay conservative pace: resume verified source, 1 page; wait ' + options.minDelayMs + '-' + options.maxDelayMs + ' ms between queries');
+    }
     console.log(
         `\n🚀 ${isoDate}：股票母體 ${universe.stocks.length}，已完成 ${done.size}，待抓 ${pending.length}`
     );
 
-    for (let offset = 0; offset < pending.length; offset += options.checkpointSize) {
-        const batch = pending.slice(offset, offset + options.checkpointSize);
+    const partition = retryPriority.partitionStocks(pending, priority);
+    console.log(`📋 跨日失敗延後：一般 ${partition.ordinary.length} 檔；最後批次 ${partition.deferred.length} 檔`);
+    for (const planned of retryPriority.planBatches(pending, priority, options.checkpointSize)) {
+        const batch = planned.stocks;
         console.log(
-            `📦 ${isoDate} 批次 ${offset + 1}-${offset + batch.length}/${pending.length}`
+            `📦 ${isoDate} 批次 ${planned.start}-${planned.end}/${pending.length}（${planned.group === 'deferred' ? '跨日失敗延後' : '一般'}）`
         );
         const {results, blocked} = await crawlStocks(context, batch, isoDate, options);
         payload = mergeResults(payload, results, universe);
         writeAtomically(filePath, payload);
+        retryPriority.writeObservation(payload);
         console.log(
             `💾 進度：成功 ${payload.successfulStockCount}、該日無資料 ${payload.unavailableStockCount}、失敗 ${payload.failedStockCount}`
         );
@@ -975,6 +990,7 @@ async function crawlDate(context, isoDate, universe, options) {
     // 重跑先前失敗項目時，failedStocks 會在 mergeResults 中更新。
     payload = mergeResults(payload, [], universe);
     writeAtomically(filePath, payload);
+    retryPriority.writeObservation(payload);
     const errors = validatePayload(payload, isoDate, universe);
     if (errors.length > 0) {
         console.error(`❌ ${isoDate} 未完成：`);
