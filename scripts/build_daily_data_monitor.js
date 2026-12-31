@@ -6,6 +6,7 @@ const ctbc=require('./lib/ctbc_00406a_acceptance');
 const pocket406=require('./lib/pocket_00406a_positions');
 const corp=require('./lib/twse_corporate_actions');
 const officialRank=require('./build_twse_ranking');
+const moneyRank=require('./crawl_moneydj_rankings');
 const ROOT=path.resolve(__dirname,'..');
 const ISO=d=>String(d).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
 const DAY=/^20\d{6}$/;
@@ -68,7 +69,7 @@ function pathsFor(d,us=d){
  'P0-05':['data_fubon_broker_details/fubon_'+d+'_券商分點進出明細.json'],
  'P0-06':['data_fubon_brokers_trade/'+d+'/_crawl-status.json','data_fubon_brokers_trade/'+d],
  'P0-07':[f+'_institutional_status.json',f+'_institutional.json',...(d==='20261230'?['data_fubon/.twse-institutional-receipts/20261230.json','data_fubon/fubon_20261229_institutional.json','data_fubon/fubon_20261229_institutional_status.json',...['20261223','20261224','20261228','20261229','20261230'].map(x=>'data_twse_institutional_investors/'+x+'_twse_institutional_investors.json'),mid]:[])],
- 'P0-08':d>=officialRank.START?[officialRank.receiptPath(d),...officialRank.OFFICIAL.map(n=>'data_fubon/'+officialRank.filename(d,n)),...officialRank.MAIN.map(n=>'data_fubon/'+officialRank.filename(d,n))]:['data_fubon/.crawl-rankings-complete/'+d+'.json',...rankNames(d).map(x=>'data_fubon/'+x)],
+ 'P0-08':d>=officialRank.START?[moneyRank.receiptPath(d),officialRank.receiptPath(d),...officialRank.OFFICIAL.map(n=>'data_fubon/'+officialRank.filename(d,n)),...officialRank.MAIN.map(n=>'data_fubon/'+officialRank.filename(d,n))]:['data_fubon/.crawl-rankings-complete/'+d+'.json',...rankNames(d).map(x=>'data_fubon/'+x)],
  'P0-09':[f+'_sma.json',f+'_sma_failedList.json',mid,'data_twse/twse_industry.csv','data_twse_sma_fallback/receipts/'+d+'.json'],
  'P0-10':['data_taifex_major_institutional_traders_futures_options/'+d+'_taifex_major_institutional_traders_futures_options.csv'],
  'P1-01':[news],
@@ -139,8 +140,12 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
   }
   if(id==='P2-07'&&!exists(p)&&results.find(x=>x.id==='P2-06')?.status!=='PASS')return bad('等待 P2-06 AI Analysis 正式驗收',null,null,null,'BLOCKED');
   if(id==='P0-08'&&date>=officialRank.START){
+   const money=moneyRank.inspect(root,date);
+   if(money.stage==='invalid')return bad('MoneyDJ 36 項收據或 CSV SHA 驗證失敗：'+money.error,date,0,36,'FAILED');
+   if(money.stage==='preliminary')return bad('MoneyDJ 36/36 初版已驗證，待20:00後重新取得',date,36,36,'PARTIAL',{source:'MoneyDJ',evidence_run_id:money.run_id});
+   if(money.stage==='evening_verified')return good('MoneyDJ 36/36 晚版收據及 CSV SHA 驗證通過',date,36,36,{source:'MoneyDJ',evidence_run_id:money.run_id});
    const r=officialRank.inspect(root,date);
-   const note='；另外16項主力排行等待完整分點來源';
+   const note='；等待 MoneyDJ 36 項正式收據';
    if(r.stage==='missing')return unavailable('尚無 TWSE 20 項排行驗收收據'+note);
    if(r.stage==='invalid')return bad('TWSE 排行／來源 SHA 驗證失敗：'+r.error,date,0,36,'FAILED');
    if(r.stage==='preliminary')return bad('TWSE 20項初版已重算，等待20:00後重新取得最終版'+note,date,0,36,'PARTIAL',{source:'TWSE',official_preliminary_count:20,main_existing_count:r.main});

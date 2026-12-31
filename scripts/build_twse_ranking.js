@@ -91,7 +91,7 @@ function verifyRef(root,ref,kind,date) {
  const a=json(bytes);assert(a.kind===kind&&a.date===date&&a.raw_sha256===ref.raw_sha256&&a.url===ref.url&&a.fetched_at===ref.fetched_at&&Object.keys(a.rows).length>=1000,'source snapshot schema mismatch');
  return a.rows;
 }
-function verifyReceipt(root,date,receipt) {
+function rebuildReceiptOutputs(root,date,receipt) {
  assert(receipt.date===date&&receipt.schema_version===1&&receipt.source==='TWSE_T86_AND_MI_INDEX'&&['preliminary','evening_verified'].includes(receipt.stage),'ranking receipt mismatch');
  const days=daysFor(date,json(read(root,'config/twse_non_trading_days.json')));
  assert(JSON.stringify(receipt.trading_dates)===JSON.stringify(days)&&receipt.sources.length===32,'incomplete source window');
@@ -101,7 +101,12 @@ function verifyReceipt(root,date,receipt) {
  if(receipt.stage==='evening_verified')assert([receipt.sources[29],receipt.sources[30],receipt.sources[31]].every(r=>Date.parse(r.fetched_at)>=cutoff(date)),'evening revalidation not performed');
  const computed=build(date,days,t86,today,prior);
  assert(Object.keys(receipt.outputs).length===20,'output count mismatch');
- for(const [name,body] of Object.entries(computed)){assert(receipt.outputs[name]===sha(body)&&sha(read(root,'data_fubon/'+name))===sha(body),'ranking output SHA mismatch '+name);}
+ for(const [name,body] of Object.entries(computed)){assert(receipt.outputs[name]===sha(body),'ranking receipt output SHA mismatch '+name);}
+ return computed;
+}
+function verifyReceipt(root,date,receipt) {
+ const computed=rebuildReceiptOutputs(root,date,receipt);
+ for(const [name,body] of Object.entries(computed))assert(sha(read(root,'data_fubon/'+name))===sha(body),'ranking output SHA mismatch '+name);
  return true;
 }
 function getReceipt(root,d){try{return json(read(root,receiptPath(d)));}catch{return null;}}
@@ -158,4 +163,4 @@ if(require.main===module){
  const date=process.argv[2],force=process.argv.includes('--force');
  collect(ROOT,date,{force}).then(r=>{console.log(JSON.stringify(r));if(process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,'status='+r.status+'\nstage='+r.stage+'\n');}).catch(e=>{console.error(e.stack);process.exitCode=1;});
 }
-module.exports={START,PERIODS,MAIN,OFFICIAL,filename,receiptPath,daysFor,normalize,build,inspect,collect,verifyReceipt,half,trunc,sourceURL};
+module.exports={START,PERIODS,MAIN,OFFICIAL,filename,receiptPath,daysFor,normalize,build,inspect,collect,verifyReceipt,rebuildReceiptOutputs,half,trunc,sourceURL};

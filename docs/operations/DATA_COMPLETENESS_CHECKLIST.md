@@ -506,3 +506,11 @@ Facts 通過必要驗證；逐股獨立非模板分析，核對新聞、產業�
 - 輸入以原始回應 SHA256、正規化行、實際取得時間、來源 URL 記錄於 `data_fubon/.twse-ranking-inputs/` 不覆寫的內容雜湊檔。收據 `data_fubon/.twse-ranking-receipts/YYYYMMDD.json` 列出 32 個同日/歷史來源與 20 CSV SHA、產出 Run；監控中心重算並核驗每一個雜湊。不得因 Action 成功或早版 CSV 存在直接判定正式資料已完成。
 - 主力 16 項待獨立完整分點來源（每天買超前15及賣超前15分點，再逐交易日加總）。不得以不完整樣本、當期重新排行、外資資料或零填代替。P0-08 晚版 20/36 為 PARTIAL；歷史上 20261229 前維持原有驗收規則。原 Fubon 36 項完成收據不得偽造。
 - 既有 YouTube 上傳安全鎖、其他資料源及預測模型均不變。
+
+### P0-08 方案 A：MoneyDJ 36 項（2026-12-31，Owner 批准）
+
+- Owner 已確認授權涵蓋 MoneyDJ 36 項自動擷取與儲存。既有 `crawl-rankings.yml` 改用 MoneyDJ，保留原 11 個延遲補償／正常排程、手動 date 與非取消的 concurrency。程式或 workflow 變更另觸發真實驗證；資料 Commit 不觸發此 workflow。無額外 Pages 或 YouTube 操作。
+- 官方 Playwright 1.57.0 noble / ubuntu-24.04 / Node 24。主力買賣超各8、外資買賣超各8、量值增縮4；只選上市、1/2/3/4/5/10/20/30日。來源為使用者提供主力頁和網站導航中 D、DA、B、BA、C、CA 頁，不附追蹤參數。Playwright 使用原生下拉選單並等待導航後核對選項、欄位、排行日期及 50 筆；36頁共1,800筆（非不重複證券數）。遇 HTTP 非200、日期混合、缺列、重複股票、方向／排序／數字異常即停止，不覆寫。
+- 實測主力買／賣超 12/30、外資買超 12/30、量增與值縮 12/31；來源更新時間不同，禁止將兩天合成當日資料。日期只有月日，以台灣時間與交易日曆最近兩個交易日唯一對應年份，指定交易日必須相符，保護 20261229 以前歷史。不能以最新頁補造歷史日期。
+- 先完整驗證36頁再寫入 `data_fubon/fubon_YYYYMMDD_*.csv`；維持舊表頭與檔名。來源收據 `.moneydj-ranking-receipts/YYYYMMDD.json` 保存每頁選項、URL、觀察時刻、原始表格、正規化CSV SHA及整組內容SHA。相同內容及階段不重寫，晚版必須實際於20:00後完整觀察，禁止只因時間經過升級。若舊收據損毀保留並報錯。Git pull 最新 main 後重新比對候選、最多4次非強制推送。舊 TWSE 歷史證據保留，未取得 MoneyDJ 收據前不得宣稱36/36；監控與排程輸出稽核以新收據核驗所有CSV。
+- 保留 `build_twse_ranking.js` 獨立官方 20 項計算及既存原始來源。若已有官方收據，從原始來源重新計算並比對排行代碼及淨值（不因差異偽造資料或改寫 MoneyDJ）。可用 `node scripts/crawl_moneydj_rankings.js --compare-twse YYYYMMDD` 唯讀比較；缺官方證據明列 NOT_AVAILABLE，不宣稱當日已交叉驗證。官方舊收據的 canonical CSV 可能已被 MoneyDJ 替換，應使用獨立來源重算或 Git 歷史，不把新 CSV 當作原 TWSE 證據。

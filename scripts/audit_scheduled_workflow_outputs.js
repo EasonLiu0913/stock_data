@@ -12,6 +12,7 @@ const {
 const ctbc = require('./lib/ctbc_00406a_acceptance');
 const corp = require('./lib/twse_corporate_actions');
 const officialRank = require('./build_twse_ranking');
+const moneyRank = require('./crawl_moneydj_rankings');
 const ROOT = path.resolve(__dirname, '..');
 const DATE_RE = /^20\d{6}$/;
 const SELF_WORKFLOW = 'audit-scheduled-workflow-outputs.yml';
@@ -418,6 +419,9 @@ function buildRules() {
         const date = c.target_trade_date;
         const expected = rankingExpected(date);
         if (date >= officialRank.START) {
+          const money = moneyRank.inspect(ROOT,date);
+          if(money.stage==='evening_verified')return {expected,actual:expected,ok:true,missing:[],observed_date:date,note:'MoneyDJ 36/36 evening source observation and CSV hashes verified'};
+          if(money.stage!=='missing')return {expected,actual:money.stage==='preliminary'?expected:[],ok:false,missing:money.stage==='preliminary'?['MoneyDJ evening re-observation']:expected,observed_date:money.stage==='preliminary'?date:null,note:'MoneyDJ '+money.stage};
           const quality = officialRank.inspect(ROOT,date);
           const actual = quality.stage==='evening_verified'?officialRank.OFFICIAL.map(n=>'data_fubon/'+officialRank.filename(date,n)):[];
           const missing = expected.filter(p=>!actual.includes(p));

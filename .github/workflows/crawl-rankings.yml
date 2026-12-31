@@ -14,16 +14,23 @@ on:
     - cron: '0 9 * * 1-5' # advance 0 min
     - cron: '54 10 * * 1-5' # advance 0 min
     - cron: '4 12 * * 1-5' # advance 0 min
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/crawl-rankings.yml'
+      - 'scripts/crawl_moneydj_rankings.js'
+      - 'tests/moneydj_rankings.test.js'
   workflow_dispatch:
     inputs:
       date:
-        description: 'Exact TWSE trading date YYYYMMDD (migration starts 20261230)'
+        description: 'Expected MoneyDJ trading date YYYYMMDD (optional; latest source date by default)'
         required: false
         default: ''
         type: string
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: crawl-rankings
@@ -32,14 +39,27 @@ concurrency:
 jobs:
   crawl-rankings:
     env:
-      FUBON_EXPECTED_SOURCE_DATE: ${{ inputs.date || '' }}
+      MONEYDJ_EXPECTED_SOURCE_DATE: ${{ inputs.date || '' }}
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright:v1.57.0-noble
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           ref: main
-          fetch-depth: 0
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/workflows
+            scripts
+            tests
+            config
+            data_fubon
+          sparse-checkout-cone-mode: true
 
       - name: Trust checked-out repository
         shell: bash
@@ -89,11 +109,11 @@ jobs:
               exit 0
             fi
             anchor=$(printf '%s' "$resolved" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).intended_collection_at_utc));")
-            echo "Scheduled Fubon anchor: $anchor"
+            echo "Scheduled MoneyDJ anchor: $anchor"
             target=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).target_date)' "$resolved")
-            echo "FUBON_EXPECTED_SOURCE_DATE=$target" >> "$GITHUB_ENV"
-          elif [ -n "$FUBON_EXPECTED_SOURCE_DATE" ]; then
-            target="$FUBON_EXPECTED_SOURCE_DATE"
+            echo "MONEYDJ_EXPECTED_SOURCE_DATE=$target" >> "$GITHUB_ENV"
+          elif [ -n "$MONEYDJ_EXPECTED_SOURCE_DATE" ]; then
+            target="$MONEYDJ_EXPECTED_SOURCE_DATE"
             [[ "$target" =~ ^20[0-9]{6}$ ]]
             iso="${target:0:4}-${target:4:2}-${target:6:2}"
             [[ "$(date -u -d "$iso" +%Y%m%d)" == "$target" ]]
@@ -101,84 +121,45 @@ jobs:
             anchor="${iso}T12:00:00Z"
           else
             anchor=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-            target=$(TZ=Asia/Taipei date +%Y%m%d)
-            echo "FUBON_EXPECTED_SOURCE_DATE=$target" >> "$GITHUB_ENV"
-            echo "Manual TWSE anchor: $anchor"
+            echo "No explicit target; resolve the latest source date"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "anchor=$anchor" >> "$GITHUB_OUTPUT"
 
-      - name: Test official ranking calculation and date safeguards
+      - name: Install locked Playwright and run regression
         if: steps.date-anchor.outputs.ready == 'true'
-        run: node --test tests/twse_ranking.test.js
-
-      - name: Compute 20 official TWSE rankings and verify evening source versions
-        id: official
-        if: steps.date-anchor.outputs.ready == 'true'
-        shell: bash
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            node scripts/build_twse_ranking.js "$FUBON_EXPECTED_SOURCE_DATE" --force
-          else
-            node scripts/build_twse_ranking.js "$FUBON_EXPECTED_SOURCE_DATE"
-          fi
+          npm ci --ignore-scripts --no-audit --no-fund
+          node -e "if(require('playwright/package.json').version !== '1.57.0') process.exit(1)"
+          node --test tests/moneydj_rankings.test.js
 
-      - name: Generate Fubon-compatible files.json
-        if: steps.official.outputs.status == 'WRITTEN'
-        run: node scripts/generate_file_lists.js --only data_fubon
+      - name: Collect complete same-date 36-page snapshot
+        if: steps.date-anchor.outputs.ready == 'true'
+        run: node scripts/crawl_moneydj_rankings.js --crawl "$RUNNER_TEMP/moneydj-rankings.json" "$MONEYDJ_EXPECTED_SOURCE_DATE"
 
-      - name: Commit and push changes
-        if: steps.official.outputs.status == 'WRITTEN'
-        shell: bash
+      - name: Publish verified CSVs and receipt with bounded conflict retries
+        id: publish
+        if: steps.date-anchor.outputs.ready == 'true'
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data_fubon/
-
-          if git diff --staged --quiet; then
-            if [ -n "$(git status --porcelain)" ]; then
-              echo "Unexpected uncommitted changes remain even though there are no ranking changes:"
-              git status --short
-              exit 1
-            fi
-            echo "No changes to commit"
-            exit 0
-          fi
-
-          CURRENT_DATE=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
-          git commit -m "📊 Update 20 TWSE Stock Rankings - ${CURRENT_DATE}"
-
-          if [ -n "$(git status --porcelain)" ]; then
-            echo "Unexpected uncommitted changes remain before rebase:"
-            git status --short
-            exit 1
-          fi
-
-          for attempt in 1 2 3 4 5; do
-            if git pull --rebase origin main && git push origin HEAD:main; then
-              exit 0
-            fi
-            git rebase --abort 2>/dev/null || true
-            echo "Push failed, retry ${attempt}/5..."
-            sleep 5
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4; do
+            if ! git fetch --no-tags origin main; then sleep "$((attempt * 5))"; continue; fi
+            git reset --hard FETCH_HEAD
+            node scripts/crawl_moneydj_rankings.js --publish "$RUNNER_TEMP/moneydj-rankings.json"
+            date_key="$(node -e 'const c=require(process.argv[1]); if(!/^20\d{6}$/.test(c.date)) process.exit(1); console.log(c.date)' "$RUNNER_TEMP/moneydj-rankings.json")"
+            node scripts/generate_file_lists.js --only data_fubon
+            git add -- "data_fubon/.moneydj-ranking-receipts/$date_key.json" data_fubon/files.json
+            node -e 'const {NAMES}=require("./scripts/crawl_moneydj_rankings"); for(const n of NAMES)console.log("data_fubon/fubon_"+process.argv[1]+"_"+n+".csv")' "$date_key" | while IFS= read -r file; do git add -- "$file"; done
+            if git diff --cached --quiet; then echo "No data change"; exit 0; fi
+            git commit -m "data: update MoneyDJ 36 stock rankings $date_key"
+            if git push origin HEAD:main; then echo "Data commit: $(git rev-parse HEAD)"; exit 0; fi
+            sleep "$((attempt * 5))"
           done
-
-          echo "Failed to push ranking data after 5 attempts."
+          echo "::error::Push failed after four attempts; no forced push"
           exit 1
-      - name: Official ranking scope summary
-        if: always() && steps.date-anchor.outputs.ready == 'true'
-        shell: bash
-        run: |
-          {
-            echo '## P0-08｜證交所排行 20 項／主力排行 16 項'
-            echo '- 交易日：' "$FUBON_EXPECTED_SOURCE_DATE"
-            echo '- 本輪：' "${{ steps.official.outputs.status || 'FAILED' }}"
-            echo '- 官方版本：' "${{ steps.official.outputs.stage || '未驗收' }}"
-            echo '- evening_verified：實際於台灣時間 20:00 後重新取得官方來源並重算'
-            echo '- 其餘 16 項主力：等待驗證完整分點來源，不計入已驗收。'
-            echo '- 20/36 不等於 36/36；資料監控中心維持部分完成。'
-          } >> "$GITHUB_STEP_SUMMARY"
 
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
@@ -193,9 +174,9 @@ jobs:
         shell: bash
         env:
           MONITOR_ROW_IDS: "P0-08"
-          MONITOR_TARGET_DATES: ${{ env.FUBON_EXPECTED_SOURCE_DATE || inputs.date || '' }}
+          MONITOR_TARGET_DATES: ${{ steps.publish.outputs.date || env.MONEYDJ_EXPECTED_SOURCE_DATE || inputs.date || '' }}
           MONITOR_JOB_STATUS: ${{ job.status }}
-          MONITOR_SKIP_REASON: ${{ steps.official.outputs.status == 'ALREADY_VERIFIED' && 'already_verified_20' || '' }}
+          MONITOR_SKIP_REASON: ${{ steps.publish.outputs.status == 'UNCHANGED' && 'already_verified_36' || '' }}
           MONITOR_US_SOURCE: "false"
         run: |
           if [ -f scripts/write_daily_monitor_workflow_summary.js ]; then

@@ -46,6 +46,6 @@ test('preliminary never skips evening version, revised source changes rankings, 
  rev=true; const final=await m.collect(root,date,{now:late,clock:()=>late,fetcher,delay:0});assert.equal(final.stage,'evening_verified');assert.equal(final.official,20);assert.equal(final.main,0);assert.notEqual(fs.readFileSync(file,'utf8'),earlyCsv);
  const oldCalls=calls;assert.equal((await m.collect(root,date,{now:late,clock:()=>late,fetcher,delay:0})).status,'ALREADY_VERIFIED');assert.equal(calls,oldCalls);
  const monitor=require('../scripts/build_daily_data_monitor'); const row=()=>monitor.buildReport({root,date,rowIds:['P0-08'],now:late}).rows[0];assert.equal(row().status,'PARTIAL');assert.equal(row().valid_count,20);assert.equal(row().expected_count,36);
- fs.appendFileSync(file,'tampered');assert.equal(m.inspect(root,date).stage,'invalid');assert.equal(row().status,'FAILED');
+ fs.appendFileSync(file,'tampered');const archivedReceipt=JSON.parse(fs.readFileSync(path.join(root,m.receiptPath(date))));assert.equal(Object.keys(m.rebuildReceiptOutputs(root,date,archivedReceipt)).length,20);assert.equal(m.inspect(root,date).stage,'invalid');assert.equal(row().status,'FAILED');
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
