@@ -516,11 +516,13 @@ async function extractBrokerDetails(page, stock, isoDate, provider = 'fubon') {
             return { error: '頁面不是券商分點進出明細' };
         }
 
-        const dateMatch = text.match(
-            /(?:最後更新日|資料日期)：\s*((?:\d{4}\/)?\d{1,2}\/\d{1,2})/
-        );
-        const titleMatch = text.match(/^(.+?)\(([^)]+)\)主力進出比較圖/m);
         const rows = Array.from(table.querySelectorAll('tr'));
+        // The chart selector may have several bond/stock options and line breaks.
+        // Identify the actual detail table from its own header, not the chart.
+        const detailHeaders = rows
+            .filter(row => row.closest('table') === table)
+            .map(row => row.innerText)
+            .filter(value => /券商分點\s*[-－–]\s*進出明細/.test(value));
         const pairs = [];
 
         for (const row of rows) {
@@ -553,9 +555,7 @@ async function extractBrokerDetails(page, stock, isoDate, provider = 'fubon') {
         const footer = rows.find(row => row.innerText.includes('合計買超張數'));
         const footerCells = footer ? Array.from(footer.querySelectorAll(':scope > td')) : [];
         return {
-            pageDate: dateMatch?.[1] || '',
-            stockName: titleMatch?.[1]?.trim() || '',
-            stockCode: titleMatch?.[2]?.trim() || '',
+            detailHeaders,
             totalNetBuy: footerCells[1]?.innerText.trim() || '',
             totalNetSell: footerCells[3]?.innerText.trim() || '',
             pairs
@@ -565,11 +565,29 @@ async function extractBrokerDetails(page, stock, isoDate, provider = 'fubon') {
     return parseBrokerDetails(pageData, stock, isoDate, provider, sourceUrl);
 }
 
+function parseDetailHeaders(headers) {
+    const matches = [];
+    for (const header of headers || []) {
+        const title = String(header).match(/^([^\r\n]+?)\s*[(（]([A-Za-z0-9]{4,12})[)）]\s*券商分點\s*[-－–]\s*進出明細(?:\s|$)/m);
+        const date = String(header).match(/(?:最後更新日|資料日期)[:：]\s*((?:\d{4}\/)?\d{1,2}\/\d{1,2})/);
+        if (title) matches.push({
+            stockName: title[1].trim(), stockCode: title[2].toUpperCase(), pageDate: date?.[1] || ''
+        });
+    }
+    const unique = new Map(matches.map(m => [m.stockCode + '|' + m.pageDate, m]));
+    if (unique.size > 1) throw new Error('券商分點表頭股票或日期互相矛盾');
+    return unique.values().next().value || {stockName:'',stockCode:'',pageDate:''};
+}
+
 function parseBrokerDetails(pageData, stock, isoDate, provider, sourceUrl = providerUrl(provider, stock, isoDate)) {
     if (pageData.error) throw providerError(pageData.error, pageData.accessBlocked === true);
-    const pageDate = normalizePageDate(pageData.pageDate, isoDate.slice(0, 4));
-    if (!pageData.stockCode || pageData.stockCode.toUpperCase() !== stock.code) {
-        throw new Error(`股票代碼不符：預期 ${stock.code}，實際 ${pageData.stockCode || 'missing'}`);
+    // The actual browser extractor always provides detailHeaders. Fields without them
+    // are accepted only by the existing direct parser callers/fixtures.
+    const identity = Array.isArray(pageData.detailHeaders)
+        ? parseDetailHeaders(pageData.detailHeaders) : pageData;
+    const pageDate = normalizePageDate(identity.pageDate, isoDate.slice(0, 4));
+    if (!identity.stockCode || identity.stockCode.toUpperCase() !== stock.code) {
+        throw new Error(`股票代碼不符：預期 ${stock.code}，實際 ${identity.stockCode || 'missing'}`);
     }
     if (pageDate !== isoDate) throw new Error(`日期不符：預期 ${isoDate}，實際 ${pageDate || 'missing'}`);
     if (!pageData.pairs.length) throw new Error('成交標的缺分點資料；不得當作無交易');
@@ -580,6 +598,12 @@ function parseBrokerDetails(pageData, stock, isoDate, provider, sourceUrl = prov
     const buyBrokers = [];
     const sellBrokers = [];
     pageData.pairs.forEach((pair, index) => {
+        // Stock identity is separately asserted by each buy/sell detail link.
+        // Never infer it merely from the requested URL or the chart dropdown.
+        if (extractId(pair.buy.href, 'a').toUpperCase() !== stock.code ||
+            extractId(pair.sell.href, 'a').toUpperCase() !== stock.code) {
+            throw new Error(`分點明細連結股票代碼不符：預期 ${stock.code}，列 ${index + 1}`);
+        }
         buyBrokers.push({
             rank: index + 1,
             brokerName: pair.buy.brokerName,
@@ -618,7 +642,7 @@ function parseBrokerDetails(pageData, stock, isoDate, provider, sourceUrl = prov
         code: stock.code,
         data: {
             stockCode: stock.code,
-            stockName: stock.name || pageData.stockName,
+            stockName: stock.name || identity.stockName,
             category: stock.category,
             date: isoDate,
             unit: '張',
@@ -1113,5 +1137,5 @@ if (require.main === module) main().catch(error => {
     console.error(`❌ ${error.stack || error.message}`);
     process.exitCode = error.providerBlocked ? 3 : 1;
 });
-module.exports = {PROVIDERS,parseArgs,providerUrl,parseBrokerDetails,officialNoTrade,officialTradingEvidence,historicalUniverse,loadStockUniverse,selectProvider,validatePayload,mergeResults,createEmptyPayload};
+module.exports = {PROVIDERS,parseArgs,providerUrl,parseBrokerDetails,parseDetailHeaders,officialNoTrade,officialTradingEvidence,historicalUniverse,loadStockUniverse,selectProvider,validatePayload,mergeResults,createEmptyPayload};
 

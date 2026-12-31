@@ -23,3 +23,32 @@ test('isolated publication and daily monitor reject mismatched provider/date or 
  assert.ok(validateCompletePayload(stale,date).some(x=>x.includes('來源證據')));
  const bad=structuredClone(p);bad.sourceProviders={fubon:1};assert.ok(validateCompletePayload(bad,date).some(x=>x.includes('來源計數')));
 });
+
+test('actual 1402 dropdown header does not obscure the exact detail stock and date',()=>{
+    // Observed 2026-12-31: chart contains stock/bond options on separate lines,
+    // while the actual historical detail header and both broker links identify 1402.
+    const chart='遠東新(1402)\n遠東新E1永(140201)\n遠東新E2永(140202)\n 主力進出比較圖';
+    assert.equal(chart.match(/^(.+?)\(([^)]+)\)主力進出比較圖/m),null);
+    const detail='遠東新(1402) 券商分點-進出明細\n單位：張　最後更新日：2026/12/30';
+    const make=(broker,buy,sell,net)=>({brokerName:broker,href:'/z/zc/zco/zco0/zco0.djhtm?a=1402&b=9100&BHID=9100',buy:String(buy),sell:String(sell),net:String(net),sharePercent:'20.52%'});
+    const data={detailHeaders:[detail],totalNetBuy:'6317',totalNetSell:'5939',pairs:[{buy:make('群益金鼎',2010,0,2010),sell:make('元大證券',630,5647,5017)}]};
+    const actual=c.parseBrokerDetails(data,{code:'1402',name:'遠東新',category:'Stock'},'2026-12-30','cathay');
+    assert.equal(actual.data.stockCode,'1402');assert.equal(actual.data.date,'2026-12-30');
+    assert.equal(actual.data.buyBrokers[0].netBuy,2010);assert.equal(actual.data.sellBrokers[0].netSell,5017);
+});
+test('detail header identity allows whitespace/fullwidth punctuation but refuses chart-only and inconsistent headers',()=>{
+    assert.deepEqual(c.parseDetailHeaders(['遠東新（1402）  券商分點－進出明細\n資料日期: 2026/12/30']),{stockCode:'1402',stockName:'遠東新',pageDate:'2026/12/30'});
+    assert.equal(c.parseDetailHeaders(['遠東新(1402)主力進出比較圖']).stockCode,'');
+    assert.throws(()=>c.parseDetailHeaders(['遠東新(1402) 券商分點-進出明細\n最後更新日：2026/12/30','其他(1403) 券商分點-進出明細\n最後更新日：2026/12/30']),/互相矛盾/);
+    assert.throws(()=>c.parseDetailHeaders(['遠東新(1402) 券商分點-進出明細\n最後更新日：2026/12/30','遠東新(1402) 券商分點-進出明細\n最後更新日：2026/12/31']),/互相矛盾/);
+});
+test('visible detail header wins over unrelated chart metadata; wrong or missing broker-link stock is rejected',()=>{
+    const good={...valid,stockCode:'WRONG',pageDate:'2026/12/31',detailHeaders:['sample(2317) 券商分點-進出明細\n最後更新日：2026/12/30']};
+    assert.equal(c.parseBrokerDetails(good,stock,date,'cathay').data.date,date);
+    for(const href of ['/z/zc/zco/zco0/zco0.djhtm?a=9999&b=9800&BHID=9800','/z/zc/zco/zco0/zco0.djhtm?b=9800&BHID=9800']){
+        const wrong=structuredClone(good);wrong.pairs[0].sell.href=href;
+        assert.throws(()=>c.parseBrokerDetails(wrong,stock,date,'cathay'),/分點明細連結股票代碼不符/);
+    }
+    assert.throws(()=>c.parseBrokerDetails({...good,detailHeaders:[]},stock,date,'cathay'),/股票代碼不符/);
+    assert.throws(()=>c.parseBrokerDetails({...good,detailHeaders:['sample(2317) 券商分點-進出明細\n最後更新日：2026/12/31']},stock,date,'cathay'),/日期不符/);
+});
