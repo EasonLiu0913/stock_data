@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const retryPriority = require('./lib/cathay_retry_priority');
+const checkpoint = require('./lib/cathay_checkpoint');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DEFAULT_FINAL_OUTPUT_DIR = path.join(ROOT_DIR, 'data_fubon_broker_details');
@@ -148,6 +149,7 @@ function main(argv = process.argv.slice(2)) {
 
   fs.rmSync(workDir, { recursive: true, force: true });
   fs.mkdirSync(workDir, { recursive: true });
+  checkpoint.restore({isoDate,workDir,filePath:sourceFile,force:argv.includes('--force')});
 
   console.log(`🧪 ${isoDate} 將先抓到臨時目錄：${workDir}`);
   const crawlStatus = run(crawler, crawlerArgs);

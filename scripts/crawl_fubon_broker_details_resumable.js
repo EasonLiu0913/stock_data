@@ -200,6 +200,11 @@ function main() {
         for (const date of targetDates) migrateFile(outputPath(outputDir, date));
 
         lastStatus = runCrawler(roundArgs);
+        if (lastStatus === 4) {
+            console.error('Durable checkpoint failed validation or persistence; stop without additional source requests.');
+            process.exitCode = 4;
+            return;
+        }
         if (lastStatus === 3) {
             console.error('Provider access denied/rate limited/unavailable; stop without retry.');
             process.exitCode = 3;

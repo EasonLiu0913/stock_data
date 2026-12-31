@@ -99,5 +99,6 @@ test('daily and range workflows persist priority receipts independently of compl
     const c=fs.readFileSync(path.join(__dirname,'../scripts/crawl_fubon_broker_details.js'),'utf8');
     assert.match(c,/const probe = retryPriority\.selectProbe/);
     assert.match(c,/retryPriority\.planBatches\(pending, priority/);
-    assert.equal((c.match(/retryPriority\.writeObservation\(payload\)/g)||[]).length,3);
+    assert.equal((c.match(/persistWorkingCheckpoint\(filePath,payload,isoDate,universe,evidence\);/g)||[]).length,3);
+    assert.match(c,/function persistWorkingCheckpoint[\s\S]*?retryPriority\.writeObservation\(payload\);/);
 });

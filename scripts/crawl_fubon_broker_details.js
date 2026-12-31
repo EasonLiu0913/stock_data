@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 const retryPriority = require('./lib/cathay_retry_priority');
+const checkpoint = require('./lib/cathay_checkpoint');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const DEFAULT_OUTPUT_DIR = path.join(ROOT_DIR, 'data_fubon_broker_details');
@@ -844,7 +845,7 @@ function writeAtomically(filePath, payload) {
     fs.renameSync(temporaryPath, filePath);
 }
 
-function validatePayload(payload, isoDate, universe) {
+function validatePayload(payload, isoDate, universe, {allowPartial=false}={}) {
     const errors = [];
     if (!payload) return ['JSON 不存在或無法解析'];
     if (payload.schemaVersion !== SCHEMA_VERSION) {
@@ -859,8 +860,8 @@ function validatePayload(payload, isoDate, universe) {
             `股票母體數量錯誤：JSON=${payload.stockUniverse?.expectedStockCount}，目前=${universe.stocks.length}`
         );
     }
-    if (payload.complete !== true) errors.push('JSON 標記為未完成');
-    if (payload.failedStockCount !== 0 || payload.failedStocks?.length !== 0) {
+    if (!allowPartial && payload.complete !== true) errors.push('JSON 標記為未完成');
+    if (!allowPartial && (payload.failedStockCount !== 0 || payload.failedStocks?.length !== 0)) {
         errors.push(`仍有 ${payload.failedStockCount ?? payload.failedStocks?.length} 檔失敗`);
     }
 
@@ -913,7 +914,7 @@ function validatePayload(payload, isoDate, universe) {
         if (accountedCodes.has(stock.code)) errors.push(`重複代碼：${stock.code}`);
         accountedCodes.add(stock.code);
     }
-    if (accountedCodes.size !== universe.stocks.length) {
+    if (!allowPartial && accountedCodes.size !== universe.stocks.length) {
         errors.push(`已交代股票數錯誤：${accountedCodes.size}/${universe.stocks.length}`);
     }
     if (payload.successfulStockCount !== Object.keys(payload.stocks || {}).length) {
@@ -925,6 +926,53 @@ function validatePayload(payload, isoDate, universe) {
     return [...new Set(errors)];
 }
 
+// Previously completed source rows must be verified before skipping any request.
+function validateWorkingCheckpoint(payload, isoDate, universe, evidence) {
+    const errors = validatePayload(payload, isoDate, universe, {allowPartial:true});
+    const expected = new Map(universe.stocks.map(stock => [stock.code, stock]));
+    const accounted = new Set(Object.keys(payload.stocks || {}));
+    const failures = new Set();
+    for (const [code, row] of Object.entries(payload.stocks || {})) {
+        try {
+            if (row.sourceProvider !== 'cathay' ||
+                row.sourceUrl !== providerUrl('cathay',{code},isoDate) ||
+                !expected.has(code)) throw Error('bad checkpoint identity');
+        } catch { errors.push('checkpoint source mismatch: '+code); }
+    }
+    for (const row of payload.unavailableStocks || []) {
+        const stock=expected.get(row.code);
+        const official=stock && officialNoTrade(stock,isoDate,evidence);
+        if (!official || JSON.stringify(official.officialEvidence)!==JSON.stringify(row.officialEvidence))
+            errors.push('checkpoint official no-trade evidence mismatch: '+row.code);
+        accounted.add(row.code);
+    }
+    for (const row of payload.failedStocks || []) {
+        if (!expected.has(row.code) || accounted.has(row.code) || failures.has(row.code))
+            errors.push('checkpoint failed-code mismatch: '+row.code);
+        failures.add(row.code);
+    }
+    if (!Array.isArray(payload.failedStocks) || payload.failedStockCount!==failures.size)
+        errors.push('checkpoint failed count mismatch');
+    const counts=payload.sourceProviders || {};
+    const count=Object.keys(payload.stocks || {}).length;
+    if ((counts.cathay || 0)!==count || Object.keys(counts).some(k=>k!=='cathay'))
+        errors.push('checkpoint source count mismatch');
+    return errors;
+}
+function checkpointError(errors) {
+    const e=Error('Refuse invalid durable checkpoint: '+errors.slice(0,8).join('；'));
+    e.checkpointFailed=true;
+    return e;
+}
+function persistWorkingCheckpoint(filePath,payload,isoDate,universe,evidence) {
+    writeAtomically(filePath,payload);
+    if (checkpoint.enabled()) {
+        const errors=validateWorkingCheckpoint(payload,isoDate,universe,evidence);
+        if (errors.length) throw checkpointError(errors);
+        checkpoint.save(filePath,payload,universe);
+    }
+    retryPriority.writeObservation(payload);
+}
 async function selectProvider(context, stock, isoDate, options) {
     if (!['auto','cathay'].includes(options.provider)) throw Error('Retired Fubon endpoint is not queried');
     const providers = ['cathay'];
@@ -948,6 +996,9 @@ async function selectProvider(context, stock, isoDate, options) {
 async function crawlDate(context, isoDate, universe, options) {
     const filePath = outputPath(options.outputDir, isoDate);
     const existing = options.force ? null : readPayload(filePath);
+    if (checkpoint.enabled() && !options.force && fs.existsSync(filePath) && !existingPayloadCanResume(existing,isoDate,universe)) {
+        throw checkpointError(['date, schema or universe hash mismatch']);
+    }
     let payload = existingPayloadCanResume(existing, isoDate, universe)
         ? existing
         : createEmptyPayload(isoDate, universe);
@@ -961,6 +1012,10 @@ async function crawlDate(context, isoDate, universe, options) {
     }
 
     const evidence = officialTradingEvidence(isoDate, options.stocks.length ? loadStockUniverse([], isoDate) : universe);
+    if (checkpoint.enabled() && existing) {
+        const errors=validateWorkingCheckpoint(payload,isoDate,universe,evidence);
+        if (errors.length) throw checkpointError(errors);
+    }
     let done = completedCodes(payload);
     let pending = universe.stocks.filter(stock => !done.has(stock.code));
     const priority = retryPriority.loadPrioritySet(isoDate);
@@ -978,8 +1033,7 @@ async function crawlDate(context, isoDate, universe, options) {
             console.log('Cathay conservative pace: 1 page; wait ' + options.minDelayMs + '-' + options.maxDelayMs + ' ms between queries');
         }
         payload = mergeResults(payload,[selected.result],universe);
-        writeAtomically(filePath,payload);
-        retryPriority.writeObservation(payload);
+        persistWorkingCheckpoint(filePath,payload,isoDate,universe,evidence);
         done = completedCodes(payload);
         pending = universe.stocks.filter(stock => !done.has(stock.code));
     } else {
@@ -1003,8 +1057,7 @@ async function crawlDate(context, isoDate, universe, options) {
         );
         const {results, blocked} = await crawlStocks(context, batch, isoDate, options);
         payload = mergeResults(payload, results, universe);
-        writeAtomically(filePath, payload);
-        retryPriority.writeObservation(payload);
+        persistWorkingCheckpoint(filePath,payload,isoDate,universe,evidence);
         console.log(
             `💾 進度：成功 ${payload.successfulStockCount}、該日無資料 ${payload.unavailableStockCount}、失敗 ${payload.failedStockCount}`
         );
@@ -1013,8 +1066,7 @@ async function crawlDate(context, isoDate, universe, options) {
 
     // 重跑先前失敗項目時，failedStocks 會在 mergeResults 中更新。
     payload = mergeResults(payload, [], universe);
-    writeAtomically(filePath, payload);
-    retryPriority.writeObservation(payload);
+    persistWorkingCheckpoint(filePath,payload,isoDate,universe,evidence);
     const errors = validatePayload(payload, isoDate, universe);
     if (errors.length > 0) {
         console.error(`❌ ${isoDate} 未完成：`);
@@ -1055,7 +1107,8 @@ async function main() {
     let jobs = tradingDates.map(isoDate => ({
         isoDate,
         filePath: outputPath(options.outputDir, isoDate),
-        universe: HISTORICAL_UNIVERSE[isoDate] ? loadStockUniverse(options.stocks, isoDate) : defaultUniverse
+        universe: checkpoint.readUniverse(options.outputDir,isoDate) ||
+            (HISTORICAL_UNIVERSE[isoDate] ? loadStockUniverse(options.stocks, isoDate) : defaultUniverse)
     }));
     if (!options.force && !options.checkOnly) {
         jobs = jobs.filter(job => {
@@ -1135,7 +1188,6 @@ async function main() {
 
 if (require.main === module) main().catch(error => {
     console.error(`❌ ${error.stack || error.message}`);
-    process.exitCode = error.providerBlocked ? 3 : 1;
+    process.exitCode = error.providerBlocked ? 3 : error.checkpointFailed ? 4 : 1;
 });
-module.exports = {PROVIDERS,parseArgs,providerUrl,parseBrokerDetails,parseDetailHeaders,officialNoTrade,officialTradingEvidence,historicalUniverse,loadStockUniverse,selectProvider,validatePayload,mergeResults,createEmptyPayload};
-
+module.exports = {PROVIDERS,parseArgs,providerUrl,parseBrokerDetails,parseDetailHeaders,officialNoTrade,officialTradingEvidence,historicalUniverse,loadStockUniverse,selectProvider,validatePayload,validateWorkingCheckpoint,mergeResults,createEmptyPayload,completedCodes};

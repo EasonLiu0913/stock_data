@@ -2,15 +2,29 @@ name: "[01 台股資料] 國泰－股票視角：前15大買賣超券商"
 
 on:
   schedule:
-    # Resilience v2: Taipei 17:00 target, 120-minute compensation slots and normal recovery.
+    # Taipei 17:00 anchor; 24 delay-compensation opportunities; 19:00 recovery.
     - cron: '17 11 * * 0-4' # advance 1303 min
+    - cron: '17 12 * * 0-4' # advance 1243 min
     - cron: '17 13 * * 0-4' # advance 1183 min
+    - cron: '17 14 * * 0-4' # advance 1123 min
     - cron: '17 15 * * 0-4' # advance 1063 min
+    - cron: '17 16 * * 0-4' # advance 1003 min
     - cron: '17 17 * * 0-4' # advance 943 min
+    - cron: '17 18 * * 0-4' # advance 883 min
     - cron: '17 19 * * 0-4' # advance 823 min
+    - cron: '17 20 * * 0-4' # advance 763 min
     - cron: '17 21 * * 0-4' # advance 703 min
+    - cron: '17 22 * * 0-4' # advance 643 min
     - cron: '17 23 * * 0-4' # advance 583 min
+    - cron: '17 0 * * 1-5' # advance 523 min
     - cron: '17 1 * * 1-5' # advance 463 min
+    - cron: '0 2 * * 1-5' # advance 420 min
+    - cron: '0 3 * * 1-5' # advance 360 min
+    - cron: '0 4 * * 1-5' # advance 300 min
+    - cron: '0 5 * * 1-5' # advance 240 min
+    - cron: '0 6 * * 1-5' # advance 180 min
+    - cron: '0 7 * * 1-5' # advance 120 min
+    - cron: '0 8 * * 1-5' # advance 60 min
     - cron: '0 9 * * 1-5' # advance 0 min
     - cron: '0 11 * * 1-5' # advance 0 min
   workflow_dispatch:
@@ -125,13 +139,27 @@ jobs:
             elif [ "$EVENT_NAME" = "schedule" ]; then
               case "$SCHEDULE_EXPR" in
                 '17 11 * * 0-4') advance=1303 ;;
+                '17 12 * * 0-4') advance=1243 ;;
                 '17 13 * * 0-4') advance=1183 ;;
+                '17 14 * * 0-4') advance=1123 ;;
                 '17 15 * * 0-4') advance=1063 ;;
+                '17 16 * * 0-4') advance=1003 ;;
                 '17 17 * * 0-4') advance=943 ;;
+                '17 18 * * 0-4') advance=883 ;;
                 '17 19 * * 0-4') advance=823 ;;
+                '17 20 * * 0-4') advance=763 ;;
                 '17 21 * * 0-4') advance=703 ;;
+                '17 22 * * 0-4') advance=643 ;;
                 '17 23 * * 0-4') advance=583 ;;
+                '17 0 * * 1-5') advance=523 ;;
                 '17 1 * * 1-5') advance=463 ;;
+                '0 2 * * 1-5') advance=420 ;;
+                '0 3 * * 1-5') advance=360 ;;
+                '0 4 * * 1-5') advance=300 ;;
+                '0 5 * * 1-5') advance=240 ;;
+                '0 6 * * 1-5') advance=180 ;;
+                '0 7 * * 1-5') advance=120 ;;
+                '0 8 * * 1-5') advance=60 ;;
                 '0 9 * * 1-5') advance=0 ;;
                 '0 11 * * 1-5') advance=0 ;;
                 *) echo "::error::Unmapped schedule: $SCHEDULE_EXPR"; exit 1 ;;
@@ -276,6 +304,7 @@ jobs:
         run: |
           set -uo pipefail
           export CATHAY_RETRY_OBSERVATIONS_DIR="$RUNNER_TEMP/cathay-retry-observations"
+          export CATHAY_DURABLE_CHECKPOINT=true
           mkdir -p /tmp/fubon-logs "$RUNNER_TEMP/fubon-complete"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -523,6 +552,7 @@ jobs:
         run: |
           set -o pipefail
           export CATHAY_RETRY_OBSERVATIONS_DIR="$RUNNER_TEMP/cathay-retry-observations"
+          export CATHAY_DURABLE_CHECKPOINT=true
           args=(
             --date '${{ needs.validate-inputs.outputs.target_date }}'
             --final-output-dir "$FINAL_OUTPUT_DIR"

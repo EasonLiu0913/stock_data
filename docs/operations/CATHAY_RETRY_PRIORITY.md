@@ -13,3 +13,6 @@
 - 若同日已有驗證成功的國泰資料，後續重試不再用單一失敗股作全站探針。
 - 不改原始資料驗收、同一執行內三輪重試、國泰一頁與2～4秒速率、排程或 YouTube 安全鎖。未完成原始分點仍不得發布。
 - 此清冊只保留操作代號及執行證據；不等於跨 Run 保存所有原始股票數據的 checkpoint。
+
+
+2026-12-31: cross-trading-day ordering is separate from same-date retry. The new durable working ref `cathay-checkpoint/YYYYMMDD` preserves the exact-date P0-05 data and frozen universe after each completed batch; the next Action restores that checkpoint and collects only previously failed/unattempted stocks, without changing the normal failed-code priority receipts. Working refs are separate from main, not private; the existing verified complete-only publication gate remains. No raw partial data is supplied to the monitoring dashboard or downstream.
