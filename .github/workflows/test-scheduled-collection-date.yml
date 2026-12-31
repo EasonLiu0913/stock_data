@@ -52,6 +52,8 @@ on:
       - '.github/workflows/crawl-external-market-indicators.yml'
       - '.github/workflows/crawl-refined-product-tightness.yml'
       - '.github/workflows/crawl-rankings.yml'
+      - 'scripts/crawl_moneydj_rankings.js'
+      - 'tests/moneydj_rankings.test.js'
       - '.github/workflows/crawl-taifex-major-institutional-traders-futures-contracts.yml'
       - '.github/workflows/crawl-taifex-major-institutional-traders-futures-options.yml'
       - 'scripts/resolve_external_market_session_date.js'
@@ -95,6 +97,11 @@ jobs:
             scripts/lib/daily_gainers_pipeline_paths.js
             scripts/plan_prediction_replay.js
             scripts/build_daily_data_monitor.js
+            scripts/lib/pocket_00406a_positions.js
+            scripts/build_twse_ranking.js
+            scripts/crawl_moneydj_rankings.js
+            scripts/market_environment_lib.js
+            tests/moneydj_rankings.test.js
             scripts/lib/ctbc_00406a_acceptance.js
             scripts/lib/twse_corporate_actions.js
             scripts/collect_ctbc_00406a_derivatives.js
@@ -297,7 +304,9 @@ jobs:
           grep -q 'args+=(--date "$TARGET_DATE")' "$eia"
           grep -q 'observation_date' "$eia"
 
-          grep -q 'FUBON_DATE_ANCHOR' "$rankings"
+          grep -q 'MONEYDJ_EXPECTED_SOURCE_DATE' "$rankings"
+          grep -q 'crawl_moneydj_rankings.js --crawl' "$rankings"
+          node --test tests/moneydj_rankings.test.js
           for file in scripts/scraper_fubon.js scripts/scraper_fubon_foreign.js scripts/scraper_fubon_other.js; do
             grep -q 'resolveFubonRankingDate' "$file"
             if grep -q 'new Date().getFullYear' "$file"; then echo "Runner-year fallback remains in $file"; exit 1; fi
