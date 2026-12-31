@@ -5,6 +5,7 @@ const {execFileSync,spawnSync}=require('node:child_process');
 const ctbc=require('./lib/ctbc_00406a_acceptance');
 const pocket406=require('./lib/pocket_00406a_positions');
 const corp=require('./lib/twse_corporate_actions');
+const officialRank=require('./build_twse_ranking');
 const ROOT=path.resolve(__dirname,'..');
 const ISO=d=>String(d).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
 const DAY=/^20\d{6}$/;
@@ -21,7 +22,7 @@ const CORE=[
  ['P0-05','P0','富邦券商分點','crawl-fubon-broker-details.yml'],
  ['P0-06','P0','富邦券商交易','crawl-fubon-brokers-trade.yml'],
  ['P0-07','P0','富邦法人資料','crawl-institutional.yml'],
- ['P0-08','P0','富邦 36 項排行','crawl-rankings.yml'],
+ ['P0-08','P0','排行 36 項（TWSE 20／主力 16）','crawl-rankings.yml'],
  ['P0-09','P0','富邦價量／SMA','crawl-sma.yml'],
  ['P0-10','P0','TAIFEX 選擇權','crawl-taifex-major-institutional-traders-futures-options.yml'],
  ['P1-01','P1','市場新聞','crawl-market-news.yml'],
@@ -67,7 +68,7 @@ function pathsFor(d,us=d){
  'P0-05':['data_fubon_broker_details/fubon_'+d+'_券商分點進出明細.json'],
  'P0-06':['data_fubon_brokers_trade/'+d+'/_crawl-status.json','data_fubon_brokers_trade/'+d],
  'P0-07':[f+'_institutional_status.json',f+'_institutional.json'],
- 'P0-08':['data_fubon/.crawl-rankings-complete/'+d+'.json',...rankNames(d).map(x=>'data_fubon/'+x)],
+ 'P0-08':d>=officialRank.START?[officialRank.receiptPath(d),...officialRank.OFFICIAL.map(n=>'data_fubon/'+officialRank.filename(d,n)),...officialRank.MAIN.map(n=>'data_fubon/'+officialRank.filename(d,n))]:['data_fubon/.crawl-rankings-complete/'+d+'.json',...rankNames(d).map(x=>'data_fubon/'+x)],
  'P0-09':[f+'_sma.json',f+'_sma_failedList.json',mid,'data_twse/twse_industry.csv','data_twse_sma_fallback/receipts/'+d+'.json'],
  'P0-10':['data_taifex_major_institutional_traders_futures_options/'+d+'_taifex_major_institutional_traders_futures_options.csv'],
  'P1-01':[news],
@@ -89,7 +90,7 @@ function pathsFor(d,us=d){
  };
 }
 function readCalendar(root=ROOT){return JSON.parse(fs.readFileSync(path.join(root,'config/twse_non_trading_days.json'),'utf8'));}
-function readPathsFor(d,cal,usAt){const days=[d,previousTrade(d,cal)].filter(Boolean);const paths=new Set(['config/twse_non_trading_days.json','config/broker_branches.json','config/broker_names.json','config/daily-gainers-ai-contract.json','data_twse/twse_industry.csv','data_twse/twse_industry_Stock.json']);for(const date of days){for(const p of Object.values(pathsFor(date,usAt(date))).flat())if(!p.startsWith('public/'))paths.add(p);for(const name of ['foreign_investors','investment_trust','dealers'])paths.add('data_twse_'+name+'/'+date+'_twse_'+name+'.json');}return [...paths].sort();}
+function readPathsFor(d,cal,usAt){const days=[d,previousTrade(d,cal)].filter(Boolean);const paths=new Set(['config/twse_non_trading_days.json','config/broker_branches.json','config/broker_names.json','config/daily-gainers-ai-contract.json','data_twse/twse_industry.csv','data_twse/twse_industry_Stock.json']);for(const date of days){for(const p of Object.values(pathsFor(date,usAt(date))).flat())if(!p.startsWith('public/'))paths.add(p);if(date>=officialRank.START&&calendarStatus(date,cal)==='trading'){const window=officialRank.daysFor(date,cal);for(const d of window)paths.add('data_fubon/.twse-ranking-inputs/T86/'+d);for(const d of window.slice(-2))paths.add('data_fubon/.twse-ranking-inputs/MI_INDEX/'+d);}for(const name of ['foreign_investors','investment_trust','dealers'])paths.add('data_twse_'+name+'/'+date+'_twse_'+name+'.json');}return [...paths].sort();}
 function nextSchedule(workflow,root,now){
  const f=path.join(root,'.github/workflows',workflow);if(!fs.existsSync(f))return null;
  const cron=[...fs.readFileSync(f,'utf8').matchAll(/^\s*-\s*cron:\s*['"]([^'"]+)['"]/gm)].map(x=>x[1]);if(!cron.length)return null;
@@ -137,6 +138,14 @@ function buildReport({date,now=new Date(),root=ROOT,mode='progress',outSite=null
    return bad('已有 AI 候選資料，等待正式驗證與發布',null,null,null,'BLOCKED');
   }
   if(id==='P2-07'&&!exists(p)&&results.find(x=>x.id==='P2-06')?.status!=='PASS')return bad('等待 P2-06 AI Analysis 正式驗收',null,null,null,'BLOCKED');
+  if(id==='P0-08'&&date>=officialRank.START){
+   const r=officialRank.inspect(root,date);
+   const note='；另外16項主力排行等待完整分點來源';
+   if(r.stage==='missing')return unavailable('尚無 TWSE 20 項排行驗收收據'+note);
+   if(r.stage==='invalid')return bad('TWSE 排行／來源 SHA 驗證失敗：'+r.error,date,0,36,'FAILED');
+   if(r.stage==='preliminary')return bad('TWSE 20項初版已重算，等待20:00後重新取得最終版'+note,date,0,36,'PARTIAL',{source:'TWSE',official_preliminary_count:20,main_existing_count:r.main});
+   return bad('TWSE 官方20/20 已於20:00後重新取得並驗收'+note,date,20,36,'PARTIAL',{source:'TWSE',official_verified_count:20,main_existing_count:r.main,evidence_run_id:r.run_id});
+  }
   if(p&&!exists(p)&&!['X-04','X-05','X-06','X-09'].includes(id)){const other=files[id].slice(1).some(exists);return other&&['P0-06','P0-07','P0-08','P2-05','P2-07'].includes(id)?bad('部分輸出存在，但目標驗收證據尚缺：'+p,null,null,null,'UNVERIFIED'):unavailable('目標資料或驗收狀態檔尚未存在：'+p);}
   switch(id){
    case 'P0-01': {const n=require('./crawl_twse_margin_balance').validateCsv(read(p));return check(n>0,'官方 CSV 格式驗證通過；日期由正式檔名與爬蟲契約界定','CSV 無有效資料',date,n,null);}

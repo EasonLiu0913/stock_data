@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       date:
-        description: 'Exact source date YYYYMMDD (only if Fubon still exposes that date)'
+        description: 'Exact TWSE trading date YYYYMMDD (migration starts 20261230)'
         required: false
         default: ''
         type: string
@@ -34,8 +34,6 @@ jobs:
     env:
       FUBON_EXPECTED_SOURCE_DATE: ${{ inputs.date || '' }}
     runs-on: ubuntu-24.04
-    container:
-      image: mcr.microsoft.com/playwright:v1.57.0-noble
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -43,7 +41,7 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Trust checked-out repository inside Playwright container
+      - name: Trust checked-out repository
         shell: bash
         run: |
           set -euo pipefail
@@ -54,8 +52,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: package-lock.json
 
       - name: Resolve ranking date anchor
         id: date-anchor
@@ -101,86 +97,39 @@ jobs:
             [[ "$target" =~ ^20[0-9]{6}$ ]]
             iso="${target:0:4}-${target:4:2}-${target:6:2}"
             [[ "$(date -u -d "$iso" +%Y%m%d)" == "$target" ]]
-            [[ "$target" < "$(TZ=Asia/Taipei date +%Y%m%d)" ]]
+            [[ ! "$target" > "$(TZ=Asia/Taipei date +%Y%m%d)" ]]
             anchor="${iso}T12:00:00Z"
           else
             anchor=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-            echo "Manual Fubon anchor: $anchor"
+            target=$(TZ=Asia/Taipei date +%Y%m%d)
+            echo "FUBON_EXPECTED_SOURCE_DATE=$target" >> "$GITHUB_ENV"
+            echo "Manual TWSE anchor: $anchor"
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
           echo "anchor=$anchor" >> "$GITHUB_OUTPUT"
 
-      - name: Test Fubon ranking completion gate
+      - name: Test official ranking calculation and date safeguards
         if: steps.date-anchor.outputs.ready == 'true'
-        env:
-          FUBON_DATE_ANCHOR: ${{ steps.date-anchor.outputs.anchor }}
-        run: node scripts/check_fubon_ranking_completion.js --self-test
+        run: node --test tests/twse_ranking.test.js
 
-      - name: Check whether this scheduled ranking occurrence is already complete
-        id: completion
-        if: steps.date-anchor.outputs.ready == 'true' && github.event_name == 'schedule'
-        env:
-          FUBON_DATE_ANCHOR: ${{ steps.date-anchor.outputs.anchor }}
-        run: node scripts/check_fubon_ranking_completion.js check
-
-      - name: Skip duplicate scheduled Fubon crawl
-        if: steps.date-anchor.outputs.ready == 'true' && github.event_name == 'schedule' && steps.completion.outputs.complete == 'true'
+      - name: Compute 20 official TWSE rankings and verify evening source versions
+        id: official
+        if: steps.date-anchor.outputs.ready == 'true'
+        shell: bash
         run: |
-          echo "✅ Fubon rankings are already complete for this scheduled calendar date."
-          echo "Source date: ${{ steps.completion.outputs.source_date }}"
-          echo "Skipping npm install, Playwright install, all Fubon page requests, file generation, and commit."
-
-      - name: Show bounded recovery targets
-        if: steps.date-anchor.outputs.ready == 'true' && github.event_name == 'schedule' && steps.completion.outputs.complete != 'true'
-        run: |
-          echo 'Recovery targets JSON: ${{ steps.completion.outputs.targets_json }}'
-
-      - name: Install dependencies
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
-        run: npm ci
-
-      - name: Verify bundled Playwright Chromium
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
-        run: |
-          node -e 'const fs = require("node:fs"); const { chromium } = require("playwright"); const p = chromium.executablePath(); fs.accessSync(p, fs.constants.X_OK); console.log("Bundled Chromium ready: " + p);'
-
-      - name: Run Main Force Ranking Crawler
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
-        env:
-          FUBON_DATE_ANCHOR: ${{ steps.date-anchor.outputs.anchor }}
-          FUBON_TARGET_NAMES: ${{ steps.completion.outputs.targets_json || '' }}
-        run: node scripts/scraper_fubon.js
-
-      - name: Run Foreign Investor Ranking Crawler
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
-        env:
-          FUBON_DATE_ANCHOR: ${{ steps.date-anchor.outputs.anchor }}
-          FUBON_TARGET_NAMES: ${{ steps.completion.outputs.targets_json || '' }}
-        run: node scripts/scraper_fubon_foreign.js
-
-      - name: Run Market Cap and Volume Ranking Crawler
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
-        env:
-          FUBON_DATE_ANCHOR: ${{ steps.date-anchor.outputs.anchor }}
-          FUBON_TARGET_NAMES: ${{ steps.completion.outputs.targets_json || '' }}
-        run: node scripts/scraper_fubon_other.js
-
-      - name: Verify outputs and finalize occurrence
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
-        env:
-          FUBON_DATE_ANCHOR: ${{ steps.date-anchor.outputs.anchor }}
-        run: |
-          if [ -n "$FUBON_EXPECTED_SOURCE_DATE" ]; then
-            node -e 'const p=require("./scripts/check_fubon_ranking_completion");const path=require("node:path");const d=process.env.FUBON_EXPECTED_SOURCE_DATE;const missing=p.expectedFileNames(d).filter(f=>!p.csvLooksComplete(path.join("data_fubon",f)));if(missing.length)throw Error("Exact-date rankings missing: "+missing.join(","));console.log("Exact-date rankings verified: "+d+" 36/36");'
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            node scripts/build_twse_ranking.js "$FUBON_EXPECTED_SOURCE_DATE" --force
+          else
+            node scripts/build_twse_ranking.js "$FUBON_EXPECTED_SOURCE_DATE"
           fi
-          node scripts/check_fubon_ranking_completion.js finalize
 
-      - name: Generate Fubon files.json only
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
+      - name: Generate Fubon-compatible files.json
+        if: steps.official.outputs.status == 'WRITTEN'
         run: node scripts/generate_file_lists.js --only data_fubon
 
       - name: Commit and push changes
-        if: steps.date-anchor.outputs.ready == 'true' && (github.event_name != 'schedule' || steps.completion.outputs.complete != 'true')
+        if: steps.official.outputs.status == 'WRITTEN'
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
@@ -198,7 +147,7 @@ jobs:
           fi
 
           CURRENT_DATE=$(TZ='Asia/Taipei' date '+%Y-%m-%d %H:%M:%S')
-          git commit -m "📊 Update Stock Rankings - ${CURRENT_DATE}"
+          git commit -m "📊 Update 20 TWSE Stock Rankings - ${CURRENT_DATE}"
 
           if [ -n "$(git status --porcelain)" ]; then
             echo "Unexpected uncommitted changes remain before rebase:"
@@ -217,6 +166,20 @@ jobs:
 
           echo "Failed to push ranking data after 5 attempts."
           exit 1
+      - name: Official ranking scope summary
+        if: always() && steps.date-anchor.outputs.ready == 'true'
+        shell: bash
+        run: |
+          {
+            echo '## P0-08｜證交所排行 20 項／主力排行 16 項'
+            echo '- 交易日：' "$FUBON_EXPECTED_SOURCE_DATE"
+            echo '- 本輪：' "${{ steps.official.outputs.status || 'FAILED' }}"
+            echo '- 官方版本：' "${{ steps.official.outputs.stage || '未驗收' }}"
+            echo '- evening_verified：實際於台灣時間 20:00 後重新取得官方來源並重算'
+            echo '- 其餘 16 項主力：等待驗證完整分點來源，不計入已驗收。'
+            echo '- 20/36 不等於 36/36；資料監控中心維持部分完成。'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       # schedule-timing-summary:v2
       - name: Write schedule timing summary
         if: always() && github.event_name == 'schedule'
@@ -230,9 +193,9 @@ jobs:
         shell: bash
         env:
           MONITOR_ROW_IDS: "P0-08"
-          MONITOR_TARGET_DATES: ${{ steps.completion.outputs.source_date || env.FUBON_EXPECTED_SOURCE_DATE || inputs.date || '' }}
+          MONITOR_TARGET_DATES: ${{ env.FUBON_EXPECTED_SOURCE_DATE || inputs.date || '' }}
           MONITOR_JOB_STATUS: ${{ job.status }}
-          MONITOR_SKIP_REASON: ${{ steps.completion.outputs.complete == 'true' && 'already_complete' || '' }}
+          MONITOR_SKIP_REASON: ${{ steps.official.outputs.status == 'ALREADY_VERIFIED' && 'already_verified_20' || '' }}
           MONITOR_US_SOURCE: "false"
         run: |
           if [ -f scripts/write_daily_monitor_workflow_summary.js ]; then

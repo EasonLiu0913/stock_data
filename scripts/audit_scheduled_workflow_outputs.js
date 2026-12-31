@@ -11,6 +11,7 @@ const {
 
 const ctbc = require('./lib/ctbc_00406a_acceptance');
 const corp = require('./lib/twse_corporate_actions');
+const officialRank = require('./build_twse_ranking');
 const ROOT = path.resolve(__dirname, '..');
 const DATE_RE = /^20\d{6}$/;
 const SELF_WORKFLOW = 'audit-scheduled-workflow-outputs.yml';
@@ -391,7 +392,14 @@ function buildRules() {
       workflow: 'crawl-rankings.yml',
       semantic: 'market_date',
       check(c) {
-        const expected = rankingExpected(c.target_trade_date);
+        const date = c.target_trade_date;
+        const expected = rankingExpected(date);
+        if (date >= officialRank.START) {
+          const quality = officialRank.inspect(ROOT,date);
+          const actual = quality.stage==='evening_verified'?officialRank.OFFICIAL.map(n=>'data_fubon/'+officialRank.filename(date,n)):[];
+          const missing = expected.filter(p=>!actual.includes(p));
+          return {expected,actual,ok:false,missing,observed_date:actual.length?date:null,note:'TWSE evening verified '+actual.length+'/20; 16 main-force rankings pending validated complete branch source'};
+        }
         const missing = expected.filter((p) => !exists(p));
         return { expected, actual: expected.filter(exists), ok: missing.length === 0, missing };
       },
