@@ -102,14 +102,25 @@ function verifyDailyReceipt(root,date){
  for(const [c,row] of Object.entries(data))assert(valuesFromPrior(row,date),'Invalid target-date values '+c);
  return r;
 }
+function acceptedSnapshot(root,date,status){
+ if(status?.status!=='ready'||status.date!==date||!Number.isSafeInteger(status.valid_count)||status.valid_count<1000||
+    !(status.completion_rate>=98)||status.valid_count>status.universe_count)return false;
+ const data=read(root,dataPath(date));
+ if(!data||Array.isArray(data)||typeof data!=='object'||Object.keys(data).length!==status.valid_count)return false;
+ // Legacy accepted observations remain immutable, but status alone is not proof.
+ // Older source totals may differ by rounding; new exchange receipts enforce exact arithmetic.
+ return Object.entries(data).every(([code,row])=>/^\d{4}$/.test(code)&&FIELDS.every(f=>Number.isSafeInteger(row?.[f]?.[toRocDate(date)])));
+}
 function run(root,date){
  parseDate(date);
  const cal=getTradingDayStatus(date,{calendarPath:abs(root,'config/twse_non_trading_days.json')});
  if(!cal.isTradingDay)return {ready:false,reason:'non_trading_day',date};
  if(fs.existsSync(abs(root,dataPath(date)))&&fs.existsSync(abs(root,statusPath(date)))){
   const status=read(root,statusPath(date));
-  if(status.status==='ready'&&status.date===date){
+  if(acceptedSnapshot(root,date,status)){
    if(status.source===SOURCE||fs.existsSync(abs(root,receiptPath(date)))&&read(root,receiptPath(date)).source===SOURCE)verifyDailyReceipt(root,date);
+   else if(status.source==='TWSE_T86_MI_INDEX_COMPATIBILITY_RECOVERY')require('./recover_twse_institutional_20261230').verify(root);
+   if(status.valid_count===status.universe_count&&fs.existsSync(abs(root,failurePath(date))))fs.unlinkSync(abs(root,failurePath(date)));
    return {ready:true,reason:'existing_accepted_snapshot',date};
   }
  }
@@ -121,4 +132,5 @@ function run(root,date){
  return {ready:true,reason:'twse_official_daily',date,universe:receipt.universe_count,direct:receipt.direct_count,omitted:receipt.omitted_no_institution_rows.length};
 }
 if(require.main===module){try{console.log(JSON.stringify(run(ROOT,process.argv[2])));}catch(e){console.error(e.stack||e.message);process.exitCode=1}}
-module.exports={SOURCE,daysThrough,officialMarket,valuesFromPrior,build,run,verifyDailyReceipt,receiptPath};
+module.exports={SOURCE,daysThrough,officialMarket,valuesFromPrior,build,run,verifyDailyReceipt,receiptPath,acceptedSnapshot};
+

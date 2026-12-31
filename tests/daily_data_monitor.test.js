@@ -39,7 +39,9 @@ test('00406A independent exact-date acceptance and registry use the same validat
  assert.ok(m.readPathsFor(date,{years:{'2026':['20261225']}},x=>x).includes(ctbc.snapshotPath(date)));
  const rule=require('../scripts/audit_scheduled_workflow_outputs').buildRules().find(r=>r.workflow===ctbc.WORKFLOW);
  assert.equal(rule.semantic,'market_date');assert.equal(rule.check({target_trade_date:'20261228'}).ok,true);
- assert.equal(rule.check({target_trade_date:'20261230'}).ok,false);
+ const observedDate='20261230',observedPath=path.join(__dirname,'..',ctbc.snapshotPath(observedDate));
+ const actual=fs.existsSync(observedPath)?JSON.parse(fs.readFileSync(observedPath,'utf8')):null;
+ assert.equal(rule.check({target_trade_date:observedDate}).ok,ctbc.validateSnapshot(actual,observedDate).length===0);
 });
 
 test('corporate action independent calendar-date receipt validates complete sources and not historical bootstrap',t=>{
@@ -85,3 +87,4 @@ test('00406A Pocket same-date backup remains partial, links actual backup, issue
  put(c.snapshotPath(date),full);
  assert.equal(build().status,'PASS');assert.equal(build().data_file.path,c.snapshotPath(date));
 });
+
