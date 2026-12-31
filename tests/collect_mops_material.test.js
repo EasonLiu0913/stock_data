@@ -37,3 +37,11 @@ test('waits for midnight transition; stale or malformed source fails closed with
 });
 
 test('live MOPS browser uses Taiwan calendar across UTC midnight',()=>{const s=fs.readFileSync(path.join(__dirname,'../scripts/collect_mops_material.js'),'utf8');a.match(s,/browser\.newPage\(\{timezoneId:'Asia\/Taipei'\}\)/);a.equal(m.taipeiDay(new Date('2026-12-30T16:17:53Z')),'20261231')});
+
+test('OpenAPI compact HHmmss fields may omit leading zeroes; live minute parsing unchanged',()=>{
+ const row={出表日期:'1151231',發言日期:'1151230',公司代號:'6446',公司名稱:'測試','主旨 ':'測試公告',符合條款:'第2款',事實發生日:'1151230',說明:'測試內容'};
+ const expected={'54024':'05:40:24','70003':'07:00:03','71613':'07:16:13','92112':'09:21:12','163549':'16:35:49','1234':'00:12:34','5':'00:00:05','0':'00:00:00','000005':'00:00:05'};
+ for(const [raw,hhmmss] of Object.entries(expected)){const actual=m.officialRows([{...row,發言時間:raw}],'20261231','2026-12-31T04:30:00Z').rows[0];a.equal(actual.published_at,'2026-12-30T'+hhmmss+'+08:00');a.equal(actual.precision,'second')}
+ for(const bad of ['246000','126060','240000','1234567','abc','',null,'12:30'])a.throws(()=>m.officialRows([{...row,發言時間:bad}],'20261231','2026-12-31T04:30:00Z'));
+ a.equal(m.liveRows([['6446','測試','115/12/30 05:40','測試公告']],'20261230',seen)[0].published_at,'2026-12-30T05:40:00+08:00');
+});
